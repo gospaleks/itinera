@@ -96,13 +96,6 @@ export const RegisterRequestSchema = z.object({
 });
 
 export class RegisterRequestDto extends createZodDto(RegisterRequestSchema) {}
-
-export const AuthTokensSchema = z.object({
-  accessToken: z.string(),
-  expiresIn: z.number().int(),
-});
-
-export class AuthTokensDto extends createZodDto(AuthTokensSchema) {}
 ```
 
 Rules:
@@ -115,6 +108,49 @@ Rules:
 - **Never return a database row directly.** Map to a response object explicitly.
 - Request schemas end in `RequestSchema`, response schemas in `ResponseSchema` or
   a domain noun (`AuthTokensSchema`).
+- **Zod 4 note:** prefer the top-level format validators (`z.email()`, `z.uuid()`,
+  `z.url()`); `z.string().email()` is deprecated in Zod 4. Confirm how transforms
+  chain onto them (`.trim()`, `.toLowerCase()`) against the installed version
+  when the first schema is written, and follow whatever works there consistently.
+
+### 3.1 The three auth response schemas
+
+These are shared, defined once, and reused. Getting this wrong produces two
+divergent `User` types in the generated frontend client, which is exactly the
+failure the single-source-of-truth contract exists to prevent.
+
+```ts
+// modules/users/dto/user.dto.ts — one user shape for the whole API
+export const UserResponseSchema = z.object({
+  id: z.uuid(),
+  email: z.email(),
+  displayName: z.string(),
+  avatarUrl: z.string().nullable(),
+  emailVerified: z.boolean(),
+  createdAt: z.iso.datetime(),
+  lastLoginAt: z.iso.datetime().nullable(),
+});
+
+// modules/auth/dto/auth-session.dto.ts
+// returned by register and login — tokens plus who you now are
+export const AuthSessionSchema = z.object({
+  accessToken: z.string(),
+  expiresIn: z.number().int(),
+  user: UserResponseSchema,
+});
+
+// returned by refresh — tokens only; the client already knows the user
+export const AuthTokensSchema = AuthSessionSchema.omit({ user: true });
+```
+
+| Endpoint | Response schema |
+|---|---|
+| `POST /auth/register`, `POST /auth/login` | `AuthSessionSchema` |
+| `POST /auth/refresh` | `AuthTokensSchema` |
+| `GET /users/me`, `PATCH /users/me` | `UserResponseSchema` |
+
+The refresh token never appears in any response schema. It exists only as a
+`Set-Cookie` header, which is what makes it unreachable from JavaScript.
 
 ---
 
@@ -201,8 +237,18 @@ These are not stylistic. Treat a violation as a bug.
 - Every foreign key declares `onDelete` explicitly. Deleting a user cascades to
   the profile and to tokens.
 - Timestamps are `timestamptz`, always. Never a naive timestamp.
+- An `updated_at` column needs something to actually update it. `defaultNow()`
+  only sets it on insert, so it silently stays equal to `created_at` forever.
+  Declare `.$onUpdate(() => new Date())` on the column, or add a database
+  trigger — pick one approach and use it on every table that has the column.
 - Multi-step writes run in a transaction. Redeeming a token and performing the
   action it authorises is one transaction, not two statements.
+- **Expired token rows are not swept.** `refresh_tokens` and
+  `verification_tokens` grow without bound, and rows are checked for expiry on
+  read rather than deleted on a schedule. This is a deliberate choice for a demo:
+  a cron job or `pg_cron` is operational complexity that buys nothing at this
+  scale, and the retained rows make rotation and reuse detection inspectable
+  during the defence. Revisit only if the dataset stops being trivial.
 
 ---
 
@@ -233,7 +279,7 @@ endpoints — the OpenAPI document is a deliverable, not a by-product.
     'Returns a short-lived access token in the body and sets a rotating refresh ' +
     'token as an httpOnly cookie scoped to /api/v1/auth.',
 })
-@ApiOkResponse({ type: AuthTokensDto })
+@ApiOkResponse({ type: AuthSessionDto })   // tokens + user; refresh uses AuthTokensDto
 @ApiUnauthorizedResponse({ description: 'INVALID_CREDENTIALS' })
 @ApiTooManyRequestsResponse({ description: 'RATE_LIMITED' })
 login(@Body() dto: LoginRequestDto) { … }
@@ -306,5 +352,7 @@ Not exhaustive coverage. Test what would be embarrassing to get wrong.
 - [ ] `.env.example` updated if configuration changed
 - [ ] Tests added for logic and for the flow
 - [ ] `npm run lint` and `npm run build` pass
-- [ ] Relevant document in `docs/` updated if behaviour or structure changed
-- [ ] `CLAUDE.md` section 4 updated if a phase completed
+- [ ] Relevant document in `docs/` updated if behaviour or structure changed —
+      `CLAUDE.md` §5.1 says which one
+- [ ] `CLAUDE.md` section 4 progress updated when a stage or phase completes
+- [ ] A Conventional Commit message **proposed**, nothing committed (`CLAUDE.md` §6)

@@ -66,9 +66,12 @@
 
 - [ ] `docker compose up -d` brings up both services cleanly
 - [ ] `postgis` and `vector` are listed as available extensions
+- [ ] `itinera_test` exists alongside `itinera`
 - [ ] Mailpit UI loads
-- [ ] `docs/` contains all five documents; `CLAUDE.md` links resolve
-- [ ] Initial commit: `chore: bootstrap repository structure`
+- [x] `docs/` contains all five documents; `CLAUDE.md` links resolve
+- [ ] Committed as `chore: bootstrap repository structure`
+
+Coarse progress is mirrored in `CLAUDE.md` §4.1; tick both in the same commit.
 
 ---
 
@@ -76,6 +79,11 @@
 
 ### Tasks
 
+0. **Precondition — check the runtime first.** `node -v` must report 24.x.
+   Scaffolding on Node 22 produces a lockfile and a native `argon2` build against
+   the wrong runtime, and switching afterwards means rebuilding both. Add
+   `"engines": { "node": ">=24" }` to `backend/package.json` so the mismatch fails
+   loudly for anyone else who clones the repository.
 1. Scaffold in `backend/`:
    ```bash
    npx @nestjs/cli new backend --package-manager npm --strict
@@ -89,6 +97,17 @@
    - `configuration.ts`: typed factory grouping variables by concern
    - `config.module.ts`: global `ConfigModule` with `validate` wired to the Zod
      schema so a bad environment crashes at startup
+   - **The schema enforces security floors, not just types.** Configuration is
+     the easiest place to silently undo hard rule 8, because weakening a
+     parameter there looks like a settings change rather than a code change.
+     Minimums, enforced at startup:
+     - `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`: at least 32 characters, and
+       **not equal to each other** — one secret for both defeats the point of
+       separate token types
+     - `ARGON2_MEMORY_COST` ≥ 19456, `ARGON2_TIME_COST` ≥ 2,
+       `ARGON2_PARALLELISM` ≥ 1 (the OWASP baseline is a floor, not a default)
+     - in production only: `MAIL_SECURE` true unless the host is explicitly
+       local, and `CORS_ORIGINS` non-empty and not `*`
 5. **Common layer** — `src/common/`: `DomainException` base and subclasses,
    `AllExceptionsFilter` producing the standard envelope, `LoggingInterceptor`
    with a request id, `@Public()` and `@CurrentUser()` decorators.
@@ -140,12 +159,15 @@
    It must run **before** generated migrations. Name it so it sorts first.
 5. Generate and review the schema migration: `npm run db:generate`, read the SQL,
    commit it, then `npm run db:migrate`.
-6. Add scripts: `db:generate`, `db:migrate`, `db:studio`, `db:seed`.
+6. Add scripts: `db:generate`, `db:migrate`, `db:studio`, `db:seed`. The migrate
+   script must accept the target from the environment so the same command can be
+   pointed at `DATABASE_URL_TEST`; add `db:migrate:test` for the e2e database.
 7. Extend `/health/ready` with a real `SELECT 1` database check.
 
 ### Definition of Done
 
 - [ ] Migrations apply to an empty database from scratch
+- [ ] The test database is migrated too, and the e2e suite connects to it
 - [ ] All four tables exist with the intended indexes and constraints
 - [ ] `docker compose down -v` followed by up and migrate reproduces the schema
 - [ ] `/health/ready` reports the database honestly (fails when it is stopped)
@@ -266,7 +288,9 @@ Pure logic, no HTTP. Unit-testable in isolation.
      path: '/api/v1/auth', maxAge: refreshTtlMs }
    ```
 7. **Rate limiting**: `@nestjs/throttler` globally, with per-route overrides
-   matching the table in `docs/04-api-contract.md` §3.1.
+   matching the table in `docs/04-api-contract.md` §3.1. One of those limits is
+   **per email rather than per IP** (`forgot-password`) and needs a custom
+   tracker — see the implementation note under that table before writing it.
 8. End-to-end tests: register → `/users/me` → refresh → logout → refresh fails;
    reuse of a rotated token revokes the family; login with a wrong password
    returns `INVALID_CREDENTIALS`.
@@ -422,6 +446,27 @@ and installs pgvector, and point the `db` service at it with `build:`. Resolve
 this in stage 0 — it is the one piece of infrastructure that must be settled
 before anything else.
 
+**Second note — the test database.** `POSTGRES_DB` creates only `itinera`, so
+`itinera_test` (see Appendix B) will not exist and the e2e suite will fail on a
+fresh machine with a confusing connection error. Create it from an init script
+mounted into the container:
+
+```yaml
+    volumes:
+      - itinera-db-data:/var/lib/postgresql/data
+      - ./infra/db/init:/docker-entrypoint-initdb.d:ro
+```
+
+```sql
+-- infra/db/init/10-create-test-db.sql
+CREATE DATABASE itinera_test OWNER itinera;
+```
+
+Scripts in that directory run **only when the data volume is empty**, so after
+`docker compose down -v` it is recreated automatically, and on an existing volume
+it is skipped. Both databases need the extensions and the migrations, so stage 2
+runs the migration command against each.
+
 ---
 
 ## Appendix B — `.env.example`
@@ -436,6 +481,9 @@ CORS_ORIGINS=http://localhost:5173
 
 # ─── database ────────────────────────────────────────────────
 DATABASE_URL=postgresql://itinera:itinera@localhost:5432/itinera
+# separate database in the SAME container — e2e tests truncate tables, so they
+# must never be able to reach the development data
+DATABASE_URL_TEST=postgresql://itinera:itinera@localhost:5432/itinera_test
 
 # ─── authentication ──────────────────────────────────────────
 # generate with: openssl rand -base64 48

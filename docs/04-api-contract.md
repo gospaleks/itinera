@@ -60,6 +60,16 @@ Interactive documentation: `/api/docs` · raw document: `/api/docs-json`
 | `POST` | `/auth/reset-password` | Public | 5 / hour | Complete password recovery |
 | `POST` | `/auth/change-password` | Bearer | 5 / hour | Change password while signed in |
 
+**Implementation note on `forgot-password`.** Its limit is *per email*, not per
+IP, so `@nestjs/throttler`'s default tracker is wrong for it — that one keys on
+the client address. It needs a custom tracker deriving the key from the submitted
+email address (`getTracker()` override on a route-scoped guard). The key must be
+derived from the **submitted** address alone, so the counter advances identically
+whether or not an account exists — an attacker must see the same three-then-429
+pattern for every address they try. If the limiter ever consulted the database
+first, it would become exactly the enumeration oracle that this endpoint's
+unconditional 204 was designed to close.
+
 ### 3.2 `POST /auth/register` — Public
 
 Creates a user, creates the empty travel profile, issues tokens, and sends a
@@ -74,7 +84,7 @@ immediately.
   "displayName": "Aleksandar"      // 2–64 characters
 }
 
-// 201 Created
+// 201 Created — AuthSessionSchema
 {
   "accessToken": "eyJhbGci…",
   "expiresIn": 900,
@@ -82,11 +92,17 @@ immediately.
     "id": "0193…",
     "email": "user@example.com",
     "displayName": "Aleksandar",
+    "avatarUrl": null,
     "emailVerified": false,
-    "createdAt": "2026-08-01T10:00:00.000Z"
+    "createdAt": "2026-08-01T10:00:00.000Z",
+    "lastLoginAt": null
   }
 }
 ```
+
+The nested `user` object is the **same** `UserResponseSchema` that `GET
+/users/me` returns — one user shape across the whole API, so the generated
+frontend client has one `User` type. See `docs/03-backend-conventions.md` §3.1.
 
 Sets the `refresh_token` cookie. Errors: `VALIDATION_FAILED`,
 `EMAIL_ALREADY_REGISTERED`, `RATE_LIMITED`.
@@ -102,7 +118,7 @@ sign-up experience, and it is documented rather than hidden.
 // request
 { "email": "user@example.com", "password": "…" }
 
-// 200 OK — identical body shape to register
+// 200 OK — AuthSessionSchema, identical body shape to register
 ```
 
 Sets the `refresh_token` cookie. Errors: `VALIDATION_FAILED`,
@@ -117,7 +133,7 @@ Empty body. Reads `refresh_token` from the cookie, verifies it, **rotates** it,
 and returns a new access token.
 
 ```jsonc
-// 200 OK
+// 200 OK — AuthTokensSchema, no user object
 { "accessToken": "eyJhbGci…", "expiresIn": 900 }
 ```
 

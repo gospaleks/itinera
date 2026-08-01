@@ -69,6 +69,11 @@ itinera/
 ├─ docker-compose.yml          # PostgreSQL (PostGIS + pgvector), Mailpit
 ├─ .gitignore
 │
+├─ infra/
+│  └─ db/
+│     ├─ Dockerfile            # only if no image carries PostGIS and pgvector
+│     └─ init/                 # runs once on an empty volume; creates itinera_test
+│
 ├─ docs/                       # source of truth — see CLAUDE.md §2
 │  ├─ 00-project-overview.md
 │  ├─ 01-architecture.md       # this file

@@ -75,17 +75,102 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 ## 4. Current state
 
-- **Active plan:** `docs/plans/01-bootstrap-and-auth.md`
-- **Current phase:** Phase 0 — repository bootstrap (nothing implemented yet)
-- **Focus:** backend only. The frontend directory exists but is intentionally
-  empty; its structure will be decided later and is **not** to be scaffolded
-  proactively.
+> Keep this section literally true. It is the first thing every session reads, and
+> a session that trusts a stale checklist will redo or skip work. Tick a box in
+> the same commit that earns it.
 
-Update this section when a phase completes.
+- **Phase:** 1 of 6 — *Repository bootstrap and authentication*
+  (phases are defined in [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
+- **Active plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md)
+- **Position in the plan:** Stage 0, partially complete
+- **Focus:** backend only. The frontend directory is intentionally empty; its
+  structure will be decided later and is **not** to be scaffolded proactively.
+
+### 4.1 Plan 01 progress
+
+| Stage | Scope | State |
+|---|---|---|
+| 0 | Repository skeleton, Docker Compose, docs wiring | **in progress** |
+| 1 | NestJS skeleton: config, common layer, logging, Swagger, health | not started |
+| 2 | Database layer: Drizzle schema, migrations, extensions | not started |
+| 3 | Mail module: Nodemailer, typed templates, Mailpit | not started |
+| 4 | Password and token services (pure logic, unit-tested) | not started |
+| 5 | Core auth flows: register, login, refresh rotation, logout | not started |
+| 6 | Optional email verification | not started |
+| 7 | Password recovery and change | not started |
+| 8 | Hardening, seeds, Postman, document reconciliation | not started |
+
+**Stage 0 — what exists and what does not:**
+
+- [x] Git repository on `main`
+- [x] `CLAUDE.md` and `docs/00`–`docs/04` in place, links resolve
+- [x] `docs/plans/01-bootstrap-and-auth.md` in place
+- [ ] `.gitignore`
+- [ ] `README.md`
+- [ ] `docker-compose.yml` — **including the unresolved PostGIS + pgvector image
+      question in the plan's Appendix A**, which must be settled before Stage 1
+- [ ] `backend/` and `frontend/` directories (`frontend/` gets only `.gitkeep`)
+- [ ] Infrastructure verified: both extensions available, Mailpit UI reachable
+
+### 4.2 Known environment gap
+
+The local toolchain is **Node v22.14.0**; `docs/02-tech-stack.md` specifies
+**Node 24 LTS**. Node 22 is in maintenance LTS and is not what the thesis
+documents as the runtime. Install Node 24 before Stage 1 scaffolding, so the
+lockfile and any native build (`argon2`) are produced against the documented
+runtime rather than migrated to it later. Verify with `node -v` and record the
+requirement in `backend/package.json` `engines`.
 
 ---
 
-## 5. Working agreements
+## 5. Documentation map — where new knowledge goes
+
+`docs/` is the memory shared between sessions. Knowledge that stays only in a
+chat transcript is lost; knowledge written into the wrong file is worse, because
+the next session reads the right file and finds nothing. Route it deliberately.
+
+### 5.1 Routing table
+
+| What you learned, decided, or changed | Where it goes |
+|---|---|
+| Added, removed, or changed an HTTP endpoint | `docs/04-api-contract.md`, **and** regenerate `backend/openapi.json` |
+| Added a dependency, or changed a pinned version | `docs/02-tech-stack.md` — with the rationale and the rejected alternative. Approval first (hard rule 1) |
+| A coding rule, naming convention, error or validation pattern | `docs/03-backend-conventions.md` |
+| A new module, a changed module boundary, a changed request flow, a schema change | `docs/01-architecture.md` |
+| Scope changed: a new capability, a new non-goal, a phase redefined | `docs/00-project-overview.md` |
+| Progress through the active plan | `CLAUDE.md` §4 checklist, **and** the plan's own Definition of Done boxes |
+| A significant decision that spans documents, or that **reverses** an earlier one | `docs/adr/NNNN-<slug>.md` — see `docs/adr/README.md` |
+| Work belonging to a later phase | A new `docs/plans/NN-<slug>.md`, written when the previous plan completes — not before |
+| A finding true only for this session (a debugging detail, a temporary workaround) | Nowhere in `docs/`. Report it in the reply |
+
+### 5.2 When to create a new document
+
+Default to editing an existing document. A new numbered document is justified
+only when a concern is genuinely cross-cutting and would otherwise be duplicated
+across two or more existing files.
+
+Documents already anticipated — create them when their phase begins, not before:
+
+| Document | Create when | Contents |
+|---|---|---|
+| `docs/05-security-model.md` | Phase 3, with the first MCP server | Threat model for the agentic surface: prompt injection, tool poisoning, the `userId` trust boundary, approval gating. Phase 1's auth security stays in `01`/`03` |
+| `docs/06-frontend-conventions.md` | Phase 4, with the first frontend code | Frontend structure, state, the generated API client |
+| `docs/plans/02-agent-core.md` | Plan 01 is complete | Mastra, streaming chat, memory, native tools |
+
+Creating a document is not finished until it is **registered**: add it to §2
+above, add it to the repository map in §8, and link to it from whichever document
+previously owned that content.
+
+### 5.3 What never goes in `docs/`
+
+Secrets or real credentials; generated artefacts other than `openapi.json`;
+narration of work already visible in git history; and speculative design for
+phases that have not started — that belongs in the plan for that phase, written
+when the phase begins.
+
+---
+
+## 6. Working agreements
 
 - **Plan before coding.** For any task larger than a single file, state the plan
   and the files you will touch first.
@@ -94,6 +179,11 @@ Update this section when a phase completes.
   depend on.
 - **One concern per commit.** Conventional Commits format
   (`feat(auth): ...`, `fix(db): ...`, `docs: ...`, `chore: ...`).
+- **Never commit. Propose the message instead.** After finishing a change, end
+  the reply with a suggested Conventional Commit message — one per logical
+  concern when the work splits into several. The repository owner reviews and
+  commits. Do not run `git commit`, `git push`, or stage files unless asked to in
+  that specific message.
 - **When a document and the code disagree, the document is wrong** — update it in
   the same change that changes the code. These documents are the shared memory
   between sessions; stale documents are worse than missing ones.
@@ -105,7 +195,7 @@ Update this section when a phase completes.
 
 ---
 
-## 6. Commands
+## 7. Commands
 
 Run from `backend/` unless stated otherwise.
 
@@ -144,21 +234,25 @@ Local service endpoints:
 
 ---
 
-## 7. Repository map
+## 8. Repository map
+
+Entries marked *(planned)* do not exist yet; see §4 for what is actually there.
 
 ```
 itinera/
 ├─ CLAUDE.md              # this file
-├─ README.md
-├─ docker-compose.yml     # PostgreSQL (PostGIS + pgvector), Mailpit
+├─ README.md              # (planned, stage 0)
+├─ docker-compose.yml     # (planned, stage 0) PostgreSQL + PostGIS + pgvector, Mailpit
+├─ infra/db/              # (planned, stage 0) database image and init scripts
 ├─ docs/                  # source of truth for architecture and plans
 │  ├─ 00-project-overview.md
 │  ├─ 01-architecture.md
 │  ├─ 02-tech-stack.md
 │  ├─ 03-backend-conventions.md
 │  ├─ 04-api-contract.md
+│  ├─ adr/                # architecture decision records — see adr/README.md
 │  └─ plans/
 │     └─ 01-bootstrap-and-auth.md
-├─ backend/               # NestJS 11 API + agent + custom MCP servers
-└─ frontend/              # Vite + React 19 (not started — do not scaffold)
+├─ backend/               # (planned, stage 1) NestJS 11 API + agent + custom MCP servers
+└─ frontend/              # (planned, stage 0, empty) Vite + React 19 — do not scaffold
 ```
