@@ -119,20 +119,22 @@ Rules that follow:
 ```
 backend/
 ├─ src/
-│  ├─ main.ts                     # bootstrap: prefix, versioning, CORS, Swagger
+│  ├─ main.ts                     # bootstrap: logger, helmet, CORS, Swagger, listen
 │  ├─ app.module.ts               # composition root — MastraModule imported LAST
+│  ├─ app.setup.ts                # routing conventions shared with the export script
+│  ├─ swagger.ts                  # the single DocumentBuilder configuration
 │  │
 │  ├─ config/
 │  │  ├─ env.schema.ts            # Zod schema for process.env — fail fast
 │  │  ├─ configuration.ts         # typed config factory
+│  │  ├─ logger.config.ts         # pino options, including redaction
 │  │  └─ config.module.ts
 │  │
 │  ├─ common/
-│  │  ├─ decorators/              # @Public, @CurrentUser, @ApiStandardErrors
-│  │  ├─ guards/                  # JwtAuthGuard (registered globally)
-│  │  ├─ filters/                 # AllExceptionsFilter, DomainExceptionFilter
-│  │  ├─ interceptors/            # LoggingInterceptor
-│  │  ├─ exceptions/              # DomainException hierarchy
+│  │  ├─ decorators/              # @Public, @CurrentUser
+│  │  ├─ guards/                  # JwtAuthGuard (registered globally, stage 5)
+│  │  ├─ filters/                 # AllExceptionsFilter
+│  │  ├─ exceptions/              # DomainException hierarchy, ERROR_CODES
 │  │  ├─ utils/                   # crypto helpers, time helpers
 │  │  └─ types/
 │  │
@@ -156,13 +158,14 @@ backend/
 │  │  ├─ trips/                   # phase 3+
 │  │  └─ …
 │  │
+│  ├─ scripts/
+│  │  └─ export-openapi.ts        # writes openapi.json without starting the server
+│  │
 │  ├─ agent/                      # phase 2+ — Mastra instance, agents, native tools
 │  └─ mcp/                        # phase 3+ — own MCP servers
 │     └─ travel-profile/
 │
 ├─ test/                          # e2e specs
-├─ scripts/
-│  └─ export-openapi.ts           # writes openapi.json without starting the server
 ├─ drizzle.config.ts
 ├─ openapi.json                   # generated, committed
 ├─ Dockerfile
@@ -300,16 +303,23 @@ leak into server logs, proxies, browser history, and `Referer` headers.
 
 ```
 Request
+  → pino-http                   request id, method, path, duration, redaction
   → Helmet, CORS
-  → ThrottlerGuard              rate limiting
-  → JwtAuthGuard                global; bypassed by @Public()
-  → LoggingInterceptor          request id, method, path, duration
+  → ThrottlerGuard              rate limiting                      (stage 5)
+  → JwtAuthGuard                global; bypassed by @Public()      (stage 5)
   → ZodValidationPipe           body, query, params validated at the boundary
   → Controller → Service → Repository → PostgreSQL
   ← Serialization               response schema strips anything not declared
-  ← Exception filters           domain exception → HTTP status → error envelope
+  ← AllExceptionsFilter         domain exception → HTTP status → error envelope
 Response
 ```
+
+Request logging is `pino-http`'s job alone. It already records method, path,
+status, duration and a per-request id, so a separate `LoggingInterceptor` would
+be a second system logging the same events — the kind of duplication this
+project rejects elsewhere for schemas. The id it generates is echoed in the
+`X-Request-Id` response header and carried into the error envelope, so one
+value ties a user's report to the log line.
 
 Auth is **deny by default**: `JwtAuthGuard` is registered globally and routes opt
 out with `@Public()`. The reverse — remembering to protect each new route — is

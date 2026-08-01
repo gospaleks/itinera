@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "resolvePackageJsonExports": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "declaration": true,
+    "removeComments": true,
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "allowSyntheticDefaultImports": true,
+    "target": "ES2023",
+    "sourceMap": true,
+    "outDir": "./dist",
+    // No "baseUrl" and no "paths": imports are relative. A path alias would be
+    // emitted verbatim into dist/ and fail to resolve at runtime without an
+    // extra rewrite step. Deprecated in TypeScript 7.0 besides.
+    "incremental": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noFallthroughCasesInSwitch": true,
+
+    // The CLI's --strict flag only sets a subset of these individually.
+    // docs/02-tech-stack.md requires full strict mode: the agent tool contract
+    // in phase 2 is typed end to end, and a loose compiler there is expensive.
+    "strict": true,
+    "strictNullChecks": true,
+    "noImplicitAny": true,
+    "strictBindCallApply": true,
+    // Indexing an array or record yields T | undefined. Verbose, but it is the
+    // option that catches the "row exists" assumption before production does.
+    "noUncheckedIndexedAccess": true
+  }
+}

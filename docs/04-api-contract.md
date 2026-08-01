@@ -254,7 +254,16 @@ verify-then-swap flow and is not needed for the demo.
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `GET` | `/health/live` | Public | Process is alive |
-| `GET` | `/health/ready` | Public | Database and SMTP reachable |
+| `GET` | `/health/ready` | Public | Dependencies reachable |
+
+Both return the `@nestjs/terminus` result shape, `{ status, info, error, details }`.
+
+`/health/live` checks nothing on purpose: a liveness probe that fails because
+the database is down invites a restart that cannot fix anything.
+
+`/health/ready` currently has **no indicators registered** — the database check
+arrives in stage 2 and the SMTP check in stage 3, so until then it reports ready
+unconditionally.
 
 ---
 

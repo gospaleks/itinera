@@ -51,9 +51,9 @@
   "rxjs": "^7",
 
   // database
-  "drizzle-orm": "^0.4x",
+  "drizzle-orm": "^0.45",
   "pg": "^8",
-  "drizzle-kit": "^0.3x",              // devDependency
+  "drizzle-kit": "^0.31",              // devDependency
 
   // validation and contracts
   "zod": "^4",
@@ -65,22 +65,38 @@
   "passport": "^0.7",
   "passport-local": "^1",
   "passport-jwt": "^4",
-  "argon2": "^0.4x",
+  "argon2": "^0.45",
   "cookie-parser": "^1.4",
 
   // email
-  "nodemailer": "^7",
+  "nodemailer": "^9",
 
   // operations
   "helmet": "^8",
   "nestjs-pino": "^4",
-  "pino-http": "^10",
+  "pino-http": "^11",
   "pino-pretty": "^13"                 // devDependency
 }
 ```
 
 Type packages: `@types/passport-local`, `@types/passport-jwt`,
 `@types/cookie-parser`, `@types/nodemailer`, `@types/pg`.
+
+**Versions reconciled at the phase 1 boundary (2026-08-02).** Two lines moved
+from what this document originally pinned, per the re-verification rule in §4.5:
+
+- **`nodemailer` `^7` → `^9`.** 9.0.3 is current. The surface this project uses —
+  `createTransport` with SMTP settings, `sendMail` with `html` and `text` — is
+  unchanged across those majors, and defending a library two majors behind with
+  no recorded reason is worse than defending the upgrade. Note that
+  `@types/nodemailer` tracks the v8 line; adequate here, since nodemailer ships
+  no types of its own and the used surface predates the gap.
+- **`pino-http` `^10` → `^11`.** The document was simply stale: `nestjs-pino`
+  4.6.1 accepts `^6` through `^11`.
+
+Installed and verified: NestJS 11.1.28, Zod 4.4.3, nestjs-zod 5.5.0,
+drizzle-orm 0.45.2, drizzle-kit 0.31.10, argon2 0.45.1, PostGIS 3.6.4,
+pgvector 0.8.5.
 
 ### 2.2 Phase 2+ — do not install yet
 
@@ -275,3 +291,6 @@ in parallel HNSW index builds (CVE-2026-3172).
 | Handlebars templates absent from `dist/` | Emails fail only in the container | Avoided entirely — templates are TypeScript |
 | pgvector below 0.8.2 | CVE-2026-3172 | Pin 0.8.2 or later in the Docker image |
 | `class-validator` creeping in alongside Zod | Two parallel schema systems | Zod plus `nestjs-zod` only |
+| `ConfigModule`'s `validate` option with a **transforming** schema | `@nestjs/config` writes the *validated* result back to `process.env` through `assignVariablesToProcess`, which copies only string, number and boolean values. A variable the schema turns into an array or object never returns, and the next read fails with "expected string, received undefined" | Validate inside the `load` factory instead, not via `validate`. Encountered and fixed in stage 1 |
+| `z.coerce.boolean()` on an environment variable | Uses JavaScript truthiness, so the string `"false"` becomes `true` — the setting silently means its opposite | Parse the accepted spellings explicitly; see `envBoolean` in `src/config/env.schema.ts` |
+| npm 12 blocks package install scripts by default | Native and postinstall-dependent packages appear installed but may be unusable | Verified in stage 1: `argon2`, `esbuild`/`drizzle-kit` and `eslint` all work with scripts blocked, so no approval is needed and `@scarf/scarf` telemetry stays inert. Re-check after adding a native dependency |

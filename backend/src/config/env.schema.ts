@@ -1,0 +1,191 @@
+import { z } from 'zod';
+
+/**
+ * The single declaration of every environment variable this process reads.
+ *
+ * This schema is a security boundary, not only a type check. Configuration is
+ * the easiest place to silently undo an authentication decision, because
+ * lowering a number in a `.env` file looks like a settings change rather than a
+ * code change. The floors below are therefore enforced at startup and the
+ * process refuses to boot beneath them (CLAUDE.md hard rule 8).
+ *
+ * `.env.example` mirrors this file exactly. When one changes, both change.
+ */
+
+/**
+ * Environment variables are always strings, so `z.coerce.boolean()` is wrong
+ * here: it applies JavaScript truthiness and turns the string "false" into
+ * `true`. Parse the accepted spellings explicitly instead.
+ */
+const envBoolean = z
+  .string()
+  .transform((value) => value.trim().toLowerCase())
+  .pipe(z.enum(['true', 'false', '1', '0']))
+  .transform((value) => value === 'true' || value === '1');
+
+/** Comma-separated list → trimmed, non-empty entries. */
+const envList = z.string().transform((value) =>
+  value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0),
+);
+
+const postgresUrl = z
+  .string()
+  .refine(
+    (value) =>
+      value.startsWith('postgresql://') || value.startsWith('postgres://'),
+    'must be a postgresql:// connection string',
+  );
+
+// OWASP Password Storage Cheat Sheet baseline. These are floors, not defaults:
+// a lower value may be faster, but it is a weaker password hash.
+const ARGON2_MIN_MEMORY_COST = 19456; // 19 MiB
+const ARGON2_MIN_TIME_COST = 2;
+const ARGON2_MIN_PARALLELISM = 1;
+
+// A 32-character minimum, so a secret cannot be a memorable word someone typed
+// in a hurry. Generate with:
+//   node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
+const JWT_SECRET_MIN_LENGTH = 32;
+
+export const EnvSchema = z
+  .object({
+    // ─── application ────────────────────────────────────────────────
+    NODE_ENV: z
+      .enum(['development', 'test', 'production'])
+      .default('development'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    API_URL: z.url(),
+    FRONTEND_URL: z.url(),
+    CORS_ORIGINS: envList,
+
+    // ─── database ───────────────────────────────────────────────────
+    DATABASE_URL: postgresUrl,
+    // Required only under NODE_ENV=test; see the cross-field checks below.
+    DATABASE_URL_TEST: postgresUrl.optional(),
+
+    // ─── authentication ─────────────────────────────────────────────
+    JWT_ACCESS_SECRET: z
+      .string()
+      .min(
+        JWT_SECRET_MIN_LENGTH,
+        `must be at least ${JWT_SECRET_MIN_LENGTH} characters`,
+      ),
+    JWT_REFRESH_SECRET: z
+      .string()
+      .min(
+        JWT_SECRET_MIN_LENGTH,
+        `must be at least ${JWT_SECRET_MIN_LENGTH} characters`,
+      ),
+    JWT_ACCESS_TTL: z.string().default('15m'),
+    JWT_REFRESH_TTL: z.string().default('7d'),
+
+    ARGON2_MEMORY_COST: z.coerce
+      .number()
+      .int()
+      .min(
+        ARGON2_MIN_MEMORY_COST,
+        `must be at least ${ARGON2_MIN_MEMORY_COST} (OWASP baseline)`,
+      )
+      .default(ARGON2_MIN_MEMORY_COST),
+    ARGON2_TIME_COST: z.coerce
+      .number()
+      .int()
+      .min(
+        ARGON2_MIN_TIME_COST,
+        `must be at least ${ARGON2_MIN_TIME_COST} (OWASP baseline)`,
+      )
+      .default(ARGON2_MIN_TIME_COST),
+    ARGON2_PARALLELISM: z.coerce
+      .number()
+      .int()
+      .min(ARGON2_MIN_PARALLELISM)
+      .default(ARGON2_MIN_PARALLELISM),
+
+    // ─── single-use tokens ──────────────────────────────────────────
+    EMAIL_VERIFICATION_TTL_HOURS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(24),
+    PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().positive().default(30),
+
+    // ─── email ──────────────────────────────────────────────────────
+    MAIL_HOST: z.string().min(1),
+    MAIL_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+    MAIL_SECURE: envBoolean.default(false),
+    MAIL_USER: z.string().optional(),
+    MAIL_PASSWORD: z.string().optional(),
+    MAIL_FROM_NAME: z.string().min(1).default('Itinera'),
+    MAIL_FROM_ADDRESS: z.email(),
+  })
+  .superRefine((env, ctx) => {
+    // Two token types exist so that compromising one does not yield the other.
+    // Reusing a single secret quietly collapses that distinction.
+    if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_REFRESH_SECRET'],
+        message: 'must differ from JWT_ACCESS_SECRET',
+      });
+    }
+
+    // The e2e suite truncates tables. Without its own database it would do that
+    // to whatever DATABASE_URL points at.
+    if (env.NODE_ENV === 'test' && !env.DATABASE_URL_TEST) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DATABASE_URL_TEST'],
+        message: 'is required when NODE_ENV=test',
+      });
+    }
+
+    if (env.NODE_ENV === 'production') {
+      if (env.CORS_ORIGINS.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CORS_ORIGINS'],
+          message: 'must list at least one origin in production',
+        });
+      }
+      // Credentialed CORS plus a wildcard origin would expose the refresh
+      // cookie to any site that asks.
+      if (env.CORS_ORIGINS.includes('*')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CORS_ORIGINS'],
+          message: 'must not be "*" in production; requests carry credentials',
+        });
+      }
+    }
+  });
+
+export type Env = z.infer<typeof EnvSchema>;
+
+/**
+ * Parses and validates the raw environment.
+ *
+ * Throws with every offending variable named, because the failure mode this
+ * prevents is a process that starts happily and fails hours later on first use.
+ */
+export function validateEnv(raw: Record<string, unknown>): Env {
+  const result = EnvSchema.safeParse(raw);
+
+  if (!result.success) {
+    const details = result.error.issues
+      .map((issue) => {
+        const variable = issue.path.join('.') || '(root)';
+        return `  - ${variable}: ${issue.message}`;
+      })
+      .join('\n');
+
+    throw new Error(
+      `Invalid environment configuration:\n${details}\n\n` +
+        'See backend/.env.example for the expected variables.',
+    );
+  }
+
+  return result.data;
+}

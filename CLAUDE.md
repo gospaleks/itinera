@@ -82,7 +82,7 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 - **Phase:** 1 of 6 — *Repository bootstrap and authentication*
   (phases are defined in [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Active plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md)
-- **Position in the plan:** Stage 0 complete — **Stage 1 (NestJS skeleton) is next**
+- **Position in the plan:** Stages 0–1 complete — **Stage 2 (database layer) is next**
 - **Focus:** backend only. The frontend directory is intentionally empty; its
   structure will be decided later and is **not** to be scaffolded proactively.
 
@@ -91,8 +91,8 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 | Stage | Scope | State |
 |---|---|---|
 | 0 | Repository skeleton, Docker Compose, docs wiring | **complete** |
-| 1 | NestJS skeleton: config, common layer, logging, Swagger, health | **next** |
-| 2 | Database layer: Drizzle schema, migrations, extensions | not started |
+| 1 | NestJS skeleton: config, common layer, logging, Swagger, health | **complete** |
+| 2 | Database layer: Drizzle schema, migrations, extensions | **next** |
 | 3 | Mail module: Nodemailer, typed templates, Mailpit | not started |
 | 4 | Password and token services (pure logic, unit-tested) | not started |
 | 5 | Core auth flows: register, login, refresh rotation, logout | not started |
@@ -100,17 +100,24 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 | 7 | Password recovery and change | not started |
 | 8 | Hardening, seeds, Postman, document reconciliation | not started |
 
-`backend/` does not exist yet — `nest new` creates it in Stage 1.
+What Stage 2 inherits: validated configuration with enforced security floors,
+the `ERROR_CODES` vocabulary and `AllExceptionsFilter` envelope, redacted
+request logging with a per-request id, Swagger plus a committed `openapi.json`,
+and `/api/v1/health/live` and `/health/ready`. Readiness reports no real
+indicators yet — **adding the database check is part of Stage 2**, and the SMTP
+check part of Stage 3.
 
 ### 4.2 Verified environment
 
-Checked on 2026-08-01 against the running stack, not assumed:
+Checked on 2026-08-02 against the running stack, not assumed:
 
 | Component | Version | Note |
 |---|---|---|
-| Node.js | 24.18.1 | Matches `docs/02-tech-stack.md`; record `engines` in `backend/package.json` |
-| npm | 12.0.2 | |
+| Node.js | 24.18.1 | Matches `docs/02-tech-stack.md`; `engines: node >=24` is set |
+| npm | 12.0.2 | Blocks package install scripts by default; nothing here needs them |
 | Docker / Compose | 29.1.3 / v5 | |
+| NestJS | 11.1.28 | Express platform |
+| Zod / nestjs-zod | 4.4.3 / 5.5.0 | |
 | PostGIS | 3.6.4 | Creates successfully, `USE_GEOS=1 USE_PROJ=1` |
 | pgvector | 0.8.5 | Above the CVE-2026-3172 floor of 0.8.2 |
 
@@ -245,9 +252,9 @@ Entries marked *(planned)* do not exist yet; see §4 for what is actually there.
 ```
 itinera/
 ├─ CLAUDE.md              # this file
-├─ README.md              # (planned, stage 0)
-├─ docker-compose.yml     # (planned, stage 0) PostgreSQL + PostGIS + pgvector, Mailpit
-├─ infra/db/              # (planned, stage 0) database image and init scripts
+├─ README.md
+├─ docker-compose.yml     # PostgreSQL + PostGIS + pgvector, Mailpit
+├─ infra/db/              # database image and init scripts (creates itinera_test)
 ├─ docs/                  # source of truth for architecture and plans
 │  ├─ 00-project-overview.md
 │  ├─ 01-architecture.md
@@ -257,6 +264,10 @@ itinera/
 │  ├─ adr/                # architecture decision records — see adr/README.md
 │  └─ plans/
 │     └─ 01-bootstrap-and-auth.md
-├─ backend/               # (planned, stage 1) NestJS 11 API + agent + custom MCP servers
-└─ frontend/              # (planned, stage 0, empty) Vite + React 19 — do not scaffold
+├─ backend/               # NestJS 11 API — see docs/01-architecture.md §3
+│  ├─ src/                #   config, common, modules, scripts
+│  ├─ test/               #   e2e specs
+│  ├─ .env.example        #   mirrors src/config/env.schema.ts
+│  └─ openapi.json        #   generated, committed
+└─ frontend/              # empty until phase 4 — do not scaffold
 ```

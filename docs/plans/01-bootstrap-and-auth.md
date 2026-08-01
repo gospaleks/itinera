@@ -93,7 +93,11 @@ Coarse progress is mirrored in `CLAUDE.md` §4.1; tick both in the same commit.
    ```
    Confirm `@nestjs/platform-express` — **never Fastify**.
 2. `tsconfig.json`: `strict: true`, `strictNullChecks: true`,
-   `noUncheckedIndexedAccess: true`, path alias `@/*` → `src/*`.
+   `noUncheckedIndexedAccess: true`. **No path alias** — imports are relative.
+   `nest build` emits `require("@/…")` verbatim, which Node cannot resolve in
+   `dist/` without an extra rewrite step or dependency; `baseUrl` is deprecated
+   in TypeScript 7.0 besides. The CLI's `--strict` flag sets only a subset of
+   these, so check the generated file rather than assuming.
 3. Install phase 1 dependencies from `docs/02-tech-stack.md` §2.1.
 4. **Configuration** — `src/config/`:
    - `env.schema.ts`: Zod schema for every variable (Appendix B)
@@ -111,9 +115,12 @@ Coarse progress is mirrored in `CLAUDE.md` §4.1; tick both in the same commit.
        `ARGON2_PARALLELISM` ≥ 1 (the OWASP baseline is a floor, not a default)
      - in production only: `MAIL_SECURE` true unless the host is explicitly
        local, and `CORS_ORIGINS` non-empty and not `*`
-5. **Common layer** — `src/common/`: `DomainException` base and subclasses,
-   `AllExceptionsFilter` producing the standard envelope, `LoggingInterceptor`
-   with a request id, `@Public()` and `@CurrentUser()` decorators.
+5. **Common layer** — `src/common/`: `DomainException` base plus the
+   `ERROR_CODES` vocabulary from `docs/04-api-contract.md` §2,
+   `AllExceptionsFilter` producing the standard envelope, `@Public()` and
+   `@CurrentUser()` decorators. Concrete exception subclasses arrive with the
+   stage that first throws them, so none of it is dead code. No
+   `LoggingInterceptor`: `pino-http` already logs every request.
 6. **`main.ts`**:
    - global prefix `api`, URI versioning, default version `1`
    - `cookie-parser`
@@ -124,20 +131,30 @@ Coarse progress is mirrored in `CLAUDE.md` §4.1; tick both in the same commit.
      `addBearerAuth()`, `addCookieAuth('refresh_token')`, server URL
    - graceful shutdown hooks
 7. **Health module** with `@nestjs/terminus`: `/health/live` and `/health/ready`.
-8. **Logging**: `nestjs-pino`, pretty in development, JSON otherwise, with
-   redaction for `req.headers.authorization`, `req.body.password`,
+8. **Logging**: `nestjs-pino`, pretty in development, JSON otherwise, silent
+   under `NODE_ENV=test`, with redaction for `req.headers.authorization`,
+   `req.headers.cookie`, `res.headers["set-cookie"]`, `req.body.password`,
    `req.body.newPassword`, `req.body.currentPassword`, `req.body.token`.
-9. **`scripts/export-openapi.ts`**: build the document without listening, write
-   `openapi.json`. Wire `npm run openapi:export`.
+   The two cookie paths matter as much as the Authorization header: the refresh
+   token travels in exactly those, and pino-http logs full response headers.
+9. **`src/scripts/export-openapi.ts`**: build the document without listening,
+   write `openapi.json`. Wire `npm run openapi:export`. It lives inside `src/`
+   so it compiles with the rest of the code — NestJS decorators rule out running
+   it through Node's type stripping, and a second tsconfig is not worth it.
+   Routing conventions come from a shared helper so the exported paths cannot
+   drift from the served ones.
 
 ### Definition of Done
 
-- [ ] `npm run start:dev` boots with no errors
-- [ ] `GET /api/v1/health/live` returns 200
-- [ ] Removing a required environment variable crashes at startup with a clear
-      message naming the variable
-- [ ] Swagger UI renders at `/api/docs`
-- [ ] `npm run openapi:export` writes a valid `openapi.json`
+- [x] `npm run start:dev` boots with no errors
+- [x] `GET /api/v1/health/live` and `/health/ready` return 200
+- [x] Removing a required environment variable crashes at startup with a clear
+      message naming the variable — verified for missing, too-short, identical
+      and below-floor values
+- [x] Swagger UI renders at `/api/docs`; both security schemes present
+- [x] `npm run openapi:export` writes a valid `openapi.json`
+- [x] `build`, `lint`, `test`, `test:e2e` all pass
+- [x] Authorization and cookie headers appear as `[Redacted]` in real log output
 - [ ] Commit: `feat(core): nestjs skeleton with config, logging, swagger`
 
 ---
