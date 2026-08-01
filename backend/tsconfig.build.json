@@ -1,4 +1,23 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["node_modules", "test", "dist", "**/*spec.ts"]
+  "compilerOptions": {
+    // Pinned rather than inferred. TypeScript derives rootDir from the common
+    // ancestor of every compiled file, so a single .ts file outside src/ moves
+    // the whole build to dist/src/… and silently breaks every path that points
+    // into dist/ — `node dist/main`, the OpenAPI export, the migration runner.
+    "rootDir": "./src",
+
+    // Must live inside outDir. nest-cli.json sets deleteOutDir, so dist/ is
+    // wiped before every build; if the incremental build info survives outside
+    // it, TypeScript concludes the output is still current and emits nothing,
+    // leaving a dist/ that contains only the copied assets.
+    "tsBuildInfoFile": "./dist/tsconfig.build.tsbuildinfo"
+  },
+  "exclude": [
+    "node_modules",
+    "test",
+    "dist",
+    "**/*spec.ts",
+    "drizzle.config.ts"
+  ]
 }

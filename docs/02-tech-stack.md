@@ -262,6 +262,14 @@ PostgreSQL 18 is generally available and supported by PostGIS 3.6 and pgvector
 0.8.2. Use **pgvector 0.8.2 or later** — earlier versions carry a buffer overflow
 in parallel HNSW index builds (CVE-2026-3172).
 
+PostgreSQL 18 also ships a native **`uuidv7()`**, which this project uses for
+every primary key. A v7 identifier embeds a timestamp in its high bits, so keys
+are generated in ascending order: inserts append to the right edge of the B-tree
+instead of dirtying a random page each time, and rows sort by creation without a
+secondary index. The cost is that an id discloses when its row was created —
+irrelevant here, where `created_at` sits in the same row anyway. Before 18 this
+would have meant an extension or application-side generation.
+
 ---
 
 ## 4. Version pinning policy
@@ -294,3 +302,7 @@ in parallel HNSW index builds (CVE-2026-3172).
 | `ConfigModule`'s `validate` option with a **transforming** schema | `@nestjs/config` writes the *validated* result back to `process.env` through `assignVariablesToProcess`, which copies only string, number and boolean values. A variable the schema turns into an array or object never returns, and the next read fails with "expected string, received undefined" | Validate inside the `load` factory instead, not via `validate`. Encountered and fixed in stage 1 |
 | `z.coerce.boolean()` on an environment variable | Uses JavaScript truthiness, so the string `"false"` becomes `true` — the setting silently means its opposite | Parse the accepted spellings explicitly; see `envBoolean` in `src/config/env.schema.ts` |
 | npm 12 blocks package install scripts by default | Native and postinstall-dependent packages appear installed but may be unusable | Verified in stage 1: `argon2`, `esbuild`/`drizzle-kit` and `eslint` all work with scripts blocked, so no approval is needed and `@scarf/scarf` telemetry stays inert. Re-check after adding a native dependency |
+| `pg.Pool` without an `error` listener | node-postgres emits `error` on **idle** clients when the connection drops. Node treats an unhandled `error` event as fatal, so the whole API exits the moment the database restarts — precisely when the readiness probe was supposed to report it | `pool.on('error', …)` in `drizzle.provider.ts`. Encountered for real in stage 2: `docker compose stop db` killed the process |
+| A `.ts` file outside `src/` (such as `drizzle.config.ts`) | TypeScript infers `rootDir` from the common ancestor of all compiled files, silently relocating the build to `dist/src/…` and breaking `node dist/main`, the OpenAPI export and the migration runner | `rootDir` and the config file's `exclude` are both pinned in `tsconfig.build.json` |
+| `tsBuildInfoFile` outside `outDir` with `deleteOutDir: true` | Every build after the first wipes `dist/`, then TypeScript reads the surviving build info, concludes nothing changed and emits no JavaScript — leaving a `dist/` containing only copied assets | Pinned to `./dist/tsconfig.build.tsbuildinfo`, so it is deleted together with the output |
+| `Unsupported route path: "/api/*"` at startup | Cosmetic. It originates inside `SwaggerModule.setup` (absent from runs that do not call it) and NestJS auto-converts it to `/api/{*path}` | Nothing to do, but do not add bare `*` routes of your own — see the Express 5 row above |

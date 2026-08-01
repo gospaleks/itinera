@@ -3,6 +3,15 @@
   "collection": "@nestjs/schematics",
   "sourceRoot": "src",
   "compilerOptions": {
-    "deleteOutDir": true
+    "deleteOutDir": true,
+    "watchAssets": true,
+    "assets": [
+      {
+        "include": "database/migrations/**/*.sql"
+      },
+      {
+        "include": "database/migrations/meta/*.json"
+      }
+    ]
   }
 }

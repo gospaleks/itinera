@@ -7,11 +7,15 @@ import {
 } from '@nestjs/terminus';
 
 import { Public } from '../../common';
+import { DatabaseHealthIndicator } from './indicators/database.health-indicator';
 
 @ApiTags('health')
 @Controller('health')
 export class HealthController {
-  constructor(private readonly health: HealthCheckService) {}
+  constructor(
+    private readonly health: HealthCheckService,
+    private readonly database: DatabaseHealthIndicator,
+  ) {}
 
   @Get('live')
   @Public()
@@ -33,12 +37,11 @@ export class HealthController {
   @ApiOperation({
     summary: 'Readiness probe',
     description:
-      'Reports whether the dependencies needed to serve traffic are reachable.',
+      'Reports whether the dependencies needed to serve traffic are reachable. ' +
+      'Returns 503 with the failing dependency named when one is not.',
   })
   ready(): Promise<HealthCheckResult> {
-    // Stage 1 has no dependencies to check yet. The database indicator is added
-    // in stage 2 and the SMTP indicator in stage 3; until then this reports
-    // ready unconditionally, which is honest only because nothing is wired up.
-    return this.health.check([]);
+    // The SMTP indicator is added in stage 3.
+    return this.health.check([() => this.database.isHealthy('database')]);
   }
 }

@@ -256,14 +256,28 @@ verify-then-swap flow and is not needed for the demo.
 | `GET` | `/health/live` | Public | Process is alive |
 | `GET` | `/health/ready` | Public | Dependencies reachable |
 
-Both return the `@nestjs/terminus` result shape, `{ status, info, error, details }`.
+Both return the `@nestjs/terminus` result shape, `{ status, info, error, details }`
+— **not** the standard error envelope, even on failure. A readiness probe whose
+job is to say *which* dependency is down would be useless flattened into
+`INTERNAL_ERROR`, so this is the one documented exception to §2.
 
-`/health/live` checks nothing on purpose: a liveness probe that fails because
-the database is down invites a restart that cannot fix anything.
+```jsonc
+// GET /health/ready — 200 OK
+{ "status": "ok", "info": { "database": { "status": "up" } }, "error": {}, "details": { … } }
 
-`/health/ready` currently has **no indicators registered** — the database check
-arrives in stage 2 and the SMTP check in stage 3, so until then it reports ready
-unconditionally.
+// GET /health/ready — 503 Service Unavailable
+{ "status": "error", "info": {},
+  "error":   { "database": { "status": "down", "message": "unreachable" } },
+  "details": { "database": { "status": "down", "message": "unreachable" } } }
+```
+
+`/health/live` checks nothing on purpose: a liveness probe that fails because the
+database is down invites a restart that cannot fix anything. It stays 200 through
+a database outage.
+
+`/health/ready` currently checks the database; the SMTP check arrives in stage 3.
+Indicator messages are deliberately generic — a driver error carries the host,
+port and database name, and this route is public. The real cause is logged.
 
 ---
 

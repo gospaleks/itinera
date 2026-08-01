@@ -7,6 +7,7 @@ import { ZodValidationPipe } from 'nestjs-zod';
 import { AllExceptionsFilter } from './common';
 import { AppConfigModule, loadConfiguration } from './config';
 import { buildLoggerOptions } from './config/logger.config';
+import { DatabaseModule } from './database';
 import { HealthModule } from './modules/health/health.module';
 
 @Module({
@@ -21,6 +22,7 @@ import { HealthModule } from './modules/health/health.module';
       useFactory: () => buildLoggerOptions(loadConfiguration()),
     }),
 
+    DatabaseModule,
     HealthModule,
 
     // ─────────────────────────────────────────────────────────────────

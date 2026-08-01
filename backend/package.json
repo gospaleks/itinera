@@ -11,6 +11,10 @@
   "scripts": {
     "build": "nest build",
     "openapi:export": "nest build && node dist/scripts/export-openapi.js",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "nest build && node dist/scripts/migrate.js",
+    "db:migrate:test": "nest build && node dist/scripts/migrate.js --test",
+    "db:studio": "drizzle-kit studio",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",

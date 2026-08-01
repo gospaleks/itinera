@@ -4,6 +4,7 @@ import {
   type ExceptionFilter,
   HttpException,
   HttpStatus,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { PinoLogger } from 'nestjs-pino';
@@ -57,6 +58,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const http = host.switchToHttp();
     const request = http.getRequest<Request & { id?: unknown }>();
     const response = http.getResponse<Response>();
+
+    // Health checks are the one documented exception to the error envelope.
+    // Terminus signals a failing dependency by throwing, and its payload names
+    // which one — which is the entire purpose of a readiness probe. Flattening
+    // it into "an unexpected error occurred" would leave an operator with a 503
+    // and no idea what is down.
+    //
+    // Health indicators are therefore responsible for scrubbing their own
+    // messages; see DatabaseHealthIndicator, which reports 'unreachable' rather
+    // than the driver error.
+    const healthCheckPayload = toHealthCheckPayload(exception);
+    if (healthCheckPayload) {
+      response.status(HttpStatus.SERVICE_UNAVAILABLE).json(healthCheckPayload);
+      return;
+    }
 
     const described = this.describe(exception);
 
@@ -132,6 +148,26 @@ export class AllExceptionsFilter implements ExceptionFilter {
       message: 'An unexpected error occurred',
     };
   }
+}
+
+/**
+ * Recognises the `HealthCheckResult` that Terminus throws inside a
+ * `ServiceUnavailableException`, so the readiness probe keeps its own response
+ * shape instead of being rewritten into the standard error envelope.
+ */
+function toHealthCheckPayload(exception: unknown): object | undefined {
+  if (!(exception instanceof ServiceUnavailableException)) {
+    return undefined;
+  }
+
+  const body: unknown = exception.getResponse();
+  const isHealthResult =
+    typeof body === 'object' &&
+    body !== null &&
+    'status' in body &&
+    'details' in body;
+
+  return isHealthResult ? body : undefined;
 }
 
 /**

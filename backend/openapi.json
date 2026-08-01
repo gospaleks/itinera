@@ -173,7 +173,7 @@
     },
     "/api/v1/health/ready": {
       "get": {
-        "description": "Reports whether the dependencies needed to serve traffic are reachable.",
+        "description": "Reports whether the dependencies needed to serve traffic are reachable. Returns 503 with the failing dependency named when one is not.",
         "operationId": "HealthController_ready_v1",
         "parameters": [],
         "responses": {

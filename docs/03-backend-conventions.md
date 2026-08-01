@@ -340,6 +340,27 @@ Not exhaustive coverage. Test what would be embarrassing to get wrong.
 - When behaviour diverges from what a document in `docs/` describes, update the
   document in the same commit.
 
+### 11.1 References to stages and phases in code
+
+A comment may reference a stage or phase **only when it points forward** — it
+marks work that is deliberately not here yet, so the next reader knows the gap
+is intentional rather than an oversight:
+
+```ts
+// The database indicator is added in stage 2 and the SMTP indicator in stage 3.
+return this.health.check([]);
+```
+
+**Removing that comment is part of doing the work it describes.** When stage 2
+adds the database indicator, the sentence goes with it. A marker that outlives
+its stage is worse than no marker: it describes a past that no longer explains
+the present, and a reader has to reconstruct the project's history to find out
+the note is stale.
+
+Never write a comment that labels code by the stage that produced it
+(`// added in stage 1`). Git records that, the comment does not stay true, and
+it explains nothing about why the code is the way it is.
+
 ---
 
 ## 12. Checklist before considering a task done

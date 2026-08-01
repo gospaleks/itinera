@@ -176,21 +176,36 @@ Coarse progress is mirrored in `CLAUDE.md` §4.1; tick both in the same commit.
    CREATE EXTENSION IF NOT EXISTS postgis;
    CREATE EXTENSION IF NOT EXISTS vector;
    ```
-   It must run **before** generated migrations. Name it so it sorts first.
+   Create it with `drizzle-kit generate --custom --name=enable_extensions`, which
+   writes the empty `.sql` file **and** its `meta/_journal.json` entry. A `.sql`
+   file dropped into the folder by hand has no journal entry and is silently
+   never applied. Generate it before the schema migration so it sorts as `0000`.
 5. Generate and review the schema migration: `npm run db:generate`, read the SQL,
    commit it, then `npm run db:migrate`.
-6. Add scripts: `db:generate`, `db:migrate`, `db:studio`, `db:seed`. The migrate
-   script must accept the target from the environment so the same command can be
-   pointed at `DATABASE_URL_TEST`; add `db:migrate:test` for the e2e database.
-7. Extend `/health/ready` with a real `SELECT 1` database check.
+6. Add scripts: `db:generate`, `db:migrate`, `db:migrate:test`, `db:studio`.
+   `drizzle-kit` **generates** migrations; a project-owned
+   `src/scripts/migrate.ts` **applies** them, taking `--test` to target
+   `DATABASE_URL_TEST`. That split avoids `cross-env` on Windows and lets the
+   production image migrate without devDependencies. `db:seed` belongs to
+   stage 8 — it seeds users, which do not exist until stage 5.
+7. Extend `/health/ready` with a real `SELECT 1` database check, and **attach a
+   `pool.on('error')` handler**. node-postgres emits `error` on idle clients when
+   the connection drops; with no listener Node treats it as unhandled and kills
+   the process, so the API would die on a database restart instead of reporting
+   it. Health indicators must also scrub their own messages — a driver error
+   carries host, port and database name, and the readiness route is public.
 
 ### Definition of Done
 
-- [ ] Migrations apply to an empty database from scratch
-- [ ] The test database is migrated too, and the e2e suite connects to it
-- [ ] All four tables exist with the intended indexes and constraints
-- [ ] `docker compose down -v` followed by up and migrate reproduces the schema
-- [ ] `/health/ready` reports the database honestly (fails when it is stopped)
+- [x] Migrations apply to an empty database from scratch
+- [x] The test database is migrated too, and the e2e suite connects to it
+- [x] All four tables exist with the intended indexes and constraints
+- [x] `docker compose down -v` followed by up and migrate reproduces the schema
+- [x] `/health/ready` reports the database honestly (503 naming `database: down`
+      when it is stopped, back to 200 on its own once it returns)
+- [x] The process **survives** a database outage rather than exiting
+- [x] `CHECK` rejects a mixed-case email; `UNIQUE` rejects a duplicate; deleting
+      a user cascades to the profile and both token tables
 - [ ] Commit: `feat(db): drizzle schema and migrations`
 
 ---
@@ -547,76 +562,23 @@ MAIL_FROM_ADDRESS=noreply@gospaleks.rs
 
 ---
 
-## Appendix C — Schema sketch
+## Appendix C — Schema, as built
 
-Indicative, not literal. Verify against the installed Drizzle version's API.
+**Implemented in stage 2. The authoritative version is `backend/src/database/schema/`.**
+This appendix now records only where the built schema departs from the original
+sketch, and why — so the reasoning survives without keeping a second copy of the
+code that would drift out of date.
 
-```ts
-// database/schema/users.ts
-export const users = pgTable('users', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  email: text('email').notNull(),                 // stored lower-cased
-  emailVerified: boolean('email_verified').notNull().default(false),
-  passwordHash: text('password_hash'),            // nullable — future social login
-  displayName: text('display_name').notNull(),
-  avatarUrl: text('avatar_url'),
-  lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [
-  uniqueIndex('users_email_uq').on(t.email),
-]);
+| Departure | Reason |
+|---|---|
+| `id` defaults to `uuidv7()`, not `defaultRandom()` (v4) | PostgreSQL 18 provides `uuidv7()` natively. Time-ordered keys append to the end of the primary key index instead of scattering through it, and they sort by creation time, which makes seeded and debugged data readable. It also matches the `"0193…"` example already used in `docs/04-api-contract.md` |
+| `users` carries `CHECK (email = lower(email))` alongside the unique index | The "stored lower-cased" property was previously guaranteed only by the Zod schema at the controller boundary; seeds, tests and any future non-HTTP caller bypass that. With the check, two accounts differing only in case cannot exist, and lookups stay `where email = $1` on a plain B-tree |
+| Every `updated_at` has `.$onUpdate(() => new Date())` | `defaultNow()` fires only on insert, so without this the column stays frozen at the creation time. It is applied by Drizzle's query builder, which means a raw SQL `UPDATE` bypasses it |
 
-// database/schema/refresh-tokens.ts
-export const refreshTokens = pgTable('refresh_tokens', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  tokenHash: text('token_hash').notNull(),        // sha256 of the raw token
-  familyId: uuid('family_id').notNull(),          // rotation lineage
-  userAgent: text('user_agent'),
-  ip: text('ip'),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  revokedAt: timestamp('revoked_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [
-  uniqueIndex('refresh_tokens_hash_uq').on(t.tokenHash),
-  index('refresh_tokens_user_idx').on(t.userId),
-  index('refresh_tokens_family_idx').on(t.familyId),
-]);
-
-// database/schema/verification-tokens.ts
-export const tokenTypeEnum = pgEnum('verification_token_type', [
-  'email_verification',
-  'password_reset',
-]);
-
-export const verificationTokens = pgTable('verification_tokens', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  tokenHash: text('token_hash').notNull(),
-  type: tokenTypeEnum('type').notNull(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  usedAt: timestamp('used_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [
-  uniqueIndex('verification_tokens_hash_uq').on(t.tokenHash),
-  index('verification_tokens_user_type_idx').on(t.userId, t.type),
-]);
-
-// database/schema/travel-profiles.ts
-// userId is both primary key and foreign key — the 1:1 relationship and the
-// ownership boundary are expressed in the schema itself.
-export const travelProfiles = pgTable('travel_profiles', {
-  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
-  preferences: jsonb('preferences').notNull().default({}),
-  homeCity: text('home_city'),
-  // added by hand-written SQL migration in a later phase:
-  //   home_location geometry(Point, 4326)
-  //   preference_embedding vector(768)
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
-```
+Unchanged from the sketch: the four tables, `password_hash` nullable for a
+future social login, `travel_profiles.user_id` as both primary and foreign key,
+`onDelete: 'cascade'` on every foreign key, `timestamptz` throughout, and the
+PostGIS and pgvector columns deferred to phase 3.
 
 ---
 

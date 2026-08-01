@@ -82,7 +82,7 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 - **Phase:** 1 of 6 — *Repository bootstrap and authentication*
   (phases are defined in [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Active plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md)
-- **Position in the plan:** Stages 0–1 complete — **Stage 2 (database layer) is next**
+- **Position in the plan:** Stages 0–2 complete — **Stage 3 (mail module) is next**
 - **Focus:** backend only. The frontend directory is intentionally empty; its
   structure will be decided later and is **not** to be scaffolded proactively.
 
@@ -92,20 +92,24 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 |---|---|---|
 | 0 | Repository skeleton, Docker Compose, docs wiring | **complete** |
 | 1 | NestJS skeleton: config, common layer, logging, Swagger, health | **complete** |
-| 2 | Database layer: Drizzle schema, migrations, extensions | **next** |
-| 3 | Mail module: Nodemailer, typed templates, Mailpit | not started |
+| 2 | Database layer: Drizzle schema, migrations, extensions | **complete** |
+| 3 | Mail module: Nodemailer, typed templates, Mailpit | **next** |
 | 4 | Password and token services (pure logic, unit-tested) | not started |
 | 5 | Core auth flows: register, login, refresh rotation, logout | not started |
 | 6 | Optional email verification | not started |
 | 7 | Password recovery and change | not started |
 | 8 | Hardening, seeds, Postman, document reconciliation | not started |
 
-What Stage 2 inherits: validated configuration with enforced security floors,
+What Stage 3 inherits: validated configuration with enforced security floors,
 the `ERROR_CODES` vocabulary and `AllExceptionsFilter` envelope, redacted
 request logging with a per-request id, Swagger plus a committed `openapi.json`,
-and `/api/v1/health/live` and `/health/ready`. Readiness reports no real
-indicators yet — **adding the database check is part of Stage 2**, and the SMTP
-check part of Stage 3.
+the Drizzle client and four migrated tables, and a readiness probe that reports
+the database honestly. **Adding the SMTP indicator to `/health/ready` is part of
+Stage 3.**
+
+Two schema properties later stages depend on: primary keys are `uuidv7()`, and
+`users.email` is guaranteed lower-case by a `CHECK` constraint, so a repository
+may query `where email = $1` with a lower-cased parameter and trust it.
 
 ### 4.2 Verified environment
 
