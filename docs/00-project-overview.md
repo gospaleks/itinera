@@ -1,0 +1,193 @@
+# 00 — Project Overview
+
+> **Purpose of this document:** give any agent or developer a complete mental
+> model of *what Itinera is and what it must do*, independent of implementation
+> detail. Read this before `01-architecture.md`.
+>
+> Status: living document. Last updated 2026-08-01.
+
+---
+
+## 1. One-paragraph summary
+
+**Itinera** is a full-stack web application in which an autonomous AI agent
+plans personalised trips through natural-language conversation. The agent is a
+large language model equipped with a decision loop and a set of tools. Most of
+those tools are not built into the application: they are supplied at runtime by
+**MCP servers** — one third-party server (Mapbox, for geospatial data) and one
+or more servers written as part of this project (user travel profile, and later
+simulated travel supply). Users authenticate, so every plan is grounded in that
+specific user's stored preferences and travel history, and the user retains
+control: the agent's steps are visible in real time, can be interrupted, and any
+state-changing action requires explicit approval.
+
+---
+
+## 2. Academic context
+
+This repository is the practical component of a bachelor's thesis:
+
+- **Title:** *Agentski AI sistem zasnovan na velikim jezičkim modelima i Model
+  Context Protocol-u za inteligentno planiranje putovanja*
+- **Institution:** Faculty of Electronic Engineering, University of Niš,
+  Department of Computer Science and Informatics
+- **Supervisor:** prof. dr Dragan Stojanović
+- **Implementation start:** 1 August 2026
+
+Two consequences follow, and they shape every decision in this repository:
+
+1. **The MCP integration is the contribution, not the travel domain.** Travel
+   planning is the vehicle. What is being demonstrated is how an agentic system
+   consumes and exposes tools over a standard protocol. Where a shortcut would
+   bypass MCP, take the longer path.
+2. **Decisions must be defensible in an oral defence.** Every significant choice
+   (ORM, protocol revision, simulation strategy, security control) has a written
+   rationale in `docs/`. If a rationale is missing, that is a defect.
+
+---
+
+## 3. What the system does
+
+### 3.1 Core user journey
+
+1. A user registers and signs in. Each user owns exactly one **travel profile**.
+2. The user states an intent in natural language, for example:
+   *"I'm going to Rome from 12 to 16 September, budget €600, I love food and
+   I hate early mornings."*
+3. The agent loads that user's stored profile and history through a custom MCP
+   server — it does not ask for information it already knows.
+4. The agent calls geospatial tools (geocoding, points of interest, routing,
+   isochrones) through the Mapbox MCP server, and native tools for weather and
+   currency conversion.
+5. The agent streams its progress to the interface: which step it is on, which
+   tool it is calling, what it found.
+6. Where the agent is not confident, it **presents options instead of choosing** —
+   the user picks.
+7. Before any action that changes stored state, the agent **stops and asks for
+   approval**.
+8. The result is a day-by-day itinerary that the user can save, revisit, and
+   give feedback on. Feedback updates the profile, so the next plan is better.
+
+### 3.2 Design principles
+
+| Principle | Meaning in practice |
+|---|---|
+| **Transparency over magic** | The user sees every step the agent takes. No opaque spinner. |
+| **Bounded autonomy** | The agent decides *how* to reach a goal, never *whether* to commit a change. State-changing tools require approval. |
+| **Identity is a trust boundary** | An agent acting for user A can never read or write user B's data, regardless of what the model generates. |
+| **The model produces data, the UI produces presentation** | Tools return structured payloads; the interface renders them. The model writes only connective prose. |
+| **Protocol over glue** | Capabilities are exposed as MCP servers wherever it demonstrates the standard, even when a local function would be simpler. |
+
+### 3.3 Explicit non-goals
+
+- **Real bookings.** No real money, no real reservations. Travel supply is
+  simulated (see §5).
+- **Production-scale operations.** No Kubernetes, no multi-region, no
+  autoscaling. Docker Compose on one machine is the target.
+- **Mobile applications.** Responsive web only.
+- **Multi-language interface.** English UI, English content.
+- **Social features.** No sharing, following, or collaborative editing.
+- **GitHub / social login.** Deferred; email and password only for now.
+
+---
+
+## 4. System capabilities by area
+
+### 4.1 Identity and accounts *(current focus)*
+
+Email-and-password authentication with the full account lifecycle: registration,
+login, token refresh with rotation, logout, optional email verification, forgot
+and reset password, change password. Multi-user by design — the user identifier
+is the key that connects a session to a travel profile and therefore to the
+agent's personalised tools.
+
+Email verification is **optional**: an unverified user can use the application
+and sees a non-blocking prompt to verify.
+
+### 4.2 Conversation and agent *(later phase)*
+
+A streaming chat interface backed by an agent that reasons in multiple steps,
+calls tools, reports progress, can be interrupted, requests approval for
+sensitive operations, and remembers conversation threads per user.
+
+### 4.3 Travel profile *(later phase, exposed over MCP)*
+
+Everything the system knows about a user: preferences and constraints, budget
+profile, saved places, past trips with ratings, and semantic search over free-text
+travel history. Exposed through a project-owned MCP server as tools, resources,
+and prompts.
+
+### 4.4 Travel supply *(later phase, exposed over MCP)*
+
+A simulated catalogue of flights, stays, and activities with deterministic
+pricing and availability, plus a booking flow that never touches real money.
+
+### 4.5 Itinerary output *(later phase)*
+
+Day-by-day plans with a map view, timeline, cost breakdown against budget, and
+persistence so plans can be reopened and refined.
+
+---
+
+## 5. Data: what is real and what is simulated
+
+The supervisor has approved simulated data, because real booking APIs are
+closed, paid, or discontinued. The boundary is deliberate and documented — this
+table belongs in the thesis as-is.
+
+| Domain | Source | Status |
+|---|---|---|
+| Geocoding, points of interest, routing, isochrones | Mapbox, via MCP | **Real** |
+| Weather forecast | Open-Meteo | **Real** |
+| Currency rates | Frankfurter (ECB) | **Real** |
+| Airports, cities, coordinates, airlines | Open datasets, seeded | **Real** |
+| Flight prices and availability | Deterministic generator | **Simulated** |
+| Accommodation offers | Deterministic generator over real coordinates | **Simulated** |
+| Bookings | Own database | **Simulated** |
+| User profiles and history | Own database (seeded for demo) | **Simulated** |
+
+Simulation rules: a real skeleton with synthetic content, a **seeded
+deterministic generator** so the same query always returns the same result,
+realistic price dynamics (season, weekend, lead time, length of stay), and
+deliberate failure cases (sold out, over budget, cancelled) so the agent has to
+recover from problems rather than always succeeding.
+
+---
+
+## 6. Delivery phases
+
+The repository advances one phase at a time. Each phase has its own plan in
+`docs/plans/`.
+
+| Phase | Scope | Outcome |
+|---|---|---|
+| **1** | Repository bootstrap, backend skeleton, **full authentication system**, email delivery, API documentation | A running, documented, secured API with a real user lifecycle |
+| **2** | Agent core: LLM integration, streaming chat endpoint, conversation memory, native weather and currency tools | The agent answers and streams through the API |
+| **3** | MCP integration: Mapbox MCP client, custom `travel-profile` MCP server (tools, resources, prompts, elicitation) | The thesis contribution is demonstrable |
+| **4** | Frontend: chat interface, agent step visibility, approval cards, option selection, map and itinerary views | Demonstrable end-to-end product |
+| **5** | Custom `travel-supply` MCP server, simulated booking flow, approval-gated actions | Depth |
+| **6** | Evaluation, measurement, security demonstration, thesis writing | Results chapter |
+
+Current phase is recorded in `CLAUDE.md`, section 4.
+
+---
+
+## 7. Glossary
+
+| Term | Meaning |
+|---|---|
+| **LLM** | Large language model. Generates text; cannot act on the outside world by itself. |
+| **Tool** | A function the model may request to be called. The application, not the model, executes it. |
+| **Agent** | An LLM plus tools plus a decision loop that pursues a goal over multiple steps. |
+| **Agent loop** | Reason → act → observe → reason again, until the goal is met. |
+| **MCP** | Model Context Protocol. Open standard for connecting AI applications to tools and data. |
+| **MCP host** | The AI application that wants to use tools — here, the Itinera backend. |
+| **MCP client** | Component inside the host holding a connection to exactly one server. |
+| **MCP server** | A program that exposes tools, resources, and prompts over MCP. |
+| **Tools / Resources / Prompts** | The three things an MCP server can offer: callable functions, readable context, reusable prompt templates. |
+| **Elicitation** | An MCP server asking the user for structured input mid-operation. |
+| **HITL** | Human in the loop. The user approves or rejects an agent action before it executes. |
+| **Travel profile** | The per-user record of preferences, constraints, saved places, and trip history. |
+| **Itinerary** | The generated day-by-day plan; the primary output of the system. |
+| **Prompt injection** | Hidden instructions planted in data the agent reads, aiming to hijack its behaviour. |
+| **Tool poisoning** | A malicious MCP server describing its tools so as to extract data from other tools. |

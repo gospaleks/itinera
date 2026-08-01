@@ -1,0 +1,375 @@
+# 01 — Architecture
+
+> System architecture, repository layout, and backend module structure.
+> Backend-focused: the frontend structure is deliberately unspecified and will be
+> added when frontend work begins.
+>
+> Status: living document. Last updated 2026-08-01.
+
+---
+
+## 1. System context
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│  BROWSER                                                             │
+│  frontend/ — Vite + React 19 + TypeScript + Tailwind + shadcn/ui     │
+│  • auth screens        • streaming chat        • map / itinerary     │
+└───────────────┬──────────────────────────────────────────────────────┘
+                │ HTTPS  ·  REST (JSON)  +  streaming responses
+                │ Authorization: Bearer <access token>
+                │ Cookie: refresh_token (httpOnly, auth routes only)
+┌───────────────▼──────────────────────────────────────────────────────┐
+│  backend/ — NestJS 11 on Express 5                                   │
+│                                                                      │
+│  /api/v1/auth      AuthModule      register, login, refresh, reset…  │
+│  /api/v1/users     UsersModule     profile of the signed-in user     │
+│  /api/v1/health    HealthModule    liveness / readiness              │
+│  /api/v1/trips     TripsModule     saved itineraries       (phase 3+)│
+│  /api/agent/*      MastraModule    agent + streaming chat  (phase 2+)│
+│                    ── imported LAST, catch-all controller ──         │
+│                                                                      │
+│  Cross-cutting: global JwtAuthGuard · Zod validation · Swagger ·     │
+│                 throttling · structured logging · exception filters  │
+└───┬─────────────────────┬────────────────────┬───────────────────────┘
+    │                     │                    │
+    ▼                     ▼                    ▼
+┌─────────────┐   ┌────────────────┐   ┌──────────────────────────────┐
+│ PostgreSQL  │   │ SMTP           │   │ MCP servers        (phase 3+)│
+│ 18          │   │ Mailpit (dev)  │   │ • Mapbox MCP     (external)  │
+│ + PostGIS   │   │ gospaleks.rs   │   │ • travel-profile (own)       │
+│ + pgvector  │   │ (production)   │   │ • travel-supply  (own, ph.5) │
+└─────────────┘   └────────────────┘   └──────────────────────────────┘
+                                       ┌──────────────────────────────┐
+                                       │ Native tools       (phase 2+)│
+                                       │ Open-Meteo · Frankfurter FX  │
+                                       └──────────────────────────────┘
+                                       ┌──────────────────────────────┐
+                                       │ LLM provider       (phase 2+)│
+                                       │ Google Gemini / OpenRouter   │
+                                       └──────────────────────────────┘
+```
+
+The backend is a **single deployable process**. The agent is not a separate
+service: Mastra is mounted inside NestJS through `@mastra/nestjs`, so
+authentication, logging, and configuration are shared rather than duplicated.
+
+---
+
+## 2. Repository layout
+
+Backend and frontend are **independent projects**. There is no workspace tool,
+no shared package, and no root `package.json`. Each project has its own
+dependencies, lockfile, lint configuration, and build.
+
+```
+itinera/
+├─ CLAUDE.md                   # session entry point for Claude Code
+├─ README.md                   # human-facing: what this is, how to run it
+├─ docker-compose.yml          # PostgreSQL (PostGIS + pgvector), Mailpit
+├─ .gitignore
+│
+├─ docs/                       # source of truth — see CLAUDE.md §2
+│  ├─ 00-project-overview.md
+│  ├─ 01-architecture.md       # this file
+│  ├─ 02-tech-stack.md
+│  ├─ 03-backend-conventions.md
+│  ├─ 04-api-contract.md
+│  ├─ adr/                     # architecture decision records (as needed)
+│  └─ plans/
+│     └─ 01-bootstrap-and-auth.md
+│
+├─ backend/                    # NestJS API — see §3
+│
+└─ frontend/                   # Vite + React 19 — structure TBD, do not scaffold
+```
+
+### 2.1 Consequence of independent projects: the API contract
+
+Without a shared package, the two projects cannot share Zod schemas directly.
+The contract flows in one direction instead:
+
+```
+backend Zod schemas  →  nestjs-zod  →  OpenAPI document  →  openapi.json
+                                                              │
+                              ┌───────────────────────────────┴──────────┐
+                              ▼                                          ▼
+                    frontend: openapi-typescript                Postman collection
+                    generates types, consumed by
+                    openapi-fetch (typed client)
+```
+
+Rules that follow:
+
+- **The backend is the single source of truth for the API contract.** The
+  frontend never hand-writes request or response types.
+- `openapi.json` is **generated and committed** at `backend/openapi.json`, so a
+  contract change is visible in code review as a diff.
+- Regenerating it is part of the definition of done for any endpoint change.
+
+---
+
+## 3. Backend structure
+
+```
+backend/
+├─ src/
+│  ├─ main.ts                     # bootstrap: prefix, versioning, CORS, Swagger
+│  ├─ app.module.ts               # composition root — MastraModule imported LAST
+│  │
+│  ├─ config/
+│  │  ├─ env.schema.ts            # Zod schema for process.env — fail fast
+│  │  ├─ configuration.ts         # typed config factory
+│  │  └─ config.module.ts
+│  │
+│  ├─ common/
+│  │  ├─ decorators/              # @Public, @CurrentUser, @ApiStandardErrors
+│  │  ├─ guards/                  # JwtAuthGuard (registered globally)
+│  │  ├─ filters/                 # AllExceptionsFilter, DomainExceptionFilter
+│  │  ├─ interceptors/            # LoggingInterceptor
+│  │  ├─ exceptions/              # DomainException hierarchy
+│  │  ├─ utils/                   # crypto helpers, time helpers
+│  │  └─ types/
+│  │
+│  ├─ database/
+│  │  ├─ database.module.ts       # global module exporting the Drizzle client
+│  │  ├─ drizzle.provider.ts      # pg Pool + drizzle(pool, { schema })
+│  │  ├─ schema/
+│  │  │  ├─ index.ts              # re-exports everything (Drizzle needs one object)
+│  │  │  ├─ users.ts
+│  │  │  ├─ refresh-tokens.ts
+│  │  │  ├─ verification-tokens.ts
+│  │  │  └─ travel-profiles.ts
+│  │  ├─ migrations/              # generated by drizzle-kit + handwritten SQL
+│  │  └─ seeds/
+│  │
+│  ├─ modules/
+│  │  ├─ auth/                    # phase 1 — see docs/plans/01
+│  │  ├─ users/                   # phase 1
+│  │  ├─ mail/                    # phase 1
+│  │  ├─ health/                  # phase 1
+│  │  ├─ trips/                   # phase 3+
+│  │  └─ …
+│  │
+│  ├─ agent/                      # phase 2+ — Mastra instance, agents, native tools
+│  └─ mcp/                        # phase 3+ — own MCP servers
+│     └─ travel-profile/
+│
+├─ test/                          # e2e specs
+├─ scripts/
+│  └─ export-openapi.ts           # writes openapi.json without starting the server
+├─ drizzle.config.ts
+├─ openapi.json                   # generated, committed
+├─ Dockerfile
+├─ .env.example                   # committed, mirrors config/env.schema.ts
+└─ package.json
+```
+
+### 3.1 Layering rules
+
+Three layers per feature module, with a strict dependency direction:
+
+```
+Controller  →  Service  →  Repository  →  Drizzle
+   HTTP        business       data           SQL
+```
+
+| Layer | Responsibility | Must not |
+|---|---|---|
+| **Controller** | HTTP shape only: route, status code, validation, Swagger decorators, cookie handling | Contain business rules or touch the database |
+| **Service** | Business rules, orchestration, transactions, domain exceptions | Know about HTTP, `Request`, `Response`, cookies, or status codes |
+| **Repository** | Database queries for one aggregate, returns domain objects | Contain business rules or throw HTTP exceptions |
+
+A service that needs to signal failure throws a **domain exception**; a global
+filter maps it to an HTTP status. This keeps services testable and reusable —
+important because phase 2 calls the same services from agent tools, where there
+is no HTTP request at all.
+
+### 3.2 Module boundaries
+
+- A module owns its database tables. Another module reaches that data through
+  the owning module's **service**, never by querying its tables directly.
+- `AuthModule` owns `users`, `refresh_tokens`, `verification_tokens`.
+  `UsersModule` reads users through `UsersService`, which `AuthModule` imports.
+  (Concretely: `UsersModule` owns the `users` table and exports `UsersService`;
+  `AuthModule` owns the token tables and imports `UsersModule`.)
+- `MailModule` is a leaf: it depends on nothing but configuration, and everything
+  may depend on it.
+- `DatabaseModule` and `ConfigModule` are global.
+
+---
+
+## 4. Authentication architecture
+
+```
+POST /api/v1/auth/login
+        │
+        ▼
+LocalStrategy ── verifies email + password (argon2id) ──► user
+        │
+        ▼
+TokenService
+   ├─ access token  (JWT, ~15 min)  ──► response body ──► kept in memory by SPA
+   └─ refresh token (JWT, ~7 days)  ──► httpOnly cookie, Path=/api/v1/auth
+                                        SHA-256 hash stored in refresh_tokens
+
+Subsequent requests
+        │  Authorization: Bearer <access>
+        ▼
+Global JwtAuthGuard ── JwtStrategy verifies signature and expiry
+        │
+        ▼
+req.user = { id, email }        ← @CurrentUser() in controllers
+        │
+        ▼  (phase 2+)
+Mastra request context: requestContext.set('userId', req.user.id)
+        │
+        ▼
+Agent tool: reads userId from the request context, NEVER from model input
+```
+
+### 4.1 Token design
+
+| | Access token | Refresh token |
+|---|---|---|
+| Lifetime | 15 minutes | 7 days |
+| Transport | `Authorization: Bearer` header | httpOnly, Secure, SameSite cookie |
+| Storage on client | Memory only, never `localStorage` | Browser cookie jar, not readable by JS |
+| Storage on server | None (stateless) | SHA-256 hash row, for rotation and revocation |
+| Rotation | N/A | Every use; the old token is immediately invalidated |
+| Reuse detection | N/A | Presenting an already-rotated token revokes the whole token family |
+
+The refresh cookie path is `/api/v1/auth` — wide enough that `logout` can read
+and clear it, narrow enough that it is not sent with ordinary API calls.
+
+### 4.2 Why this shape
+
+- **Stateless access tokens** scale horizontally and work naturally with
+  streaming responses, which is what phase 2 needs.
+- **Access token in memory** removes the XSS exfiltration path that
+  `localStorage` opens; the 15-minute lifetime bounds the damage if it leaks.
+- **Refresh token in an httpOnly cookie** is unreadable by JavaScript; rotation
+  plus family revocation turns a stolen token into a detectable event rather
+  than silent long-term access.
+- **Identity as a trust boundary** matters more here than in a typical CRUD API,
+  because in phase 2 a language model influences which tools run. Deriving
+  `userId` exclusively from a verified token means no model output, and no
+  prompt injection, can cross from one user's data to another's.
+
+### 4.3 Single-use token pattern (verification and password reset)
+
+Both email verification and password reset use the same mechanism:
+
+1. Generate 32 cryptographically random bytes, encode base64url → this is the
+   value that goes in the emailed link.
+2. Store only its SHA-256 hash in `verification_tokens`, with a type, an expiry,
+   and a `used_at` column.
+3. On redemption: hash the presented value, look it up, check type, expiry, and
+   that `used_at` is null; mark it used inside the same transaction as the
+   action it authorises.
+
+Plain hashing (not argon2) is correct here: these tokens have 256 bits of
+entropy and are short-lived, so they are not brute-forceable — the slow hash
+that passwords need would only add latency.
+
+Password reset additionally **revokes all refresh tokens** for that user, on the
+assumption that a reset may be a response to compromise.
+
+---
+
+## 5. Streaming and authentication *(phase 2 note, decided now)*
+
+The agent endpoint streams. The browser `EventSource` API cannot send custom
+headers, so it cannot carry a bearer token. The decision is therefore:
+
+> **Streaming uses `fetch`-based streaming, not `EventSource`.**
+
+`useChat` from `@ai-sdk/react` already uses `fetch` internally, so the
+`Authorization` header works normally and no cookie-based fallback — with its
+CSRF surface — is needed. Never place a token in a query string: query strings
+leak into server logs, proxies, browser history, and `Referer` headers.
+
+---
+
+## 6. Request lifecycle
+
+```
+Request
+  → Helmet, CORS
+  → ThrottlerGuard              rate limiting
+  → JwtAuthGuard                global; bypassed by @Public()
+  → LoggingInterceptor          request id, method, path, duration
+  → ZodValidationPipe           body, query, params validated at the boundary
+  → Controller → Service → Repository → PostgreSQL
+  ← Serialization               response schema strips anything not declared
+  ← Exception filters           domain exception → HTTP status → error envelope
+Response
+```
+
+Auth is **deny by default**: `JwtAuthGuard` is registered globally and routes opt
+out with `@Public()`. The reverse — remembering to protect each new route — is
+the failure mode that produces accidentally open endpoints.
+
+---
+
+## 7. Local infrastructure
+
+`docker-compose.yml` at the repository root runs only what cannot run in
+process:
+
+| Service | Image | Ports | Purpose |
+|---|---|---|---|
+| `db` | PostgreSQL 18 with PostGIS 3.6 and pgvector 0.8.2 | 5432 | Application data, and later Mastra memory and vector search |
+| `mailpit` | `axllent/mailpit` | 1025 (SMTP), 8025 (UI) | Captures every outgoing email in development; nothing leaves the machine |
+
+The API itself runs on the host in watch mode during development. A `Dockerfile`
+exists for the demo build, but day-to-day work does not containerise the API —
+the rebuild loop is not worth the isolation.
+
+Extensions are enabled by the **first migration**, not by the image:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS postgis;
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+This keeps the schema reproducible on any PostgreSQL that has the extensions
+available, and makes the requirement explicit in version control.
+
+---
+
+## 8. Data model (phase 1)
+
+```
+users ──────1:1────── travel_profiles
+  │
+  ├──1:N──── refresh_tokens        (rotation, family-based revocation)
+  └──1:N──── verification_tokens   (email verification, password reset)
+```
+
+| Table | Notes |
+|---|---|
+| `users` | `email` stored lower-cased with a unique index; `password_hash` is nullable so a future social-login user can exist without one; `email_verified` is a boolean, false by default and non-blocking |
+| `travel_profiles` | `user_id` is both primary key and foreign key — the 1:1 relationship and the ownership boundary are expressed in the schema itself. Created automatically at registration so no later code has to handle a missing profile. PostGIS and pgvector columns are added by hand-written SQL migration. |
+| `refresh_tokens` | `token_hash`, `family_id`, `expires_at`, `revoked_at`, plus context (`user_agent`, `ip`) for the future "active sessions" view |
+| `verification_tokens` | `token_hash`, `type` (enum), `expires_at`, `used_at` |
+
+---
+
+## 9. Constraints carried from earlier decisions
+
+These exist for reasons documented in `02-tech-stack.md`. They are listed here
+because they constrain architecture directly.
+
+1. **NestJS must run on the Express platform.** `@mastra/nestjs` is Express-only
+   and throws at bootstrap under Fastify.
+2. **`MastraModule` registers a catch-all controller.** It must be imported last
+   in `AppModule` and mounted under its own prefix, or it will intercept
+   unrelated routes and return 404s. Verify this the day it is added, not later.
+3. **Express 5 changed wildcard syntax.** NestJS 11 runs on Express 5, so a bare
+   `*` route throws; named wildcards (`/*splat`) are required.
+4. **MCP stays on specification `2025-11-25` and SDK `1.x`.** The `2026-07-28`
+   revision is out of scope for implementation.
+5. **Mastra owns its own tables** in the same database. The Drizzle schema
+   covers only application tables; migrations must never try to reconcile
+   Mastra-managed ones.

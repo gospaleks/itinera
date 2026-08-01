@@ -1,0 +1,276 @@
+# 04 — API Contract
+
+> Canonical catalogue of HTTP endpoints. The generated `backend/openapi.json` is
+> the machine-readable form; this document is the human- and agent-readable form
+> and additionally covers routes Swagger cannot see.
+>
+> Update this file in the same change as any endpoint change.
+>
+> Status: Phase 1 (authentication). Later phases append sections.
+
+---
+
+## 1. Conventions
+
+- **Base path:** `/api/v1`
+- **Content type:** `application/json` in both directions
+- **Authentication:** `Authorization: Bearer <accessToken>` unless marked
+  **Public**
+- **Refresh cookie:** `refresh_token`, `HttpOnly`, `Secure` (production),
+  `SameSite=Strict`, `Path=/api/v1/auth`
+- **Rate limits** are per IP address unless stated otherwise
+- **Errors** always use the envelope from `docs/03-backend-conventions.md` §4;
+  the `code` field is the stable contract, not `message`
+
+Interactive documentation: `/api/docs` · raw document: `/api/docs-json`
+
+---
+
+## 2. Standard error codes
+
+| `code` | HTTP | Meaning |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | Request failed schema validation; `details` lists field errors |
+| `INVALID_CREDENTIALS` | 401 | Wrong email or wrong password — deliberately indistinguishable |
+| `UNAUTHENTICATED` | 401 | Missing, malformed, or expired access token |
+| `INVALID_REFRESH_TOKEN` | 401 | Refresh token missing, expired, revoked, or already used |
+| `FORBIDDEN` | 403 | Authenticated but not permitted |
+| `NOT_FOUND` | 404 | Resource does not exist |
+| `EMAIL_ALREADY_REGISTERED` | 409 | Registration with an existing email |
+| `INVALID_TOKEN` | 400 | Verification or reset token invalid, expired, or already used |
+| `RATE_LIMITED` | 429 | Throttle exceeded; `Retry-After` header present |
+| `INTERNAL_ERROR` | 500 | Unexpected failure; details logged, not returned |
+
+---
+
+## 3. Authentication — `/api/v1/auth`
+
+### 3.1 Route summary
+
+| Method | Path | Auth | Rate limit | Purpose |
+|---|---|---|---|---|
+| `POST` | `/auth/register` | Public | 5 / hour | Create an account and sign in |
+| `POST` | `/auth/login` | Public | 5 / minute | Authenticate |
+| `POST` | `/auth/refresh` | Cookie | 30 / minute | Rotate tokens |
+| `POST` | `/auth/logout` | Cookie | 30 / minute | Revoke the current refresh token |
+| `POST` | `/auth/logout-all` | Bearer | 10 / hour | Revoke every session |
+| `POST` | `/auth/verify-email` | Public | 10 / hour | Redeem a verification token |
+| `POST` | `/auth/resend-verification` | Bearer | 3 / hour | Send a new verification email |
+| `POST` | `/auth/forgot-password` | Public | 3 / hour per email | Start password recovery |
+| `POST` | `/auth/reset-password` | Public | 5 / hour | Complete password recovery |
+| `POST` | `/auth/change-password` | Bearer | 5 / hour | Change password while signed in |
+
+### 3.2 `POST /auth/register` — Public
+
+Creates a user, creates the empty travel profile, issues tokens, and sends a
+verification email. Verification is **optional**: the account is usable
+immediately.
+
+```jsonc
+// request
+{
+  "email": "user@example.com",     // valid email, lower-cased and trimmed
+  "password": "correct horse battery staple",  // 12–128 characters
+  "displayName": "Aleksandar"      // 2–64 characters
+}
+
+// 201 Created
+{
+  "accessToken": "eyJhbGci…",
+  "expiresIn": 900,
+  "user": {
+    "id": "0193…",
+    "email": "user@example.com",
+    "displayName": "Aleksandar",
+    "emailVerified": false,
+    "createdAt": "2026-08-01T10:00:00.000Z"
+  }
+}
+```
+
+Sets the `refresh_token` cookie. Errors: `VALIDATION_FAILED`,
+`EMAIL_ALREADY_REGISTERED`, `RATE_LIMITED`.
+
+Notes: a failure to send the verification email must not fail registration — it
+is logged and the user can request a resend. Registration necessarily reveals
+whether an email is taken; this is the accepted trade-off against a confusing
+sign-up experience, and it is documented rather than hidden.
+
+### 3.3 `POST /auth/login` — Public
+
+```jsonc
+// request
+{ "email": "user@example.com", "password": "…" }
+
+// 200 OK — identical body shape to register
+```
+
+Sets the `refresh_token` cookie. Errors: `VALIDATION_FAILED`,
+`INVALID_CREDENTIALS`, `RATE_LIMITED`.
+
+Notes: performs a dummy hash verification when the email does not exist, so
+response time does not disclose account existence. Updates `last_login_at`.
+
+### 3.4 `POST /auth/refresh` — Refresh cookie
+
+Empty body. Reads `refresh_token` from the cookie, verifies it, **rotates** it,
+and returns a new access token.
+
+```jsonc
+// 200 OK
+{ "accessToken": "eyJhbGci…", "expiresIn": 900 }
+```
+
+Errors: `INVALID_REFRESH_TOKEN`, `RATE_LIMITED`.
+
+Notes: rotation is mandatory — the presented token is invalidated whether or not
+the response reaches the client. Presenting an **already rotated** token is
+treated as theft: the entire token family is revoked and every session for that
+user ends.
+
+### 3.5 `POST /auth/logout` — Refresh cookie
+
+Empty body. Revokes the presented refresh token and clears the cookie.
+Returns `204 No Content`. **Idempotent** — a missing or invalid cookie still
+returns 204.
+
+### 3.6 `POST /auth/logout-all` — Bearer
+
+Revokes every refresh token for the current user and clears the cookie.
+Returns `204 No Content`.
+
+### 3.7 `POST /auth/verify-email` — Public
+
+```jsonc
+// request
+{ "token": "base64url…" }   // from the emailed link
+
+// 200 OK
+{ "emailVerified": true }
+```
+
+Errors: `INVALID_TOKEN`, `RATE_LIMITED`. The token is single use and expires
+after 24 hours. Redeeming an already-redeemed token returns `INVALID_TOKEN`;
+the client may treat this as benign if the account is already verified.
+
+### 3.8 `POST /auth/resend-verification` — Bearer
+
+Empty body. Sends a fresh verification email to the signed-in user and
+invalidates previously issued verification tokens. Returns `204 No Content`,
+including when the address is already verified.
+
+### 3.9 `POST /auth/forgot-password` — Public
+
+```jsonc
+// request
+{ "email": "user@example.com" }
+
+// 204 No Content — always, regardless of whether the account exists
+```
+
+Errors: `VALIDATION_FAILED`, `RATE_LIMITED`.
+
+Notes: **must not** disclose account existence. Response time must be comparable
+in both cases, so email sending is dispatched without awaiting delivery. The
+token expires after 30 minutes and is single use; issuing a new one invalidates
+any outstanding token for that user.
+
+### 3.10 `POST /auth/reset-password` — Public
+
+```jsonc
+// request
+{ "token": "base64url…", "newPassword": "…" }   // 12–128 characters
+
+// 204 No Content
+```
+
+Errors: `VALIDATION_FAILED`, `INVALID_TOKEN`, `RATE_LIMITED`.
+
+Notes: redeeming the token, updating the hash, and revoking **all** refresh
+tokens for the user happen in one transaction. A confirmation email is sent
+afterwards. The client must sign in again — no tokens are returned here, so a
+reset link cannot be turned directly into a session.
+
+### 3.11 `POST /auth/change-password` — Bearer
+
+```jsonc
+// request
+{ "currentPassword": "…", "newPassword": "…" }
+
+// 204 No Content
+```
+
+Errors: `VALIDATION_FAILED`, `INVALID_CREDENTIALS`, `RATE_LIMITED`.
+
+Notes: revokes all refresh tokens **except** the current session, so other
+devices are signed out while the active one continues. Sends a confirmation
+email.
+
+---
+
+## 4. Users — `/api/v1/users`
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/users/me` | Bearer | Current user |
+| `PATCH` | `/users/me` | Bearer | Update `displayName`, `avatarUrl` |
+
+```jsonc
+// GET /users/me — 200 OK
+{
+  "id": "0193…",
+  "email": "user@example.com",
+  "displayName": "Aleksandar",
+  "avatarUrl": null,
+  "emailVerified": false,
+  "createdAt": "2026-08-01T10:00:00.000Z",
+  "lastLoginAt": "2026-08-01T12:30:00.000Z"
+}
+```
+
+Changing an email address is out of scope for phase 1 — it requires a
+verify-then-swap flow and is not needed for the demo.
+
+---
+
+## 5. Health — `/api/v1/health`
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/health/live` | Public | Process is alive |
+| `GET` | `/health/ready` | Public | Database and SMTP reachable |
+
+---
+
+## 6. Agent — `/api/agent/*` *(phase 2, not implemented)*
+
+Mounted by `MastraModule` under its own prefix. These routes are **not
+discoverable by `@nestjs/swagger`** because the adapter registers a catch-all
+controller, so they are documented here by hand.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `POST` | `/api/agent/chat/:agentId` | Bearer | Streamed conversation with the agent |
+
+Uses `fetch`-based streaming rather than `EventSource`, so the bearer token
+travels in the `Authorization` header. The `userId` is injected into the Mastra
+request context server-side from the verified token, and is never accepted from
+the request body — a client-supplied `userId` is overwritten, not trusted.
+
+---
+
+## 7. Postman workflow
+
+1. `npm run openapi:export` writes `backend/openapi.json`.
+2. In Postman: **Import → File → `openapi.json`** to generate a collection.
+3. Create an environment with `baseUrl` and `accessToken`.
+4. Add a collection-level post-response script on login and refresh that stores
+   `accessToken` into the environment, so subsequent requests authenticate
+   without manual copying.
+5. Re-import after contract changes. Postman creates a new collection version
+   rather than merging, so keep manual scripts at the environment or folder level
+   where they survive re-import.
+
+Gotchas: server URLs and security schemes must be declared in `DocumentBuilder`
+or Postman will not inherit them; cookie-based routes (`refresh`, `logout`) rely
+on Postman's cookie jar, which must have cookies enabled for `localhost`.

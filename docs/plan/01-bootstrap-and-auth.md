@@ -1,0 +1,549 @@
+# Plan 01 — Repository Bootstrap and Authentication
+
+> **Status:** active
+> **Phase of the project:** 1 of 6 (see `docs/00-project-overview.md` §6)
+> **Goal:** a running, documented, secured NestJS API with a complete
+> email-and-password account lifecycle and working email delivery.
+>
+> Work through the stages in order. Each stage has a **Definition of Done** —
+> do not begin the next stage until the current one is met.
+
+---
+
+## Scope
+
+**In scope**
+
+- Repository skeleton, Docker Compose infrastructure, documentation wiring
+- NestJS 11 backend on Express, TypeScript strict, validated configuration
+- PostgreSQL with Drizzle ORM, migrations, PostGIS and pgvector extensions
+- Email delivery via Nodemailer, captured by Mailpit in development
+- Authentication: register, login, refresh with rotation and reuse detection,
+  logout, logout-all, optional email verification, forgot and reset password,
+  change password
+- Swagger documentation and `openapi.json` export for Postman
+- Rate limiting, security headers, structured logging, health checks
+- Tests for authentication logic and flows
+
+**Out of scope — do not implement**
+
+- GitHub or any social login *(deferred; schema leaves room for it)*
+- Any frontend code *(the directory stays empty)*
+- Mastra, the agent, MCP servers, LLM integration *(phase 2 and later)*
+- Roles, permissions, admin functionality
+- Changing an email address after registration
+- Two-factor authentication, account deletion, session listing UI
+
+---
+
+## Stage 0 — Repository skeleton
+
+### Tasks
+
+1. Initialise the repository with `main` as the default branch.
+2. Create the directory structure:
+   ```
+   itinera/
+   ├─ docs/plans/
+   ├─ backend/
+   └─ frontend/          # empty, with .gitkeep
+   ```
+3. Place the documentation files (`CLAUDE.md` at the root; `00`–`04` in `docs/`;
+   this plan in `docs/plans/`).
+4. Write `README.md`: what Itinera is, prerequisites (Node 24, Docker), how to
+   start infrastructure and the backend, links into `docs/`.
+5. Write `.gitignore`: `node_modules`, `dist`, `.env`, `.env.local`, `coverage`,
+   `*.log`, `.DS_Store`. **`.env.example` must not be ignored.**
+6. Write `docker-compose.yml` (see Appendix A).
+7. Verify: `docker compose up -d`, then confirm both extensions are available:
+   ```bash
+   docker compose exec db psql -U itinera -d itinera \
+     -c "select name from pg_available_extensions where name in ('postgis','vector');"
+   ```
+   Confirm Mailpit responds at http://localhost:8025.
+
+### Definition of Done
+
+- [ ] `docker compose up -d` brings up both services cleanly
+- [ ] `postgis` and `vector` are listed as available extensions
+- [ ] Mailpit UI loads
+- [ ] `docs/` contains all five documents; `CLAUDE.md` links resolve
+- [ ] Initial commit: `chore: bootstrap repository structure`
+
+---
+
+## Stage 1 — NestJS skeleton
+
+### Tasks
+
+1. Scaffold in `backend/`:
+   ```bash
+   npx @nestjs/cli new backend --package-manager npm --strict
+   ```
+   Confirm `@nestjs/platform-express` — **never Fastify**.
+2. `tsconfig.json`: `strict: true`, `strictNullChecks: true`,
+   `noUncheckedIndexedAccess: true`, path alias `@/*` → `src/*`.
+3. Install phase 1 dependencies from `docs/02-tech-stack.md` §2.1.
+4. **Configuration** — `src/config/`:
+   - `env.schema.ts`: Zod schema for every variable (Appendix B)
+   - `configuration.ts`: typed factory grouping variables by concern
+   - `config.module.ts`: global `ConfigModule` with `validate` wired to the Zod
+     schema so a bad environment crashes at startup
+5. **Common layer** — `src/common/`: `DomainException` base and subclasses,
+   `AllExceptionsFilter` producing the standard envelope, `LoggingInterceptor`
+   with a request id, `@Public()` and `@CurrentUser()` decorators.
+6. **`main.ts`**:
+   - global prefix `api`, URI versioning, default version `1`
+   - `cookie-parser`
+   - `helmet`
+   - CORS: explicit origin from configuration, `credentials: true`
+   - global `ZodValidationPipe`
+   - Swagger at `/api/docs` with `DocumentBuilder`: title, description, version,
+     `addBearerAuth()`, `addCookieAuth('refresh_token')`, server URL
+   - graceful shutdown hooks
+7. **Health module** with `@nestjs/terminus`: `/health/live` and `/health/ready`.
+8. **Logging**: `nestjs-pino`, pretty in development, JSON otherwise, with
+   redaction for `req.headers.authorization`, `req.body.password`,
+   `req.body.newPassword`, `req.body.currentPassword`, `req.body.token`.
+9. **`scripts/export-openapi.ts`**: build the document without listening, write
+   `openapi.json`. Wire `npm run openapi:export`.
+
+### Definition of Done
+
+- [ ] `npm run start:dev` boots with no errors
+- [ ] `GET /api/v1/health/live` returns 200
+- [ ] Removing a required environment variable crashes at startup with a clear
+      message naming the variable
+- [ ] Swagger UI renders at `/api/docs`
+- [ ] `npm run openapi:export` writes a valid `openapi.json`
+- [ ] Commit: `feat(core): nestjs skeleton with config, logging, swagger`
+
+---
+
+## Stage 2 — Database layer
+
+### Tasks
+
+1. `src/database/drizzle.provider.ts`: a `pg.Pool` plus
+   `drizzle(pool, { schema })`, exported as an injection token from a global
+   `DatabaseModule`.
+2. `drizzle.config.ts` at `backend/`: schema path, output `src/database/migrations`,
+   dialect `postgresql`, credentials from the environment.
+3. Schema files (Appendix C): `users.ts`, `refresh-tokens.ts`,
+   `verification-tokens.ts`, `travel-profiles.ts`, plus `index.ts` re-exporting
+   all of them.
+4. **First migration is hand-written SQL** enabling the extensions:
+   ```sql
+   CREATE EXTENSION IF NOT EXISTS postgis;
+   CREATE EXTENSION IF NOT EXISTS vector;
+   ```
+   It must run **before** generated migrations. Name it so it sorts first.
+5. Generate and review the schema migration: `npm run db:generate`, read the SQL,
+   commit it, then `npm run db:migrate`.
+6. Add scripts: `db:generate`, `db:migrate`, `db:studio`, `db:seed`.
+7. Extend `/health/ready` with a real `SELECT 1` database check.
+
+### Definition of Done
+
+- [ ] Migrations apply to an empty database from scratch
+- [ ] All four tables exist with the intended indexes and constraints
+- [ ] `docker compose down -v` followed by up and migrate reproduces the schema
+- [ ] `/health/ready` reports the database honestly (fails when it is stopped)
+- [ ] Commit: `feat(db): drizzle schema and migrations`
+
+---
+
+## Stage 3 — Mail module
+
+Build this **before** authentication: verification and reset flows depend on it,
+and a working mail path removes a whole class of debugging later.
+
+### Tasks
+
+1. `src/modules/mail/mail.service.ts`:
+   - one Nodemailer transport created at module initialisation from configuration
+   - `sendMail(to, content: EmailContent)` where
+     `EmailContent = { subject: string; html: string; text: string }`
+   - `verifyConnection()` used by the readiness check
+   - failures are logged with structured context and **never propagated to the
+     caller's HTTP response**
+2. `src/modules/mail/templates/` — typed functions, one file each:
+   - `verify-email.template.ts` → `verifyEmailTemplate({ displayName, verifyUrl, expiresInHours })`
+   - `password-reset.template.ts` → `passwordResetTemplate({ displayName, resetUrl, expiresInMinutes })`
+   - `password-changed.template.ts` → `passwordChangedTemplate({ displayName, changedAt })`
+   - `layout.ts` — a single `wrapLayout(bodyHtml, previewText)` helper providing
+     the shared shell
+3. Template rules:
+   - inline styles only, single-column table layout, maximum width 600 px
+   - every email has both an HTML and a plain-text part
+   - the action URL appears as a button **and** as visible copyable text
+   - no images, no web fonts, no external CSS
+   - the footer states that the message is automated and names the application
+4. Extend `/health/ready` with an SMTP check.
+5. Add a temporary development-only route or a script that sends one of each
+   template, so rendering can be inspected in Mailpit. Remove or gate it behind a
+   non-production guard before the demo.
+
+### Definition of Done
+
+- [ ] All three templates arrive in Mailpit and render correctly in its preview
+- [ ] Plain-text parts are present and readable
+- [ ] An unreachable SMTP host does not crash the application; it logs an error
+- [ ] `/health/ready` reflects SMTP availability
+- [ ] Commit: `feat(mail): nodemailer service and transactional templates`
+
+---
+
+## Stage 4 — Password and token services
+
+Pure logic, no HTTP. Unit-testable in isolation.
+
+### Tasks
+
+1. `PasswordService`
+   - `hash(plain)` and `verify(hash, plain)` using argon2id with
+     `memoryCost: 19456, timeCost: 2, parallelism: 1`
+   - `dummyVerify()` performing a hash comparison against a fixed hash, for
+     equalising login response time on unknown emails
+   - benchmark once and record the measured time per hash in a code comment
+2. `TokenService`
+   - `issueAccessToken(user)` — 15 minutes, payload `{ sub, email }`
+   - `issueRefreshToken(userId, familyId?)` — 7 days; returns the raw token and
+     persists its SHA-256 hash with `family_id`, `expires_at`, `user_agent`, `ip`
+   - `rotateRefreshToken(raw, context)` — verify, look up by hash, and:
+     - not found or expired → `InvalidRefreshTokenException`
+     - **already revoked → reuse detected: revoke the entire family** and throw
+     - valid → mark revoked, issue a replacement in the same family, return both
+       tokens
+   - `revokeToken(raw)`, `revokeAllForUser(userId)`,
+     `revokeAllForUserExcept(userId, raw)`
+3. `VerificationTokenService`
+   - `issue(userId, type)` — 32 random bytes base64url; stores the SHA-256 hash,
+     the type, and an expiry (24 h for verification, 30 min for reset);
+     invalidates outstanding tokens of the same type for that user
+   - `redeem(raw, type)` — inside a transaction: hash, look up, check type,
+     expiry, and unused state, mark used, return the `userId`
+4. Unit tests: hashing round-trip, rejection of a wrong password, rotation
+   invalidating the old token, reuse detection revoking the family, expiry
+   rejection, single-use enforcement.
+
+### Definition of Done
+
+- [ ] All unit tests pass
+- [ ] Reuse detection is covered by an explicit test
+- [ ] No service in this stage imports anything HTTP-related
+- [ ] Commit: `feat(auth): password and token services`
+
+---
+
+## Stage 5 — Core authentication flows
+
+### Tasks
+
+1. **Strategies** — `src/modules/auth/strategies/`
+   - `LocalStrategy` (`usernameField: 'email'`)
+   - `JwtStrategy` — bearer from the header, maps `payload.sub` to
+     `req.user = { id, email }`
+   - `JwtRefreshStrategy` — extracts the token from `req.cookies.refresh_token`,
+     `passReqToCallback: true`
+2. **Guards**: `JwtAuthGuard` registered **globally** with `@Public()` opt-out;
+   `LocalAuthGuard`; `JwtRefreshGuard`.
+3. **`UsersModule`**: `UsersRepository` and `UsersService` owning the `users`
+   table; `GET /users/me` and `PATCH /users/me`.
+4. **`AuthService`**
+   - `register(dto)` — inside one transaction: create the user with the hashed
+     password and create the empty `travel_profile`. Then issue tokens, and
+     dispatch the verification email **without awaiting it**.
+   - `login(user, context)` — issue tokens, update `last_login_at`
+   - `refresh(raw, context)` — delegate to `TokenService.rotateRefreshToken`
+   - `logout(raw)` / `logoutAll(userId)`
+5. **`AuthController`** — routes exactly as specified in
+   `docs/04-api-contract.md` §3.2–3.6, with full Swagger decorators.
+6. **Cookie helper** — one place that sets and clears the refresh cookie, so its
+   attributes cannot drift between endpoints:
+   ```ts
+   { httpOnly: true, secure: isProduction, sameSite: 'strict',
+     path: '/api/v1/auth', maxAge: refreshTtlMs }
+   ```
+7. **Rate limiting**: `@nestjs/throttler` globally, with per-route overrides
+   matching the table in `docs/04-api-contract.md` §3.1.
+8. End-to-end tests: register → `/users/me` → refresh → logout → refresh fails;
+   reuse of a rotated token revokes the family; login with a wrong password
+   returns `INVALID_CREDENTIALS`.
+
+### Definition of Done
+
+- [ ] Full register → login → refresh → logout cycle works over HTTP
+- [ ] A route without `@Public()` returns 401 without a token
+- [ ] Refresh rotation is observable — the old cookie stops working
+- [ ] Reuse of a rotated refresh token ends all sessions for that user
+- [ ] `password_hash` appears in no response, verified by test
+- [ ] Rate limits return 429 with `Retry-After`
+- [ ] `openapi.json` regenerated and committed
+- [ ] Commit: `feat(auth): register, login, refresh rotation, logout`
+
+---
+
+## Stage 6 — Email verification (optional, non-blocking)
+
+### Tasks
+
+1. `POST /auth/verify-email` — redeem the token, set `email_verified = true`.
+2. `POST /auth/resend-verification` — issue a new token, invalidate previous
+   ones, send the email, always return 204.
+3. The verification link points at a **frontend** route
+   (`{FRONTEND_URL}/verify-email?token=…`) which then calls the API. The frontend
+   does not exist yet; the link is still built this way so nothing changes later.
+4. `emailVerified` is exposed on `GET /users/me` so the frontend can show the
+   soft banner. **No endpoint is blocked by verification status** — this is a
+   deliberate product decision, recorded here so it is not "fixed" later.
+
+### Definition of Done
+
+- [ ] Registration produces a verification email in Mailpit with a working link
+- [ ] Redeeming the token flips `emailVerified`
+- [ ] A second redemption returns `INVALID_TOKEN`
+- [ ] An expired token is rejected
+- [ ] Resend invalidates the previous token
+- [ ] Commit: `feat(auth): optional email verification`
+
+---
+
+## Stage 7 — Password recovery and change
+
+### Tasks
+
+1. `POST /auth/forgot-password`
+   - **always 204**, whether or not the account exists
+   - when it exists: issue a reset token (30 minutes), send the email
+   - dispatch without awaiting, so timing does not disclose existence
+2. `POST /auth/reset-password`
+   - one transaction: redeem the token, write the new hash, **revoke every
+     refresh token** for that user
+   - send the password-changed confirmation email
+   - returns 204 — **never returns tokens**, so a reset link cannot be converted
+     directly into a session
+3. `POST /auth/change-password`
+   - verify the current password, write the new hash, revoke all refresh tokens
+     **except** the current session, send the confirmation email
+4. End-to-end tests: forgot → reset → old password rejected → new password works
+   → previously issued refresh tokens rejected; forgot for an unknown email still
+   returns 204 with comparable timing.
+
+### Definition of Done
+
+- [ ] Full recovery flow works end to end through Mailpit
+- [ ] Reset revokes all sessions
+- [ ] Change-password keeps the current session alive and drops the others
+- [ ] Unknown email returns 204 and sends nothing
+- [ ] Reset tokens are single use and expire
+- [ ] Commit: `feat(auth): password recovery and change`
+
+---
+
+## Stage 8 — Hardening and documentation
+
+### Tasks
+
+1. Review every route for the correct guard, rate limit, and Swagger decorators.
+2. Confirm logger redaction by inspecting real log output for an auth request.
+3. Add a seed script creating two development users, one verified and one not.
+4. Regenerate `openapi.json`; import it into Postman; build the collection with
+   an environment and a token-capture script.
+5. Write `backend/README.md`: setup, scripts, environment variables, the flows.
+6. Reconcile documents: update `docs/04-api-contract.md` to match reality, and
+   set `CLAUDE.md` §4 to phase 1 complete, phase 2 next.
+7. Write `backend/Dockerfile` (multi-stage) and verify the image runs migrations
+   and starts. Do not adopt it for daily development.
+
+### Definition of Done
+
+- [ ] `npm run lint`, `npm run build`, `npm run test`, `npm run test:e2e` all pass
+- [ ] A clean clone plus `docker compose up -d`, `npm ci`, `npm run db:migrate`,
+      `npm run start:dev` works from nothing
+- [ ] Postman collection exercises every endpoint successfully
+- [ ] Documents reconciled with the code
+- [ ] Commit: `chore: phase 1 hardening and documentation`
+
+---
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Time spent on auth polish instead of the thesis contribution | Stages 0–8 are a fixed budget of roughly one week. Anything not in scope stays out. |
+| PostGIS and pgvector missing from the chosen image | Verified in stage 0, before any code is written |
+| argon2 native build failure on the target platform | Detected in stage 4; the fallback is a documented switch to bcrypt with cost ≥ 12, recorded as a deviation |
+| Email arriving in spam from the real domain | Irrelevant in development (Mailpit); configure SPF, DKIM, and DMARC before any external demo |
+| Refresh cookie path too narrow, breaking logout | Path is `/api/v1/auth`, not `/api/v1/auth/refresh` — covered by an end-to-end test |
+| Over-engineering towards production concerns | This is a thesis demo. No Redis, no queue, no session management UI. |
+
+---
+
+## Appendix A — `docker-compose.yml`
+
+```yaml
+services:
+  db:
+    image: postgis/postgis:18-3.6          # verify the tag exists; pgvector may
+    container_name: itinera-db             # require a small custom Dockerfile
+    environment:
+      POSTGRES_USER: itinera
+      POSTGRES_PASSWORD: itinera
+      POSTGRES_DB: itinera
+    ports:
+      - "5432:5432"
+    volumes:
+      - itinera-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U itinera -d itinera"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: itinera-mailpit
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # web UI
+    environment:
+      MP_MAX_MESSAGES: 500
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+
+volumes:
+  itinera-db-data:
+```
+
+**Note:** if no single published image carries both PostGIS 3.6 and pgvector
+0.8.2, create `infra/db/Dockerfile` based on `postgis/postgis:18-3.6` that builds
+and installs pgvector, and point the `db` service at it with `build:`. Resolve
+this in stage 0 — it is the one piece of infrastructure that must be settled
+before anything else.
+
+---
+
+## Appendix B — `.env.example`
+
+```bash
+# ─── application ─────────────────────────────────────────────
+NODE_ENV=development
+PORT=3000
+API_URL=http://localhost:3000
+FRONTEND_URL=http://localhost:5173          # target of emailed links
+CORS_ORIGINS=http://localhost:5173
+
+# ─── database ────────────────────────────────────────────────
+DATABASE_URL=postgresql://itinera:itinera@localhost:5432/itinera
+
+# ─── authentication ──────────────────────────────────────────
+# generate with: openssl rand -base64 48
+JWT_ACCESS_SECRET=
+JWT_REFRESH_SECRET=
+JWT_ACCESS_TTL=15m
+JWT_REFRESH_TTL=7d
+ARGON2_MEMORY_COST=19456                    # 19 MiB (OWASP baseline)
+ARGON2_TIME_COST=2
+ARGON2_PARALLELISM=1
+
+# ─── tokens ──────────────────────────────────────────────────
+EMAIL_VERIFICATION_TTL_HOURS=24
+PASSWORD_RESET_TTL_MINUTES=30
+
+# ─── email ───────────────────────────────────────────────────
+MAIL_HOST=localhost                         # mailpit in development
+MAIL_PORT=1025
+MAIL_SECURE=false
+MAIL_USER=
+MAIL_PASSWORD=
+MAIL_FROM_NAME=Itinera
+MAIL_FROM_ADDRESS=noreply@gospaleks.rs
+
+# ─── phase 2+ — leave empty for now ──────────────────────────
+# GOOGLE_GENERATIVE_AI_API_KEY=
+# OPENROUTER_API_KEY=
+# MAPBOX_ACCESS_TOKEN=
+# AGENT_MODEL=google/gemini-flash
+```
+
+---
+
+## Appendix C — Schema sketch
+
+Indicative, not literal. Verify against the installed Drizzle version's API.
+
+```ts
+// database/schema/users.ts
+export const users = pgTable('users', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  email: text('email').notNull(),                 // stored lower-cased
+  emailVerified: boolean('email_verified').notNull().default(false),
+  passwordHash: text('password_hash'),            // nullable — future social login
+  displayName: text('display_name').notNull(),
+  avatarUrl: text('avatar_url'),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('users_email_uq').on(t.email),
+]);
+
+// database/schema/refresh-tokens.ts
+export const refreshTokens = pgTable('refresh_tokens', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  tokenHash: text('token_hash').notNull(),        // sha256 of the raw token
+  familyId: uuid('family_id').notNull(),          // rotation lineage
+  userAgent: text('user_agent'),
+  ip: text('ip'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('refresh_tokens_hash_uq').on(t.tokenHash),
+  index('refresh_tokens_user_idx').on(t.userId),
+  index('refresh_tokens_family_idx').on(t.familyId),
+]);
+
+// database/schema/verification-tokens.ts
+export const tokenTypeEnum = pgEnum('verification_token_type', [
+  'email_verification',
+  'password_reset',
+]);
+
+export const verificationTokens = pgTable('verification_tokens', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  tokenHash: text('token_hash').notNull(),
+  type: tokenTypeEnum('type').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('verification_tokens_hash_uq').on(t.tokenHash),
+  index('verification_tokens_user_type_idx').on(t.userId, t.type),
+]);
+
+// database/schema/travel-profiles.ts
+// userId is both primary key and foreign key — the 1:1 relationship and the
+// ownership boundary are expressed in the schema itself.
+export const travelProfiles = pgTable('travel_profiles', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  preferences: jsonb('preferences').notNull().default({}),
+  homeCity: text('home_city'),
+  // added by hand-written SQL migration in a later phase:
+  //   home_location geometry(Point, 4326)
+  //   preference_embedding vector(768)
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+```
+
+---
+
+## Next plan
+
+When this plan is complete, the next is
+`docs/plans/02-agent-core.md`: Mastra integration, the streaming chat endpoint,
+conversation memory, and the native weather and currency tools.

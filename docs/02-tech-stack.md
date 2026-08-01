@@ -1,0 +1,277 @@
+# 02 — Technology Stack
+
+> Every technology used, the version to target, and why it was chosen.
+> **Read before adding any dependency.** Adding something not listed here
+> requires approval and an update to this document in the same change.
+>
+> Version information verified 2026-07-31. Re-verify with `npm view <pkg> version`
+> before installing; the numbers below are the state at project start, not
+> permanent truth.
+
+---
+
+## 1. Summary
+
+| Layer | Choice | Rejected alternative | Deciding reason |
+|---|---|---|---|
+| Runtime | Node.js 24 LTS | Node 22 | 22 moved to maintenance LTS; 24 is active LTS with the longer support window |
+| Language | TypeScript 5.x, `strict` | JavaScript | Type safety is load-bearing across the agent tool contract |
+| Backend framework | NestJS 11 on **Express 5** | Fastify platform | `@mastra/nestjs` is Express-only and fails at bootstrap otherwise |
+| ORM | **Drizzle ORM** + Drizzle Kit | TypeORM | Native PostGIS `geometry` and pgvector support; both are hard requirements |
+| Database | PostgreSQL 18 + PostGIS 3.6 + pgvector 0.8.2 | MongoDB | One engine for relational domain, geospatial queries, vector search, and agent memory |
+| Validation | **Zod** + `nestjs-zod` | `class-validator` DTOs | One schema drives validation, TypeScript types, and OpenAPI; the same schemas describe agent tools later |
+| API docs | `@nestjs/swagger` 11.x | Hand-written OpenAPI | Generated from code, exported to Postman |
+| Auth | Passport (`local`, `jwt`) + JWT access/refresh | Server-side sessions | Stateless, works with streaming responses, no shared session store |
+| Password hashing | **argon2id** | bcrypt | OWASP default for new systems; memory-hard, no 72-byte limit |
+| Email | **Nodemailer** + typed TypeScript templates | `@nestjs-modules/mailer` + Handlebars | No template files to copy into `dist/`, no template engine dependency, typed props |
+| Email in development | **Mailpit** | Real SMTP, Ethereal | Zero configuration, nothing leaves the machine, web UI to inspect messages |
+| Rate limiting | `@nestjs/throttler` | Custom middleware | First-party, per-route configuration |
+| Agent framework | Mastra 1.x + `@mastra/nestjs` | Bare AI SDK, LangGraph.js | Ships an MCP client *and* server, approval primitives, memory, tracing, plus a first-party NestJS adapter |
+| MCP | Spec **2025-11-25**, `@modelcontextprotocol/sdk` **^1.x** | Spec 2026-07-28, SDK v2 | v2 SDK is prerelease; Mastra and Mapbox do not negotiate the new revision yet |
+| Frontend | Vite + React 19 + Tailwind v4 + shadcn/ui + AI Elements | Next.js | The backend is NestJS; Next.js would add a second server for nothing |
+| Orchestration | Docker Compose | Kubernetes, cloud | Local, reproducible, sufficient for a defence |
+
+---
+
+## 2. Backend dependencies
+
+### 2.1 Phase 1 — install these
+
+```jsonc
+{
+  // framework
+  "@nestjs/common": "^11",
+  "@nestjs/core": "^11",
+  "@nestjs/platform-express": "^11",   // Express platform — NOT Fastify
+  "@nestjs/config": "^4",
+  "@nestjs/swagger": "^11",
+  "@nestjs/throttler": "^6",
+  "@nestjs/terminus": "^11",           // health checks
+  "reflect-metadata": "^0.2",
+  "rxjs": "^7",
+
+  // database
+  "drizzle-orm": "^0.4x",
+  "pg": "^8",
+  "drizzle-kit": "^0.3x",              // devDependency
+
+  // validation and contracts
+  "zod": "^4",
+  "nestjs-zod": "^5",
+
+  // authentication
+  "@nestjs/passport": "^11",
+  "@nestjs/jwt": "^11",
+  "passport": "^0.7",
+  "passport-local": "^1",
+  "passport-jwt": "^4",
+  "argon2": "^0.4x",
+  "cookie-parser": "^1.4",
+
+  // email
+  "nodemailer": "^7",
+
+  // operations
+  "helmet": "^8",
+  "nestjs-pino": "^4",
+  "pino-http": "^10",
+  "pino-pretty": "^13"                 // devDependency
+}
+```
+
+Type packages: `@types/passport-local`, `@types/passport-jwt`,
+`@types/cookie-parser`, `@types/nodemailer`, `@types/pg`.
+
+### 2.2 Phase 2+ — do not install yet
+
+`@mastra/core`, `@mastra/nestjs`, `@mastra/mcp`, `@mastra/pg`, `@mastra/ai-sdk`,
+`@modelcontextprotocol/sdk` (`^1.x` only), `ai`.
+
+---
+
+## 3. Decision records
+
+### 3.1 ORM: Drizzle, not TypeORM
+
+**Decision: Drizzle ORM with Drizzle Kit for migrations.**
+
+The deciding factor is column types. PostGIS geometry and pgvector vectors are
+not optional extras in this project — geospatial queries drive itinerary
+planning, and vector similarity drives semantic recall of past trips.
+
+- **Drizzle** has a native `geometry` column type
+  (`geometry('location', { type: 'point', mode: 'xy', srid: 4326 })`), documented
+  pgvector support, and GiST index support through its index API.
+- **TypeORM** has neither as a first-class type; both require raw SQL or custom
+  transformers.
+
+Supporting reasons:
+
+- **Coexistence with Mastra.** `@mastra/pg` manages its own tables in the same
+  database. Drizzle is SQL-first and only ever manages the schema you declare,
+  so scoping it to application tables is natural. An ORM that expects to own the
+  whole schema would fight the migration tool over Mastra's tables.
+- **No runtime reflection**, so behaviour is predictable and close to the SQL
+  actually executed — which matters when the thesis has to explain query
+  behaviour.
+- **Type inference end to end**, including query results, without decorators.
+
+**What TypeORM would have been better at**, stated honestly for the defence:
+first-party NestJS integration (`@nestjs/typeorm`) versus a hand-written
+provider here, and a decorator-based entity model that is more familiar in the
+NestJS ecosystem. TypeORM 1.0 shipped in May 2026 and its maintenance situation
+has genuinely improved, so this is a real trade-off, not a dismissal — the
+geospatial and vector requirements simply outweigh it.
+
+**Integration approach:** a plain NestJS provider that constructs a `pg.Pool` and
+a Drizzle client, exported from a global `DatabaseModule`. Community
+Drizzle-NestJS modules exist but vary in maintenance quality, and the provider is
+about fifteen lines — more transparent, and easier to explain.
+
+### 3.2 Validation: Zod with nestjs-zod, not class-validator
+
+Zod is already the natural schema language for the rest of the project: agent
+tool inputs and outputs are Zod schemas, so using `class-validator` for HTTP
+would mean maintaining two parallel schema systems for the same concepts.
+
+`nestjs-zod` bridges Zod to NestJS: `createZodDto` turns a schema into a class
+NestJS can use as a DTO, a validation pipe enforces it, and `zodToOpenAPI` feeds
+`@nestjs/swagger`. One schema produces the runtime validator, the TypeScript
+type, and the OpenAPI documentation.
+
+Note that plain `@nestjs/swagger` cannot read raw Zod schemas; `nestjs-zod` is
+what makes the combination work.
+
+### 3.3 Email: Nodemailer with TypeScript templates
+
+**Decision: Nodemailer directly, wrapped in a project-owned `MailModule`, with
+email templates as typed TypeScript functions.**
+
+A template is a function, not a file:
+
+```ts
+export function passwordResetEmail(p: { name: string; resetUrl: string; expiresInMinutes: number }): EmailContent
+```
+
+returning `{ subject, html, text }`.
+
+Rejected: `@nestjs-modules/mailer` with Handlebars. It is more popular, but:
+
+- `.hbs` files are not copied into `dist/` unless `nest-cli.json` asset
+  configuration is added — a recurring source of "works in development, breaks in
+  Docker" failures. TypeScript templates compile with the rest of the code.
+- For four simple transactional emails, a template engine adds a dependency,
+  path configuration, and a loss of type checking, in exchange for nothing.
+- Template props are type-checked, so a renamed field is a compile error rather
+  than a blank space in a delivered email.
+
+**Styling:** deliberately minimal. Inline styles, a single-column table layout, no
+MJML, no react-email, no CSS framework. These are transactional emails for a
+demo; the content matters and the packaging does not.
+
+**Development:** Mailpit in Docker Compose. The application always speaks SMTP;
+only the host and port change between development and production, so the code
+path under test is the real one. Production points at the `@gospaleks.rs`
+mailbox.
+
+**Deliverability note:** SPF, DKIM, and DMARC records on `gospaleks.rs` determine
+whether mail lands in an inbox or in spam. Irrelevant for a local demo, worth
+five minutes before showing it to anyone else.
+
+### 3.4 MCP: revision 2025-11-25 and SDK 1.x
+
+**Decision: build on specification revision 2025-11-25 with
+`@modelcontextprotocol/sdk` pinned to `^1.x`.**
+
+The 2026-07-28 revision was published on schedule on 28 July 2026 — three days
+before implementation started. It is the largest change since MCP was created:
+a stateless core (the `initialize` handshake and protocol-level sessions are
+removed), a governed extensions framework, MCP Apps for server-rendered UI, a
+Tasks extension for long-running operations, OAuth 2.1 and OIDC alignment in
+authorization, and a formal deprecation policy with a minimum twelve-month
+transition window.
+
+It is nonetheless the wrong base for this project right now:
+
+1. The v2 TypeScript SDK ships as **new packages** (`@modelcontextprotocol/server`,
+   `@modelcontextprotocol/client`) at prerelease versions, with the maintainers
+   stating that stable v1 releases remain the recommendation for anything that is
+   not an experiment.
+2. Two hard dependencies — `@mastra/mcp` and the Mapbox MCP server — negotiate
+   only pre-2026 protocol versions today.
+3. The demo is roughly a month away. A prerelease protocol library in the
+   critical path is an unnecessary risk.
+4. The twelve-month deprecation window means everything used here keeps working
+   well past the defence date.
+
+**Trap to avoid:** v2 is a package *rename*, not a version bump of
+`@modelcontextprotocol/sdk`. A dependency scanner watching the old package name
+will report the project as up to date while a whole major version behind. Stay
+on `@modelcontextprotocol/sdk` deliberately, and pin `^1.x`.
+
+**How this appears in the thesis:** the theory chapter compares the stateful
+(2025-11-25) and stateless (2026-07-28) architectures — handshake removal,
+implications for horizontal scaling without sticky sessions, the extensions
+model, the deprecation policy — and justifies the chosen base on ecosystem
+maturity. Migration to the new revision goes in *Further Work*. Few
+undergraduate theses can say the standard they analyse changed its core during
+the writing; that is an asset, not a problem.
+
+### 3.5 Authentication parameters
+
+**argon2id**, using the OWASP Password Storage Cheat Sheet baseline:
+
+```ts
+{ type: argon2id, memoryCost: 19456 /* 19 MiB */, timeCost: 2, parallelism: 1 }
+```
+
+The alternative equivalent profile is 46 MiB with `timeCost: 1`. Benchmark on
+the target machine and choose the variant that lands in roughly 250–500 ms per
+hash; document whichever is used.
+
+bcrypt remains safe but is not memory-hard and silently truncates passwords at
+72 bytes. For a new system in 2026 the recommendation is argon2id.
+
+**GitHub OAuth is deferred.** It was in earlier planning and is now out of scope
+for the demo. The schema leaves room for it (`password_hash` is nullable), and
+adding an `oauth_accounts` table plus a strategy later is a contained change.
+`passport-github2` remains the maintained fork if it is revisited.
+
+### 3.6 Node 24, PostgreSQL 18
+
+Node 22 entered maintenance LTS; Node 24 is active LTS and has the longer
+support runway. Mastra requires at least Node 22.13, so 24 satisfies it.
+
+PostgreSQL 18 is generally available and supported by PostGIS 3.6 and pgvector
+0.8.2. Use **pgvector 0.8.2 or later** — earlier versions carry a buffer overflow
+in parallel HNSW index builds (CVE-2026-3172).
+
+---
+
+## 4. Version pinning policy
+
+1. **Commit the lockfile.** Always.
+2. **Pin the MCP SDK to `^1.x`.** Never allow a major upgrade.
+3. **Pin one AI SDK major** across the project when phase 2 begins, and match
+   whatever `@mastra/ai-sdk` targets by default. Mixing majors produces stream
+   format mismatches that are painful to debug.
+4. **Freeze dependencies in the week before the defence.** No upgrades, no
+   `npm update`, no "quick fix" of a transitive warning.
+5. **Re-verify versions at each phase boundary**, not continuously. Mastra
+   releases quickly; chasing it mid-phase costs more than it returns.
+
+---
+
+## 5. Known issues and traps
+
+| Trap | Effect | Mitigation |
+|---|---|---|
+| `MastraModule` registers `@All('*')` | Intercepts unrelated routes, returns 404 | Import last in `AppModule`, mount under its own prefix, test the day it is added |
+| Fastify platform | `@mastra/nestjs` throws at bootstrap | Stay on `@nestjs/platform-express`; note it in the README |
+| Express 5 wildcard syntax | Bare `*` routes throw "Missing parameter name" | Use named wildcards (`/*splat`) |
+| MCP SDK package rename | Silent major-version drift | Depend on `@modelcontextprotocol/sdk` only, pinned `^1.x` |
+| AI SDK v5 versus v6 stream format | Streamed parts silently missing in the UI | Pin one major; match `@mastra/ai-sdk` |
+| LLM free-tier quota | Demo fails with HTTP 429 mid-presentation | Agentic loops spend one request per step; switch to a paid key before the defence |
+| Handlebars templates absent from `dist/` | Emails fail only in the container | Avoided entirely — templates are TypeScript |
+| pgvector below 0.8.2 | CVE-2026-3172 | Pin 0.8.2 or later in the Docker image |
+| `class-validator` creeping in alongside Zod | Two parallel schema systems | Zod plus `nestjs-zod` only |
