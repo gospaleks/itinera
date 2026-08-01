@@ -324,8 +324,19 @@ process:
 
 | Service | Image | Ports | Purpose |
 |---|---|---|---|
-| `db` | PostgreSQL 18 with PostGIS 3.6 and pgvector 0.8.2 | 5432 | Application data, and later Mastra memory and vector search |
+| `db` | Built from `infra/db/Dockerfile`: `postgis/postgis:18-3.6` plus `postgresql-18-pgvector` | 5432 | Application data, and later Mastra memory and vector search |
 | `mailpit` | `axllent/mailpit` | 1025 (SMTP), 8025 (UI) | Captures every outgoing email in development; nothing leaves the machine |
+
+The database image is built rather than pulled because no published image carries
+both extensions — `postgis/postgis` ships PostGIS alone and `pgvector/pgvector`
+ships pgvector alone. PostGIS is the harder of the two to build from source, so
+it is the base and pgvector is installed from the PGDG apt repository the image
+already trusts. Installed versions: PostGIS 3.6.4, pgvector 0.8.5.
+
+The `db` service also mounts `infra/db/init/`, whose scripts run once on an empty
+data volume and create `itinera_test` for the end-to-end suite. Tests truncate
+tables, so a separate database — not a schema — keeps them structurally unable to
+reach development data.
 
 The API itself runs on the host in watch mode during development. A `Dockerfile`
 exists for the demo build, but day-to-day work does not containerise the API —

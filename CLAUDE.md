@@ -82,7 +82,7 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 - **Phase:** 1 of 6 — *Repository bootstrap and authentication*
   (phases are defined in [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Active plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md)
-- **Position in the plan:** Stage 0, partially complete
+- **Position in the plan:** Stage 0 complete — **Stage 1 (NestJS skeleton) is next**
 - **Focus:** backend only. The frontend directory is intentionally empty; its
   structure will be decided later and is **not** to be scaffolded proactively.
 
@@ -90,8 +90,8 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 | Stage | Scope | State |
 |---|---|---|
-| 0 | Repository skeleton, Docker Compose, docs wiring | **in progress** |
-| 1 | NestJS skeleton: config, common layer, logging, Swagger, health | not started |
+| 0 | Repository skeleton, Docker Compose, docs wiring | **complete** |
+| 1 | NestJS skeleton: config, common layer, logging, Swagger, health | **next** |
 | 2 | Database layer: Drizzle schema, migrations, extensions | not started |
 | 3 | Mail module: Nodemailer, typed templates, Mailpit | not started |
 | 4 | Password and token services (pure logic, unit-tested) | not started |
@@ -100,26 +100,30 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 | 7 | Password recovery and change | not started |
 | 8 | Hardening, seeds, Postman, document reconciliation | not started |
 
-**Stage 0 — what exists and what does not:**
+`backend/` does not exist yet — `nest new` creates it in Stage 1.
 
-- [x] Git repository on `main`
-- [x] `CLAUDE.md` and `docs/00`–`docs/04` in place, links resolve
-- [x] `docs/plans/01-bootstrap-and-auth.md` in place
-- [ ] `.gitignore`
-- [ ] `README.md`
-- [ ] `docker-compose.yml` — **including the unresolved PostGIS + pgvector image
-      question in the plan's Appendix A**, which must be settled before Stage 1
-- [ ] `backend/` and `frontend/` directories (`frontend/` gets only `.gitkeep`)
-- [ ] Infrastructure verified: both extensions available, Mailpit UI reachable
+### 4.2 Verified environment
 
-### 4.2 Known environment gap
+Checked on 2026-08-01 against the running stack, not assumed:
 
-The local toolchain is **Node v22.14.0**; `docs/02-tech-stack.md` specifies
-**Node 24 LTS**. Node 22 is in maintenance LTS and is not what the thesis
-documents as the runtime. Install Node 24 before Stage 1 scaffolding, so the
-lockfile and any native build (`argon2`) are produced against the documented
-runtime rather than migrated to it later. Verify with `node -v` and record the
-requirement in `backend/package.json` `engines`.
+| Component | Version | Note |
+|---|---|---|
+| Node.js | 24.18.1 | Matches `docs/02-tech-stack.md`; record `engines` in `backend/package.json` |
+| npm | 12.0.2 | |
+| Docker / Compose | 29.1.3 / v5 | |
+| PostGIS | 3.6.4 | Creates successfully, `USE_GEOS=1 USE_PROJ=1` |
+| pgvector | 0.8.5 | Above the CVE-2026-3172 floor of 0.8.2 |
+
+Two infrastructure facts worth not rediscovering the hard way:
+
+1. **No published image carries both PostGIS and pgvector**, so `infra/db/Dockerfile`
+   builds one. `docker compose up -d --build` is needed on first run and after
+   that file changes.
+2. **PostgreSQL 18 moved the data directory.** `PGDATA` is
+   `/var/lib/postgresql/18/docker` and the volume belongs at
+   `/var/lib/postgresql`, not the pre-18 `/var/lib/postgresql/data`. Mounting the
+   old path fails silently — the named volume stays empty while the real data
+   goes to an anonymous one.
 
 ---
 

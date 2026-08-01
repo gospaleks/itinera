@@ -1,0 +1,40 @@
+# Local infrastructure for Itinera. Only what cannot run in process lives here —
+# the API itself runs on the host in watch mode. See docs/01-architecture.md §7.
+
+services:
+  db:
+    build: ./infra/db
+    image: itinera-db:18-3.6-pgvector
+    container_name: itinera-db
+    environment:
+      POSTGRES_USER: itinera
+      POSTGRES_PASSWORD: itinera
+      POSTGRES_DB: itinera
+    ports:
+      - "5432:5432"
+    volumes:
+      # PostgreSQL 18 images place PGDATA at /var/lib/postgresql/18/docker and
+      # declare the volume one level up. Mounting /var/lib/postgresql/data — the
+      # path used by images up to 17 — silently leaves this volume empty and
+      # sends the real data to an anonymous volume instead.
+      - itinera-db-data:/var/lib/postgresql
+      - ./infra/db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U itinera -d itinera"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: itinera-mailpit
+    ports:
+      - "1025:1025" # SMTP
+      - "8025:8025" # web UI
+    environment:
+      MP_MAX_MESSAGES: 500
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+
+volumes:
+  itinera-db-data:

@@ -1,0 +1,26 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+build/
+
+# environment
+# .env.example is committed and must stay in sync with src/config/env.schema.ts
+.env
+.env.*
+!.env.example
+
+# tests
+coverage/
+*.lcov
+
+# logs
+*.log
+npm-debug.log*
+
+# editors and operating systems
+.DS_Store
+Thumbs.db
+.idea/
+*.swp

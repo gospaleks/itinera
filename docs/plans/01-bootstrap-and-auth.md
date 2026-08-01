@@ -64,12 +64,15 @@
 
 ### Definition of Done
 
-- [ ] `docker compose up -d` brings up both services cleanly
-- [ ] `postgis` and `vector` are listed as available extensions
-- [ ] `itinera_test` exists alongside `itinera`
-- [ ] Mailpit UI loads
+- [x] `docker compose up -d --build` brings up both services cleanly, both healthy
+- [x] `postgis` (3.6.4) and `vector` (0.8.5) are available **and create successfully**
+- [x] `itinera_test` exists alongside `itinera`
+- [x] Mailpit UI loads (HTTP 200 on :8025)
 - [x] `docs/` contains all five documents; `CLAUDE.md` links resolve
 - [ ] Committed as `chore: bootstrap repository structure`
+
+`backend/` is deliberately not created here — `nest new` creates it in stage 1,
+and git cannot track an empty directory anyway.
 
 Coarse progress is mirrored in `CLAUDE.md` §4.1; tick both in the same commit.
 
@@ -406,11 +409,19 @@ Pure logic, no HTTP. Unit-testable in isolation.
 
 ## Appendix A — `docker-compose.yml`
 
+**Resolved on 2026-08-01 — see the committed `docker-compose.yml` for the real
+file; the sketch below is kept for the record.** No published image carries both
+extensions: `postgis/postgis:18-3.6` has no `vector.control`, and
+`pgvector/pgvector:pg18` has no PostGIS. `infra/db/Dockerfile` therefore adds
+`postgresql-18-pgvector` (PGDG serves 0.8.5, above the CVE-2026-3172 floor) on
+top of the PostGIS image. Verified: PostGIS 3.6.4 and pgvector 0.8.5 both create
+successfully.
+
 ```yaml
 services:
   db:
-    image: postgis/postgis:18-3.6          # verify the tag exists; pgvector may
-    container_name: itinera-db             # require a small custom Dockerfile
+    image: postgis/postgis:18-3.6          # superseded: build ./infra/db instead
+    container_name: itinera-db
     environment:
       POSTGRES_USER: itinera
       POSTGRES_PASSWORD: itinera
@@ -418,6 +429,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
+      # WRONG for PostgreSQL 18 — see the note below
       - itinera-db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U itinera -d itinera"]
@@ -440,11 +452,12 @@ volumes:
   itinera-db-data:
 ```
 
-**Note:** if no single published image carries both PostGIS 3.6 and pgvector
-0.8.2, create `infra/db/Dockerfile` based on `postgis/postgis:18-3.6` that builds
-and installs pgvector, and point the `db` service at it with `build:`. Resolve
-this in stage 0 — it is the one piece of infrastructure that must be settled
-before anything else.
+**Note — the data volume path changed in PostgreSQL 18.** The sketch above mounts
+`/var/lib/postgresql/data`, which is correct up to PostgreSQL 17 and wrong for
+18. The 18 images set `PGDATA=/var/lib/postgresql/18/docker` and declare the
+volume at `/var/lib/postgresql`. Mounting the old path is a silent failure: the
+named volume stays empty, the real data goes to an anonymous volume, and nothing
+warns you until data is unexpectedly gone. Mount `/var/lib/postgresql`.
 
 **Second note — the test database.** `POSTGRES_DB` creates only `itinera`, so
 `itinera_test` (see Appendix B) will not exist and the e2e suite will fail on a
