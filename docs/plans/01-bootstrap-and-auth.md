@@ -240,14 +240,29 @@ and a working mail path removes a whole class of debugging later.
 5. Add a temporary development-only route or a script that sends one of each
    template, so rendering can be inspected in Mailpit. Remove or gate it behind a
    non-production guard before the demo.
+   **Built as a script** (`npm run mail:preview -- you@example.com`), not a
+   route: a route would be a live endpoint that mails an address of the caller's
+   choosing, and it would have to be remembered and removed before the demo. The
+   script refuses to run under `NODE_ENV=production`.
 
 ### Definition of Done
 
-- [ ] All three templates arrive in Mailpit and render correctly in its preview
-- [ ] Plain-text parts are present and readable
-- [ ] An unreachable SMTP host does not crash the application; it logs an error
-- [ ] `/health/ready` reflects SMTP availability
+- [x] All three templates arrive in Mailpit and render correctly in its preview
+- [x] Plain-text parts are present and readable
+- [x] An unreachable SMTP host does not crash the application; it logs an error,
+      `send()` returns `false`, and the process stays up
+- [x] `/health/ready` reflects SMTP availability, and names `smtp` separately
+      from `database` so the failing dependency is identifiable
 - [ ] Commit: `feat(mail): nodemailer service and transactional templates`
+
+Two things settled here that later stages depend on:
+
+- **`MailService.send()` never throws.** Stage 5 dispatches the verification
+  email without awaiting it, and stage 7 does the same for password recovery; a
+  mail outage must not turn into a failed registration or a 500.
+- **Email copy was reviewed and approved** (direct register: what happened, what
+  to do, what to do if it wasn't you). It is not placeholder text — changing it
+  is a product decision, not a refactor.
 
 ---
 

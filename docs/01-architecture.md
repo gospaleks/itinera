@@ -154,13 +154,15 @@ backend/
 │  ├─ modules/
 │  │  ├─ auth/                    # phase 1 — see docs/plans/01
 │  │  ├─ users/                   # phase 1
-│  │  ├─ mail/                    # phase 1
-│  │  ├─ health/                  # phase 1
+│  │  ├─ mail/                    # mail.service.ts + templates/ (typed functions)
+│  │  ├─ health/                  # controller + indicators/ (database, smtp)
 │  │  ├─ trips/                   # phase 3+
 │  │  └─ …
 │  │
 │  ├─ scripts/
-│  │  └─ export-openapi.ts        # writes openapi.json without starting the server
+│  │  ├─ export-openapi.ts        # writes openapi.json without starting the server
+│  │  ├─ migrate.ts               # applies migrations; --test targets the e2e database
+│  │  └─ send-preview-emails.ts   # renders every template into Mailpit
 │  │
 │  ├─ agent/                      # phase 2+ — Mastra instance, agents, native tools
 │  └─ mcp/                        # phase 3+ — own MCP servers

@@ -15,6 +15,7 @@
     "db:migrate": "nest build && node dist/scripts/migrate.js",
     "db:migrate:test": "nest build && node dist/scripts/migrate.js --test",
     "db:studio": "drizzle-kit studio",
+    "mail:preview": "nest build && node dist/scripts/send-preview-emails.js",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",

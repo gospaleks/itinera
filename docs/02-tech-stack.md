@@ -190,6 +190,15 @@ only the host and port change between development and production, so the code
 path under test is the real one. Production points at the `@gospaleks.rs`
 mailbox.
 
+**`send()` never throws.** A failed verification email must not fail the
+registration that triggered it — the account exists, the user can request
+another, and turning a mail outage into a 500 would lose the account instead.
+Callers get a boolean they may ignore; the reason is logged either way. The
+transport also carries explicit connection, greeting and socket timeouts,
+because those are what the readiness probe waits on: an SMTP host that accepts a
+connection and then goes quiet would otherwise hang `/health/ready` rather than
+fail it.
+
 **Deliverability note:** SPF, DKIM, and DMARC records on `gospaleks.rs` determine
 whether mail lands in an inbox or in spam. Irrelevant for a local demo, worth
 five minutes before showing it to anyone else.
@@ -306,3 +315,5 @@ would have meant an extension or application-side generation.
 | A `.ts` file outside `src/` (such as `drizzle.config.ts`) | TypeScript infers `rootDir` from the common ancestor of all compiled files, silently relocating the build to `dist/src/…` and breaking `node dist/main`, the OpenAPI export and the migration runner | `rootDir` and the config file's `exclude` are both pinned in `tsconfig.build.json` |
 | `tsBuildInfoFile` outside `outDir` with `deleteOutDir: true` | Every build after the first wipes `dist/`, then TypeScript reads the surviving build info, concludes nothing changed and emits no JavaScript — leaving a `dist/` containing only copied assets | Pinned to `./dist/tsconfig.build.tsbuildinfo`, so it is deleted together with the output |
 | `Unsupported route path: "/api/*"` at startup | Cosmetic. It originates inside `SwaggerModule.setup` (absent from runs that do not call it) and NestJS auto-converts it to `/api/{*path}` | Nothing to do, but do not add bare `*` routes of your own — see the Express 5 row above |
+| `@types/nodemailer` tracks the v8 line while the runtime is v9 | An unparameterised `Transporter` field defaults its generic to `any`, so `sendMail` results silently become `any` and defeat the strict lint rules | Declare `Transporter<SMTPTransport.SentMessageInfo>` and type the options object as `SMTPTransport.Options`. Do **not** pass a generic to `createTransport` — that selects an overload whose options type no longer accepts `host` |
+| Jest's 5-second default timeout on e2e specs | The first run opens the first database connection and the first SMTP connection inside one test window and loses the race; every warm run afterwards passes, so it reads as flakiness | `testTimeout: 30000` in `test/jest-e2e.json`. The e2e suite talks to the real containers, so `docker compose up -d` is a precondition for `npm run test:e2e` |

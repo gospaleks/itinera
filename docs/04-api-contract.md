@@ -263,21 +263,28 @@ job is to say *which* dependency is down would be useless flattened into
 
 ```jsonc
 // GET /health/ready — 200 OK
-{ "status": "ok", "info": { "database": { "status": "up" } }, "error": {}, "details": { … } }
+{ "status": "ok",
+  "info":    { "database": { "status": "up" }, "smtp": { "status": "up" } },
+  "error":   {},
+  "details": { "database": { "status": "up" }, "smtp": { "status": "up" } } }
 
-// GET /health/ready — 503 Service Unavailable
-{ "status": "error", "info": {},
-  "error":   { "database": { "status": "down", "message": "unreachable" } },
-  "details": { "database": { "status": "down", "message": "unreachable" } } }
+// GET /health/ready — 503 Service Unavailable (SMTP down, database fine)
+{ "status": "error",
+  "info":    { "database": { "status": "up" } },
+  "error":   { "smtp": { "status": "down", "message": "unreachable" } },
+  "details": { "database": { "status": "up" },
+               "smtp": { "status": "down", "message": "unreachable" } } }
 ```
 
 `/health/live` checks nothing on purpose: a liveness probe that fails because the
 database is down invites a restart that cannot fix anything. It stays 200 through
 a database outage.
 
-`/health/ready` currently checks the database; the SMTP check arrives in stage 3.
-Indicator messages are deliberately generic — a driver error carries the host,
-port and database name, and this route is public. The real cause is logged.
+`/health/ready` checks the database and SMTP, reported under the keys `database`
+and `smtp` so the failing dependency is identifiable. Indicator messages are
+deliberately generic — a driver or SMTP error carries the host, port, database
+name and sometimes the username, and this route is public. The real cause is
+logged.
 
 ---
 

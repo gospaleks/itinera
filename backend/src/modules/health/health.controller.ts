@@ -8,6 +8,7 @@ import {
 
 import { Public } from '../../common';
 import { DatabaseHealthIndicator } from './indicators/database.health-indicator';
+import { MailHealthIndicator } from './indicators/mail.health-indicator';
 
 @ApiTags('health')
 @Controller('health')
@@ -15,6 +16,7 @@ export class HealthController {
   constructor(
     private readonly health: HealthCheckService,
     private readonly database: DatabaseHealthIndicator,
+    private readonly mail: MailHealthIndicator,
   ) {}
 
   @Get('live')
@@ -41,7 +43,9 @@ export class HealthController {
       'Returns 503 with the failing dependency named when one is not.',
   })
   ready(): Promise<HealthCheckResult> {
-    // The SMTP indicator is added in stage 3.
-    return this.health.check([() => this.database.isHealthy('database')]);
+    return this.health.check([
+      () => this.database.isHealthy('database'),
+      () => this.mail.isHealthy('smtp'),
+    ]);
   }
 }
