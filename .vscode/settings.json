@@ -1,0 +1,20 @@
+{
+  // The repository root is not the TypeScript project — `backend/` is.
+  //
+  // ESLint 9 flat config is resolved from the *working directory*, not by
+  // walking up from each linted file the way `.eslintrc` did. An editor running
+  // from the repository root therefore never finds `backend/eslint.config.mjs`,
+  // typescript-eslint ends up with no TypeScript program, and every expression
+  // is reported as `error`-typed — "unsafe assignment of an `error` typed
+  // value", "unsafe argument of type `error`" — on code that `npm run lint`
+  // and `tsc --noEmit` both consider clean.
+  //
+  // Pointing the extension at `backend/` makes the editor agree with the CLI.
+  "eslint.workingDirectories": [
+    { "directory": "backend", "changeProcessCWD": true }
+  ],
+
+  // Use the TypeScript the project pins rather than whichever version ships
+  // with the editor, so the two cannot disagree about the same code.
+  "typescript.tsdk": "backend/node_modules/typescript/lib"
+}

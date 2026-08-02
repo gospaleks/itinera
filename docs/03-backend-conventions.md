@@ -172,6 +172,14 @@ export class InvalidCredentialsException extends DomainException {
 }
 ```
 
+The base class and the `ERROR_CODES` vocabulary live in `common/exceptions/`.
+**Concrete subclasses do not** — they live with the module that throws them
+(`modules/auth/exceptions/invalid-refresh-token.exception.ts`) and are written by
+the stage that first needs one. A shared file of every exception in the system
+would be a list nobody reads, and it would make `common/` depend on knowing what
+each feature can fail at. One file per exception, `<reason>.exception.ts`, with
+an `index.ts` barrel per module.
+
 Error response envelope, identical for every failure:
 
 ```jsonc
@@ -327,6 +335,16 @@ Not exhaustive coverage. Test what would be embarrassing to get wrong.
 - Tests run against a real PostgreSQL — the same container, a separate database.
   Do not mock the database; the queries are part of what is being tested.
 - Fixed clock and fixed seeds in tests. No `Date.now()` assertions.
+
+That last rule about not mocking applies to unit tests too, which is why
+`npm run test` — not only `npm run test:e2e` — needs `docker compose up -d` and
+a migrated `itinera_test`. Rotation and single-use enforcement are properties of
+the SQL: a conditional `UPDATE … RETURNING` is what makes them hold under two
+simultaneous requests, and a fake repository would only prove that the fake
+behaves as it was written to. Unit specs live in `modules/<feature>/__tests__/`
+and reach the test database because `jest` sets `NODE_ENV=test`, which is what
+`drizzle.provider.ts` keys on. A spec deletes the rows it created and never
+truncates a table.
 
 ---
 

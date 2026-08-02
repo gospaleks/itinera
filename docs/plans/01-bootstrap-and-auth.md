@@ -280,8 +280,18 @@ Pure logic, no HTTP. Unit-testable in isolation.
    - benchmark once and record the measured time per hash in a code comment
 2. `TokenService`
    - `issueAccessToken(user)` — 15 minutes, payload `{ sub, email }`
-   - `issueRefreshToken(userId, familyId?)` — 7 days; returns the raw token and
-     persists its SHA-256 hash with `family_id`, `expires_at`, `user_agent`, `ip`
+   - `issueRefreshToken(user, context, familyId?)` — 7 days; returns the raw
+     token and persists its SHA-256 hash with `family_id`, `expires_at`,
+     `user_agent`, `ip`.
+     **As built the signature differs from the sketch above** in two ways. It
+     takes `context` — the `user_agent` and `ip` this stage is required to
+     persist have to arrive from somewhere, as a plain object rather than a
+     `Request`. And it takes the whole subject rather than a `userId`, because
+     rotation has to mint the next access token and that carries `{ sub, email }`;
+     the email travels in the refresh payload so `TokenService` needs no
+     dependency on the users table. Changing an email after registration is out
+     of scope for this plan, so the carried value cannot go stale — if that ever
+     changes, rotation must re-read the user instead.
    - `rotateRefreshToken(raw, context)` — verify, look up by hash, and:
      - not found or expired → `InvalidRefreshTokenException`
      - **already revoked → reuse detected: revoke the entire family** and throw
@@ -301,10 +311,26 @@ Pure logic, no HTTP. Unit-testable in isolation.
 
 ### Definition of Done
 
-- [ ] All unit tests pass
-- [ ] Reuse detection is covered by an explicit test
-- [ ] No service in this stage imports anything HTTP-related
+- [x] All unit tests pass — 34 specs across the three services
+- [x] Reuse detection is covered by an explicit test, including that it spares
+      the user's other token families
+- [x] No service in this stage imports anything HTTP-related — the only
+      `@nestjs/common` imports are `Module`, `Injectable`, `Inject` and
+      `OnModuleInit`
 - [ ] Commit: `feat(auth): password and token services`
+
+Four things settled here that later stages depend on:
+
+- **`PasswordService.verify` returns a boolean and never throws.** A malformed
+  hash and a null `password_hash` are both `false`. `InvalidCredentialsException`
+  belongs to stage 5, which is the layer that knows whether it is answering a
+  login or a change-password.
+- **`TokenService.revokeToken` is silent on an unknown token**, so stage 5's
+  logout can be idempotent as the contract requires.
+- **Repository methods take an optional trailing `DrizzleExecutor`**, and so does
+  `VerificationTokenService.redeem`. Stage 7 needs redeem, the password write and
+  the session revocation in one transaction; that parameter is how it gets one.
+- **`npm run test` now needs the container**, exactly as `npm run test:e2e` does.
 
 ---
 

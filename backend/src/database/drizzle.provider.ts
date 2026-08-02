@@ -12,6 +12,22 @@ export const DATABASE_POOL = Symbol('DATABASE_POOL');
 /** The Drizzle client, typed against every table in the schema. */
 export type DrizzleDatabase = NodePgDatabase<typeof schema>;
 
+/** The client handed to the callback of `db.transaction(...)`. */
+export type DrizzleTransaction = Parameters<
+  Parameters<DrizzleDatabase['transaction']>[0]
+>[0];
+
+/**
+ * Whatever a query can run on: the pooled client, or a transaction.
+ *
+ * Repository methods take one of these as an optional trailing parameter and
+ * default to the injected client, so a caller that already holds a transaction
+ * can compose several repositories into one atomic unit. Redeeming a single-use
+ * token and performing the action it authorises must commit or roll back
+ * together (docs/03-backend-conventions.md §6), and that spans two repositories.
+ */
+export type DrizzleExecutor = DrizzleDatabase | DrizzleTransaction;
+
 export const databasePoolProvider: Provider = {
   provide: DATABASE_POOL,
   // ConfigService is injected to force ordering, not for its value: it cannot

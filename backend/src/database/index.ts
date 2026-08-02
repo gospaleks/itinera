@@ -4,5 +4,7 @@ export {
   DATABASE_POOL,
   DRIZZLE,
   type DrizzleDatabase,
+  type DrizzleExecutor,
+  type DrizzleTransaction,
 } from './drizzle.provider';
 export * as schema from './schema';

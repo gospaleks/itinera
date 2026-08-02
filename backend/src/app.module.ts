@@ -8,6 +8,7 @@ import { AllExceptionsFilter } from './common';
 import { AppConfigModule, loadConfiguration } from './config';
 import { buildLoggerOptions } from './config/logger.config';
 import { DatabaseModule } from './database';
+import { AuthModule } from './modules/auth';
 import { HealthModule } from './modules/health/health.module';
 
 @Module({
@@ -24,6 +25,7 @@ import { HealthModule } from './modules/health/health.module';
 
     DatabaseModule,
     HealthModule,
+    AuthModule,
 
     // ─────────────────────────────────────────────────────────────────
     // MastraModule (phase 2) MUST be imported LAST and mounted under its

@@ -254,6 +254,18 @@ The alternative equivalent profile is 46 MiB with `timeCost: 1`. Benchmark on
 the target machine and choose the variant that lands in roughly 250–500 ms per
 hash; document whichever is used.
 
+**Measured in stage 4** on the development machine (Node 24.18.1, argon2 0.45.1,
+twelve samples after a warm-up): **median 57 ms per hash, 58 ms per verify** at
+the 19456 / 2 / 1 baseline. That is below the band above, and the baseline is
+kept regardless. Three reasons: 19 MiB × 2 passes is the figure OWASP publishes
+as sufficient rather than as a starting point; the floors in
+`backend/src/config/env.schema.ts` are written against it, so raising the default
+would mean raising them too; and the speed of one development laptop says
+nothing about the machine a deployment would land on. The parameters are
+configuration and are floor-validated, so a deployment that wants more raises
+`ARGON2_MEMORY_COST` without a code change. The measurement is repeated in a
+comment on `PasswordService` so it is visible where the cost is paid.
+
 bcrypt remains safe but is not memory-hard and silently truncates passwords at
 72 bytes. For a new system in 2026 the recommendation is argon2id.
 
