@@ -7,4 +7,5 @@ export {
   type DrizzleExecutor,
   type DrizzleTransaction,
 } from './drizzle.provider';
+export { isUniqueViolation } from './postgres-errors';
 export * as schema from './schema';

@@ -1,0 +1,116 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { PinoLogger } from 'nestjs-pino';
+
+import { DRIZZLE, type DrizzleDatabase } from '../../database';
+import {
+  EmailAlreadyRegisteredException,
+  UserNotFoundException,
+} from './exceptions';
+import { TravelProfilesRepository } from './travel-profiles.repository';
+import {
+  UsersRepository,
+  type User,
+  type UserCredentials,
+} from './users.repository';
+
+export interface CreateUserInput {
+  email: string;
+  passwordHash: string;
+  displayName: string;
+}
+
+export interface UpdateUserInput {
+  displayName?: string;
+  avatarUrl?: string | null;
+}
+
+/**
+ * The only way into the `users` and `travel_profiles` tables from outside this
+ * module (docs/01-architecture.md §3.2).
+ */
+@Injectable()
+export class UsersService {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDatabase,
+    private readonly users: UsersRepository,
+    private readonly travelProfiles: TravelProfilesRepository,
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(UsersService.name);
+  }
+
+  /**
+   * Creates the account and its empty travel profile in one transaction.
+   *
+   * Both rows or neither. `travel_profiles.user_id` is primary key and foreign
+   * key at once, so a user without a profile is a state no later code is written
+   * to handle — the agent in phase 2 reads the profile without checking that it
+   * exists.
+   *
+   * @throws EmailAlreadyRegisteredException
+   */
+  async createWithProfile(input: CreateUserInput): Promise<User> {
+    const user = await this.db.transaction(async (tx) => {
+      const created = await this.users.create(input, tx);
+
+      if (!created) {
+        // Rolling back explicitly rather than letting the insert's own error
+        // escape: the unique violation is a business outcome here, not a
+        // database failure, and the caller gets a 409 rather than a 500.
+        return null;
+      }
+
+      await this.travelProfiles.create(created.id, tx);
+      return created;
+    });
+
+    if (!user) {
+      throw new EmailAlreadyRegisteredException();
+    }
+
+    this.logger.info({ userId: user.id }, 'user.created');
+    return user;
+  }
+
+  /** @throws UserNotFoundException */
+  async getById(id: string): Promise<User> {
+    const user = await this.users.findById(id);
+
+    if (!user) {
+      throw new UserNotFoundException();
+    }
+
+    return user;
+  }
+
+  /**
+   * The one sanctioned exit for `password_hash`
+   * (docs/03-backend-conventions.md §5.6). The caller compares it and discards
+   * it; nothing derived from it is ever returned.
+   */
+  findCredentials(email: string): Promise<UserCredentials | null> {
+    return this.users.findCredentialsByEmail(email);
+  }
+
+  /** @throws UserNotFoundException */
+  async updateProfile(id: string, patch: UpdateUserInput): Promise<User> {
+    const user = await this.users.update(id, patch);
+
+    if (!user) {
+      throw new UserNotFoundException();
+    }
+
+    return user;
+  }
+
+  /** @throws UserNotFoundException */
+  async markLoggedIn(id: string): Promise<User> {
+    const user = await this.users.touchLastLogin(id);
+
+    if (!user) {
+      throw new UserNotFoundException();
+    }
+
+    return user;
+  }
+}

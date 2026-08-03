@@ -339,13 +339,14 @@ Four things settled here that later stages depend on:
 ### Tasks
 
 1. **Strategies** — `src/modules/auth/strategies/`
-   - `LocalStrategy` (`usernameField: 'email'`)
+   - ~~`LocalStrategy` (`usernameField: 'email'`)~~ — **not built; see the
+     departure note below**
    - `JwtStrategy` — bearer from the header, maps `payload.sub` to
      `req.user = { id, email }`
    - `JwtRefreshStrategy` — extracts the token from `req.cookies.refresh_token`,
      `passReqToCallback: true`
 2. **Guards**: `JwtAuthGuard` registered **globally** with `@Public()` opt-out;
-   `LocalAuthGuard`; `JwtRefreshGuard`.
+   ~~`LocalAuthGuard`~~; `JwtRefreshGuard`.
 3. **`UsersModule`**: `UsersRepository` and `UsersService` owning the `users`
    table; `GET /users/me` and `PATCH /users/me`.
 4. **`AuthService`**
@@ -373,14 +374,66 @@ Four things settled here that later stages depend on:
 
 ### Definition of Done
 
-- [ ] Full register → login → refresh → logout cycle works over HTTP
-- [ ] A route without `@Public()` returns 401 without a token
-- [ ] Refresh rotation is observable — the old cookie stops working
-- [ ] Reuse of a rotated refresh token ends all sessions for that user
-- [ ] `password_hash` appears in no response, verified by test
-- [ ] Rate limits return 429 with `Retry-After`
-- [ ] `openapi.json` regenerated and committed
+- [x] Full register → login → refresh → logout cycle works over HTTP
+- [x] A route without `@Public()` returns 401 without a token
+- [x] Refresh rotation is observable — the old cookie stops working
+- [x] Reuse of a rotated refresh token ends all sessions for that user
+- [x] `password_hash` appears in no response, verified by test — asserted on the
+      raw response text, so a nested field cannot hide
+- [x] Rate limits return 429 with `Retry-After`
+- [x] `openapi.json` regenerated and committed — eight paths, two tags
 - [ ] Commit: `feat(auth): register, login, refresh rotation, logout`
+
+87 specs pass (59 unit, 28 e2e).
+
+### Departure from the sketch: no `LocalStrategy`
+
+Task 1 called for a Passport `local` strategy. It was not built, and the login
+route takes `@Body() LoginRequestDto` and calls `AuthService.validateCredentials`
+directly.
+
+**Guards run before pipes.** `passport-local` would have read the *raw* body, so
+a mixed-case email could never match `CHECK (email = lower(email))` and a missing
+field would surface as 401 instead of `VALIDATION_FAILED`. Keeping the strategy
+meant a `LocalAuthGuard` that parses the body with `LoginRequestSchema` itself
+before delegating — roughly fifteen lines of compensation whose only purpose is
+to undo the ordering. Dropping it removes a strategy, a guard, and the ordering
+hazard, and is equally secure: the dummy-verify timing equalisation lives in
+`AuthService`, not in the strategy, so it holds for any caller.
+`docs/01-architecture.md` §4 and `docs/03-backend-conventions.md` §2 record the
+rule this follows from. `passport-local` stays in `package.json` — removing it is
+a tech-stack edit for no gain.
+
+### Things settled here that later stages depend on
+
+- **`AuthService.validateCredentials(email, password)` is reusable.** Stage 7's
+  `change-password` verifies the current password with it rather than reaching
+  for `PasswordService` directly, and gets the same exception and the same timing
+  behaviour for free.
+- **`UsersService.createWithProfile` owns the registration transaction.**
+  `UsersModule` owns `users` **and** `travel_profiles`; `AuthModule` never
+  queries either. `EmailAlreadyRegisteredException` therefore lives in
+  `modules/users/exceptions/`, not in auth as `CLAUDE.md` §4.2.5 originally said.
+- **`refresh-cookie.ts` is the only place the cookie exists.** `setRefreshCookie`,
+  `clearRefreshCookie` and `readRefreshCookie` are the three touchpoints; the
+  path is derived from `app.setup.ts` rather than written out. Stage 7's
+  `reset-password` must **not** set a cookie — it returns 204 so a reset link
+  cannot be converted directly into a session.
+- **Every `@Throttle` override targets the throttler named `default`.** A named
+  one emits `Retry-After-<name>`, which silently breaks the header the contract
+  promises. Stages 6 and 7 add their routes' limits to
+  `src/config/throttle.constants.ts`, which is not environment-driven.
+- **The e2e suite runs serially and with throttling disabled by default.**
+  `test/support/test-app.ts` is the only place an e2e app is built; new specs go
+  through `createTestApp()`. Both facts are explained in
+  `docs/03-backend-conventions.md` §10.
+- **Response serialisation is now a mechanism, not a habit.** A route needs
+  `@ZodSerializerDto(Dto)` for its schema to strip anything; the global
+  interceptor does nothing without it.
+- **Access tokens are not revocable**, by decision — see
+  [ADR-0001](../adr/0001-no-database-lookup-when-verifying-an-access-token.md).
+  Stage 7's "reset revokes all sessions" therefore means refresh tokens, and the
+  window is bounded by `JWT_ACCESS_TTL`.
 
 ---
 

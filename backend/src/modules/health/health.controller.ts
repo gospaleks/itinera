@@ -5,12 +5,17 @@ import {
   type HealthCheckResult,
   HealthCheckService,
 } from '@nestjs/terminus';
+import { SkipThrottle } from '@nestjs/throttler';
 
 import { Public } from '../../common';
 import { DatabaseHealthIndicator } from './indicators/database.health-indicator';
 import { MailHealthIndicator } from './indicators/mail.health-indicator';
 
 @ApiTags('health')
+// An orchestrator polls these on a fixed schedule and reads a 429 as a failing
+// dependency. A rate-limited probe would report the application unhealthy for
+// being watched, which is the opposite of what a probe is for.
+@SkipThrottle()
 @Controller('health')
 export class HealthController {
   constructor(

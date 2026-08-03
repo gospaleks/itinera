@@ -96,4 +96,4 @@ operational.
 
 | ADR | Title | Status |
 |---|---|---|
-| — | *No ADRs yet. Decisions so far are recorded inline; see §1.* | — |
+| [0001](0001-no-database-lookup-when-verifying-an-access-token.md) | Verify an access token from its signature alone, without a database lookup | Accepted |

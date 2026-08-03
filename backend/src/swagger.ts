@@ -15,6 +15,14 @@ export const SWAGGER_PATH = 'api/docs';
 export const ACCESS_TOKEN_SECURITY = 'access-token';
 
 /**
+ * Referenced by `@ApiCookieAuth(REFRESH_COOKIE_SECURITY)` on the two routes that
+ * read the refresh cookie. Named explicitly rather than inheriting
+ * `addCookieAuth`'s default, so the scheme name is a declaration here and not a
+ * library detail two files away.
+ */
+export const REFRESH_COOKIE_SECURITY = 'cookie';
+
+/**
  * The one place the OpenAPI document is described.
  *
  * Both the running server and `npm run openapi:export` call this, so the
@@ -36,11 +44,11 @@ export function buildOpenApiDocument(
       { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
       ACCESS_TOKEN_SECURITY,
     )
-    .addCookieAuth('refresh_token', {
-      type: 'apiKey',
-      in: 'cookie',
-      name: 'refresh_token',
-    })
+    .addCookieAuth(
+      'refresh_token',
+      { type: 'apiKey', in: 'cookie', name: 'refresh_token' },
+      REFRESH_COOKIE_SECURITY,
+    )
     // Declared explicitly: Postman does not inherit a server URL otherwise.
     .addServer(config.app.apiUrl)
     .build();

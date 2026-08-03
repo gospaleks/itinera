@@ -132,11 +132,10 @@ backend/
 │  │
 │  ├─ common/
 │  │  ├─ decorators/              # @Public, @CurrentUser
-│  │  ├─ guards/                  # JwtAuthGuard (registered globally, stage 5)
 │  │  ├─ filters/                 # AllExceptionsFilter
 │  │  ├─ exceptions/              # DomainException hierarchy, ERROR_CODES
 │  │  ├─ utils/                   # crypto helpers, time helpers
-│  │  └─ types/
+│  │  └─ types/                   # RequestUser + the Express.User augmentation
 │  │
 │  ├─ database/
 │  │  ├─ database.module.ts       # global module exporting the Drizzle client
@@ -153,7 +152,12 @@ backend/
 │  │
 │  ├─ modules/
 │  │  ├─ auth/                    # phase 1 — see docs/plans/01
-│  │  ├─ users/                   # phase 1
+│  │  │  ├─ strategies/           # JwtStrategy, JwtRefreshStrategy
+│  │  │  ├─ guards/               # JwtAuthGuard (global), JwtRefreshGuard
+│  │  │  ├─ decorators/           # @RefreshToken, @ClientContext
+│  │  │  ├─ dto/ · exceptions/
+│  │  │  └─ refresh-cookie.ts     # the only place the cookie's attributes exist
+│  │  ├─ users/                   # phase 1 — owns users AND travel_profiles
 │  │  ├─ mail/                    # mail.service.ts + templates/ (typed functions)
 │  │  ├─ health/                  # controller + indicators/ (database, smtp)
 │  │  ├─ trips/                   # phase 3+
@@ -200,10 +204,18 @@ is no HTTP request at all.
 
 - A module owns its database tables. Another module reaches that data through
   the owning module's **service**, never by querying its tables directly.
-- `AuthModule` owns `users`, `refresh_tokens`, `verification_tokens`.
-  `UsersModule` reads users through `UsersService`, which `AuthModule` imports.
-  (Concretely: `UsersModule` owns the `users` table and exports `UsersService`;
-  `AuthModule` owns the token tables and imports `UsersModule`.)
+- `UsersModule` owns `users` **and `travel_profiles`**, and exports
+  `UsersService` — the only way into either table from outside.
+- `AuthModule` owns `refresh_tokens` and `verification_tokens`, and imports
+  `UsersModule`. It never queries `users`.
+- **Why `travel_profiles` sits with users rather than in a module of its own.**
+  Registration writes the account and its empty profile in one transaction. A
+  transaction spanning two modules would mean handing a `DrizzleTransaction`
+  across a module boundary, which is exactly the coupling this ownership rule
+  exists to prevent. In phase 1 the profile's entire behaviour is
+  `INSERT (user_id)`; phase 3 gives it real content and takes the table with it.
+  Moving one repository file then is cheap — unwinding a cross-module transaction
+  would not be.
 - `MailModule` is a leaf: it depends on nothing but configuration, and everything
   may depend on it.
 - `DatabaseModule` and `ConfigModule` are global.
@@ -216,7 +228,10 @@ is no HTTP request at all.
 POST /api/v1/auth/login
         │
         ▼
-LocalStrategy ── verifies email + password (argon2id) ──► user
+ZodValidationPipe ── email trimmed and lower-cased, then validated
+        │
+        ▼
+AuthService.validateCredentials ── argon2id, or a dummy verify ──► user
         │
         ▼
 TokenService
@@ -253,7 +268,13 @@ Agent tool: reads userId from the request context, NEVER from model input
 The refresh cookie path is `/api/v1/auth` — wide enough that `logout` can read
 and clear it, narrow enough that it is not sent with ordinary API calls.
 
-Three details of the implementation are not derivable from the table:
+Access-token verification reads **no database** — the signature and expiry are
+the whole check, and that is a decision with consequences worth reading:
+[ADR-0001](adr/0001-no-database-lookup-when-verifying-an-access-token.md).
+Concretely, revocation means "no new access token can be minted", bounded by
+`JWT_ACCESS_TTL`, not "no existing access token works".
+
+Five details of the implementation are not derivable from the table:
 
 - **The refresh payload carries a random `jti`.** Two tokens minted for the same
   user inside the same second would otherwise be byte-identical — same claims,
@@ -271,6 +292,13 @@ Three details of the implementation are not derivable from the table:
   judged from the returned row rather than from the JWT's own `exp`, so a token
   replayed after expiry still reaches the reuse check — the family it belongs to
   may well still be live.
+- **`JwtRefreshStrategy` sets `ignoreExpiration: true`**, for exactly that
+  reason. Rejecting an expired cookie at the guard would stop it before the reuse
+  check runs, which would make stealing a refresh token undetectable simply by
+  waiting a week. Expiry is judged once, from the row.
+- **Both strategies pin `algorithms: ['HS256']`.** Accepting whatever algorithm a
+  token claims is the algorithm-confusion foot-gun — `"alg":"none"`, or a public
+  key treated as an HMAC secret, would otherwise verify.
 
 ### 4.2 Why this shape
 
@@ -336,14 +364,20 @@ leak into server logs, proxies, browser history, and `Referer` headers.
 Request
   → pino-http                   request id, method, path, duration, redaction
   → Helmet, CORS
-  → ThrottlerGuard              rate limiting                      (stage 5)
-  → JwtAuthGuard                global; bypassed by @Public()      (stage 5)
+  → ThrottlerGuard              rate limiting
+  → JwtAuthGuard                global; bypassed by @Public()
   → ZodValidationPipe           body, query, params validated at the boundary
   → Controller → Service → Repository → PostgreSQL
-  ← Serialization               response schema strips anything not declared
+  ← ZodSerializerInterceptor    response schema strips anything not declared
   ← AllExceptionsFilter         domain exception → HTTP status → error envelope
 Response
 ```
+
+The two guards are registered in that order in `AppModule`, and the order is
+load-bearing: an unauthenticated flood is rejected before it costs a signature
+verification. Guards also run **before** pipes, which is why no guard in this
+codebase reads a request body — a guard would see the raw one, not the normalised
+one, and `users.email` is lower-case by CHECK constraint.
 
 Request logging is `pino-http`'s job alone. It already records method, path,
 status, duration and a per-request id, so a separate `LoggingInterceptor` would

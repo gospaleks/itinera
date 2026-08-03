@@ -1,4 +1,5 @@
 import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
+import type { Request } from 'express';
 
 import type { RequestUser } from '../types';
 
@@ -17,10 +18,10 @@ export const CurrentUser = createParamDecorator(
     field: K | undefined,
     ctx: ExecutionContext,
   ): RequestUser | RequestUser[K] | undefined => {
-    // Typed at the call site rather than by augmenting Express globally;
-    // passport's own request augmentation arrives with the strategies in
-    // stage 5, and two competing declarations are worse than one cast.
-    const request = ctx.switchToHttp().getRequest<{ user?: RequestUser }>();
+    // `req.user` is typed by the global augmentation in
+    // common/types/express.d.ts, which widens the empty `Express.User` that
+    // `@types/passport` declares.
+    const request = ctx.switchToHttp().getRequest<Request>();
     const user = request.user;
 
     if (!user) {

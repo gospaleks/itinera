@@ -1,0 +1,127 @@
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import {
+  getOptionsToken,
+  type ThrottlerModuleOptions,
+} from '@nestjs/throttler';
+import cookieParser from 'cookie-parser';
+import { inArray } from 'drizzle-orm';
+import type { Response } from 'supertest';
+import type { App } from 'supertest/types';
+
+import { AppModule } from '../../src/app.module';
+import { applyRoutingConventions } from '../../src/app.setup';
+import { THROTTLERS } from '../../src/config';
+import { DRIZZLE, schema, type DrizzleDatabase } from '../../src/database';
+
+const { users } = schema;
+
+export interface TestAppOptions {
+  /**
+   * Leave this off unless the spec is *about* rate limiting.
+   *
+   * The documented limits are per IP address, and every supertest request comes
+   * from the same one, so a flow spec needing six accounts would 429 itself on
+   * `register`'s 5-per-hour. Adding a seventh test would then break an unrelated
+   * one, which is a bad property for a suite to have.
+   */
+  throttling?: boolean;
+}
+
+export interface TestApp {
+  app: INestApplication<App>;
+  db: DrizzleDatabase;
+  /** Registers a user id for deletion in `close()`. Cascades to profile and tokens. */
+  track(userId: string): void;
+  close(): Promise<void>;
+}
+
+/**
+ * An application configured the way `main.ts` configures the real one, for
+ * everything a spec can observe.
+ *
+ * Helmet and CORS are deliberately omitted: they are bootstrap concerns no
+ * assertion here touches. `cookieParser` is **not** optional — without it
+ * `req.cookies` is undefined and every refresh-cookie route silently behaves as
+ * though no cookie arrived.
+ */
+export async function createTestApp(
+  options: TestAppOptions = {},
+): Promise<TestApp> {
+  const builder = Test.createTestingModule({ imports: [AppModule] });
+
+  if (!options.throttling) {
+    // `skipIf` on the module options is the one lever route-level `@Throttle`
+    // metadata cannot override, and overriding it here keeps the switch entirely
+    // in `test/` — the production guard has no test-only branch in it.
+    builder.overrideProvider(getOptionsToken()).useValue({
+      throttlers: THROTTLERS,
+      skipIf: () => true,
+    } satisfies ThrottlerModuleOptions);
+  }
+
+  const moduleFixture = await builder.compile();
+
+  const app = moduleFixture.createNestApplication<INestApplication<App>>();
+  applyRoutingConventions(app);
+  app.use(cookieParser());
+  await app.init();
+
+  const db = app.get<DrizzleDatabase>(DRIZZLE);
+  const created: string[] = [];
+
+  return {
+    app,
+    db,
+
+    track(userId: string) {
+      created.push(userId);
+    },
+
+    async close() {
+      // Registration dispatches the verification email without awaiting it;
+      // give those in flight a moment to finish before the pool goes away.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      if (created.length > 0) {
+        // Targeted deletes, never TRUNCATE (docs/03-backend-conventions.md §10).
+        await db.delete(users).where(inArray(users.id, created));
+      }
+
+      await app.close();
+    },
+  };
+}
+
+let sequence = 0;
+
+/** Unique and lower-case — `users_email_lowercase` is a CHECK constraint. */
+export function uniqueEmail(prefix = 'e2e'): string {
+  sequence += 1;
+  return `${prefix}-${process.pid}-${sequence}-${Date.now()}@example.test`;
+}
+
+/**
+ * Pulls one `Set-Cookie` value out of a response, cookie attributes included.
+ *
+ * Supertest types `headers` as `any`, so the value is narrowed here rather than
+ * asserted — a shape change should produce `undefined` and a readable failed
+ * expectation, not an unsafe cast that fails somewhere else.
+ */
+export function extractCookie(
+  response: Response,
+  name: string,
+): string | undefined {
+  const header: unknown = response.headers['set-cookie'];
+  const cookies = Array.isArray(header) ? header : [header];
+
+  return cookies.find(
+    (cookie): cookie is string =>
+      typeof cookie === 'string' && cookie.startsWith(`${name}=`),
+  );
+}
+
+/** The bare value of a cookie, for sending it back on a later request. */
+export function cookieValue(setCookie: string): string {
+  return setCookie.split(';')[0] ?? '';
+}

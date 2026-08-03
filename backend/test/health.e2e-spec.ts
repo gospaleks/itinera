@@ -1,32 +1,20 @@
-import type { INestApplication } from '@nestjs/common';
-import { Test, type TestingModule } from '@nestjs/testing';
 import request from 'supertest';
-import type { App } from 'supertest/types';
 
-import { AppModule } from '../src/app.module';
-import { applyRoutingConventions } from '../src/app.setup';
+import { createTestApp, type TestApp } from './support/test-app';
 
 describe('Health (e2e)', () => {
-  let app: INestApplication<App>;
+  let context: TestApp;
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    // The same routing conventions main.ts applies, so the paths asserted here
-    // are the paths the server actually serves.
-    applyRoutingConventions(app);
-    await app.init();
+    context = await createTestApp();
   });
 
   afterAll(async () => {
-    await app.close();
+    await context.close();
   });
 
   it('reports liveness', async () => {
-    const response = await request(app.getHttpServer()).get(
+    const response = await request(context.app.getHttpServer()).get(
       '/api/v1/health/live',
     );
 
@@ -35,7 +23,7 @@ describe('Health (e2e)', () => {
   });
 
   it('reports readiness', async () => {
-    const response = await request(app.getHttpServer()).get(
+    const response = await request(context.app.getHttpServer()).get(
       '/api/v1/health/ready',
     );
 
@@ -46,7 +34,7 @@ describe('Health (e2e)', () => {
   // Guards the error envelope itself: every failure, including one NestJS
   // raises before any controller runs, must come back in the documented shape.
   it('returns the standard error envelope for an unknown route', async () => {
-    const response = await request(app.getHttpServer()).get(
+    const response = await request(context.app.getHttpServer()).get(
       '/api/v1/does-not-exist',
     );
 

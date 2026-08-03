@@ -35,7 +35,8 @@ modules/<feature>/
 │  ├─ index.ts
 │  └─ <action>.dto.ts        # Zod schema + createZodDto class in one file
 ├─ strategies/               # auth only
-├─ guards/
+├─ guards/                   # with the module whose strategies they use, never in common/
+├─ exceptions/               # one file per exception, written by the stage that throws it
 └─ __tests__/
 ```
 
@@ -68,6 +69,16 @@ Controller  →  Service  →  Repository  →  Drizzle
 - One aggregate per repository. Only place that imports the Drizzle client.
 - Returns plain domain objects, never Drizzle row types leaked upward.
 - No business rules, no exceptions beyond "not found" as a `null` return.
+- Every method takes an optional trailing `executor: DrizzleExecutor = this.db`,
+  so a caller already inside a transaction can enlist the write in it.
+
+**Guards** run **before** pipes. A guard therefore sees the *raw* request body,
+not the validated and normalised one, so **no guard in this codebase reads a
+body**. This is not a style preference: `users.email` is lower-case by CHECK
+constraint, so a guard authenticating from a raw email could never match a stored
+one, and a missing field would surface as 401 instead of `VALIDATION_FAILED`.
+That is why `POST /auth/login` takes `@Body() LoginRequestDto` and calls
+`AuthService.validateCredentials` rather than using a Passport `local` strategy.
 
 ```ts
 // correct
@@ -90,9 +101,9 @@ import { z } from 'zod';
 import { createZodDto } from 'nestjs-zod';
 
 export const RegisterRequestSchema = z.object({
-  email: z.string().email().toLowerCase().trim(),
+  email: EmailSchema,                          // see the Zod 4 note below
   password: z.string().min(12).max(128),
-  displayName: z.string().min(2).max(64).trim(),
+  displayName: z.string().trim().min(2).max(64),
 });
 
 export class RegisterRequestDto extends createZodDto(RegisterRequestSchema) {}
@@ -102,16 +113,40 @@ Rules:
 
 - **Normalise in the schema**, not in the service: lower-case emails, trim
   strings. Then the service can assume clean input.
-- **Every endpoint declares a response schema.** Responses are serialised
-  through it, so a field that is not declared cannot leak. This is how
-  `password_hash` stays out of responses structurally rather than by vigilance.
-- **Never return a database row directly.** Map to a response object explicitly.
+- **Every endpoint declares a response schema, and is decorated with it.**
+  `@ZodSerializerDto(SomeDto)` on the route plus the global
+  `ZodSerializerInterceptor` in `AppModule` is what makes the schema a boundary:
+  `z.object(...).parse()` strips undeclared keys, so `password_hash` cannot leak
+  structurally rather than by vigilance. **`createZodDto` alone does not do
+  this** — it drives `ZodValidationPipe`, which validates *requests* only. A route
+  with a response schema but no `@ZodSerializerDto` serialises whatever the
+  handler returned, verbatim.
+  A response that does not match its own schema throws
+  `ZodSerializationException`, which the filter renders as a 500 `INTERNAL_ERROR`.
+  That is correct — a contract violation is a server bug — and it makes mistakes
+  like returning a `Date` where the schema says `z.iso.datetime()` fail loudly.
+- **Never return a database row directly.** Map to a response object explicitly,
+  with a `toXResponse(domain)` function next to the schema. Explicit rather than
+  a spread, because `z.iso.datetime()` rejects a `Date` instance and the mapper is
+  where `.toISOString()` belongs.
 - Request schemas end in `RequestSchema`, response schemas in `ResponseSchema` or
   a domain noun (`AuthTokensSchema`).
-- **Zod 4 note:** prefer the top-level format validators (`z.email()`, `z.uuid()`,
-  `z.url()`); `z.string().email()` is deprecated in Zod 4. Confirm how transforms
-  chain onto them (`.trim()`, `.toLowerCase()`) against the installed version
-  when the first schema is written, and follow whatever works there consistently.
+- **Zod 4 note — check ordering.** Prefer the top-level format validators
+  (`z.email()`, `z.uuid()`, `z.url()`); `z.string().email()` is deprecated.
+  Verified against zod 4.4.3: a format check runs **before** transforms appended
+  after it, so `z.email().trim()` *rejects* `"  a@b.com  "` rather than trimming
+  it. Normalise first and pipe into the format check. The `.meta()` restores the
+  `format: email` that the pipe would otherwise drop from the OpenAPI document:
+
+  ```ts
+  // modules/auth/dto/email.schema.ts — defined once, reused by every route
+  export const EmailSchema = z
+    .string()
+    .trim()
+    .toLowerCase()
+    .pipe(z.email())
+    .meta({ type: 'string', format: 'email' });
+  ```
 
 ### 3.1 The three auth response schemas
 
@@ -223,8 +258,20 @@ These are not stylistic. Treat a violation as a bug.
    does not reveal whether the account exists.
 6. **`password_hash` never leaves the repository layer** in an object that could
    be serialised. Response schemas make this structural.
+
+   There is exactly one sanctioned path for it, and it is a straight line with no
+   branches: `UsersRepository.findCredentialsByEmail` →
+   `UsersService.findCredentials` → `AuthService.validateCredentials`, which
+   compares it and discards it. It travels as `UserCredentials`, a type that
+   appears in no DTO and is exported from no barrel outside `modules/users`; the
+   `User` domain type has no field for it at all. Repository queries name their
+   columns through a shared `USER_COLUMNS` object and never use a bare
+   `select()`, so the hash cannot ride along on an unrelated query.
 7. **Rate limit every unauthenticated endpoint.** Login, register, forgot
-   password, resend verification, reset password.
+   password, resend verification, reset password. Limits live in
+   `src/config/throttle.constants.ts` (see §7.1) and every per-route override
+   targets the throttler named `default` — a named one emits `Retry-After-<name>`
+   instead of the `Retry-After` that `docs/04-api-contract.md` §2 promises.
 8. **Every state-changing token is single use** and marked used in the same
    transaction as the action it authorises.
 9. **A password reset revokes every refresh token** for that user.
@@ -270,6 +317,28 @@ These are not stylistic. Treat a violation as a bug.
 - `.env.example` is committed and mirrors the schema exactly, including comments
   explaining what each variable is for. When one changes, both change.
 
+### 7.1 Non-environment configuration
+
+Not every tunable belongs in `.env`. A value that is part of the **security
+contract** rather than a deployment setting lives as a typed constant in
+`src/config/`, in a file whose doc comment explains why it is not a variable.
+
+`src/config/throttle.constants.ts` is the first of these. The reasoning:
+
+- CLAUDE.md hard rule 8 makes rate limits part of the thesis contribution, and
+  `docs/04-api-contract.md` §3.1 publishes them as a contract. A number lowered in
+  a `.env` looks like a settings change rather than a code change, which is
+  exactly the failure mode `env.schema.ts`'s argon2 and JWT floors exist to catch.
+- There is no environment in which the documented values should differ.
+  Development, demo and test all want the published behaviour — the e2e suite
+  disables the guard wholesale in `test/support/test-app.ts` rather than tuning
+  numbers.
+- Fewer variables is fewer things that must stay in sync between `.env.example`
+  and the schema.
+
+The test is whether an operator could be *right* to change the value for their
+deployment. A database URL, yes. A rate limit the API contract publishes, no.
+
 ---
 
 ## 8. API documentation
@@ -280,7 +349,9 @@ endpoints — the OpenAPI document is a deliverable, not a by-product.
 ```ts
 @Post('login')
 @Public()
+@Throttle({ default: THROTTLE_LOGIN })
 @HttpCode(HttpStatus.OK)
+@ZodSerializerDto(AuthSessionDto)          // the response boundary — see §3
 @ApiOperation({
   summary: 'Authenticate with email and password',
   description:
@@ -290,7 +361,7 @@ endpoints — the OpenAPI document is a deliverable, not a by-product.
 @ApiOkResponse({ type: AuthSessionDto })   // tokens + user; refresh uses AuthTokensDto
 @ApiUnauthorizedResponse({ description: 'INVALID_CREDENTIALS' })
 @ApiTooManyRequestsResponse({ description: 'RATE_LIMITED' })
-login(@Body() dto: LoginRequestDto) { … }
+login(@Body() dto: LoginRequestDto): Promise<AuthSession> { … }
 ```
 
 Rules:
@@ -299,7 +370,15 @@ Rules:
   obvious from the summary — cookies, side effects, rate limits.
 - Document error responses by their `code`, so the frontend can branch on them.
 - Controllers are grouped with `@ApiTags` matching the module name.
-- Endpoints requiring authentication use `@ApiBearerAuth()`.
+- Endpoints requiring authentication use `@ApiBearerAuth()`; the two that read the
+  refresh cookie use `@ApiCookieAuth()`.
+- **Pair `@ZodSerializerDto(Dto)` with `@ApiOkResponse({ type: Dto })` and an
+  explicit `@HttpCode`** — not `@ZodResponse`, which bundles the three but
+  documents the route with `Dto.Output` and therefore emits `AuthSessionDto_Output`
+  into `openapi.json`. No response schema here has an input/output divergence, so
+  that would churn the component names the frontend generates from for no gain.
+  Annotating the handler's return type recovers the compile-time check that
+  `@ZodResponse` would have given.
 - After changing any endpoint, run `npm run openapi:export` and commit the
   updated `openapi.json`. **This is part of the definition of done.**
 - Routes mounted by `MastraModule` are invisible to `@nestjs/swagger`. Document
@@ -345,6 +424,24 @@ behaves as it was written to. Unit specs live in `modules/<feature>/__tests__/`
 and reach the test database because `jest` sets `NODE_ENV=test`, which is what
 `drizzle.provider.ts` keys on. A spec deletes the rows it created and never
 truncates a table.
+
+Three facts about the e2e suite specifically:
+
+- **It runs serially** (`maxWorkers: 1` in `test/jest-e2e.js`). The spec files
+  share one database and one SMTP server, so parallelism is contention, not
+  speed: registration dispatches a verification email per account, and enough of
+  those in flight starve the readiness probe's SMTP check until it times out.
+  Measured at 5.8s serial against a 63s parallel run that failed.
+- **Rate limiting is off by default**, disabled by a DI override of the throttler
+  options token in `test/support/test-app.ts`. The documented limits are per IP,
+  and every supertest request comes from the same one, so a flow spec needing six
+  accounts would 429 itself. The switch lives entirely in `test/` — the
+  production guard has no test-only branch. `test/rate-limit.e2e-spec.ts` opts
+  back in and is the one spec that exercises the real limits.
+- **`test/support/test-app.ts` is the only place an e2e app is built.** It must
+  keep matching `main.ts` for anything a spec can observe — `cookieParser()` in
+  particular, without which `req.cookies` is undefined and every refresh-cookie
+  route silently behaves as though no cookie arrived.
 
 ---
 

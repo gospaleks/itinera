@@ -24,6 +24,13 @@
 
 Interactive documentation: `/api/docs` · raw document: `/api/docs-json`
 
+**What "per IP address" means here.** The address is the socket's, because
+`trust proxy` is deliberately **not** set in `main.ts`. With it set, any client
+could dictate its own `X-Forwarded-For` — resetting its rate-limit bucket at will
+and poisoning the `refresh_tokens.ip` column that exists to explain a family
+revocation after the fact. If a reverse proxy is ever put in front of the API,
+the change is `app.set('trust proxy', <exact hop count>)`, never `true`.
+
 ---
 
 ## 2. Standard error codes
@@ -60,6 +67,22 @@ Interactive documentation: `/api/docs` · raw document: `/api/docs-json`
 | `POST` | `/auth/reset-password` | Public | 5 / hour | Complete password recovery |
 | `POST` | `/auth/change-password` | Bearer | 5 / hour | Change password while signed in |
 
+**Where these limits live.** `backend/src/config/throttle.constants.ts`, as typed
+constants rather than environment variables — see
+`docs/03-backend-conventions.md` §7.1. The values there mirror this table one for
+one; changing one without the other is a defect.
+
+**Every per-route override targets the throttler named `default`.** This is not
+cosmetic: `ThrottlerGuard` emits a bare `Retry-After` only for that name and
+`Retry-After-<name>` for any other, and the `RATE_LIMITED` row of §2 promises the
+bare header. A named throttler would silently break the contract while still
+returning 429.
+
+**Not rate limited:** `/health/live` and `/health/ready` carry `@SkipThrottle()`.
+An orchestrator polls them on a fixed schedule and reads a 429 as a failing
+dependency, so a limited probe would report the application unhealthy for being
+watched.
+
 **Implementation note on `forgot-password`.** Its limit is *per email*, not per
 IP, so `@nestjs/throttler`'s default tracker is wrong for it — that one keys on
 the client address. It needs a custom tracker deriving the key from the submitted
@@ -68,7 +91,8 @@ derived from the **submitted** address alone, so the counter advances identicall
 whether or not an account exists — an attacker must see the same three-then-429
 pattern for every address they try. If the limiter ever consulted the database
 first, it would become exactly the enumeration oracle that this endpoint's
-unconditional 204 was designed to close.
+unconditional 204 was designed to close. Written in stage 7, with the route — a
+tracker for an endpoint that does not exist yet would be untestable code.
 
 ### 3.2 `POST /auth/register` — Public
 
@@ -125,7 +149,16 @@ Sets the `refresh_token` cookie. Errors: `VALIDATION_FAILED`,
 `INVALID_CREDENTIALS`, `RATE_LIMITED`.
 
 Notes: performs a dummy hash verification when the email does not exist, so
-response time does not disclose account existence. Updates `last_login_at`.
+response time does not disclose account existence. Updates `last_login_at`, and
+the `lastLoginAt` in the response is that newly written value — it comes back from
+the same `UPDATE … RETURNING`.
+
+The email is normalised (trimmed and lower-cased) before it is looked up, so
+`"  USER@Example.COM  "` signs in. That normalisation happens in the Zod schema at
+the boundary, which is why this route reads `@Body()` and calls the service
+directly rather than going through a Passport `local` strategy — a guard runs
+*before* the validation pipe and would have seen the raw body. See
+`docs/01-architecture.md` §4.
 
 ### 3.4 `POST /auth/refresh` — Refresh cookie
 
@@ -150,10 +183,22 @@ Empty body. Revokes the presented refresh token and clears the cookie.
 Returns `204 No Content`. **Idempotent** — a missing or invalid cookie still
 returns 204.
 
+Idempotence is why this route carries **no guard**. `JwtRefreshGuard` answers 401
+for an absent or forged cookie, which is right for `refresh` and wrong here, so
+logout is `@Public()` and reads the cookie through `@RefreshToken()` instead.
+`TokenService.revokeToken` is silent on an unknown hash, so the service needs no
+special case either. The cookie is cleared unconditionally.
+
 ### 3.6 `POST /auth/logout-all` — Bearer
 
 Revokes every refresh token for the current user and clears the cookie.
 Returns `204 No Content`.
+
+Note what this does **not** do: access tokens already issued keep working until
+they expire, because verifying one reads no database
+(see [ADR-0001](adr/0001-no-database-lookup-when-verifying-an-access-token.md)).
+The guarantee is "no new access token can be minted", bounded by
+`JWT_ACCESS_TTL`, not "no existing access token works".
 
 ### 3.7 `POST /auth/verify-email` — Public
 
@@ -244,8 +289,32 @@ email.
 }
 ```
 
+Errors: `UNAUTHENTICATED`, `NOT_FOUND`. The 404 is reachable on an authenticated
+route: an access token is stateless and outlives the row it names, so a subject
+deleted mid-window still presents a valid signature
+(see [ADR-0001](adr/0001-no-database-lookup-when-verifying-an-access-token.md)).
+404 is the honest answer — the credential is fine, the resource is gone.
+
+```jsonc
+// PATCH /users/me — request; both fields optional, at least one required
+{
+  "displayName": "Aleksandar",   // 2–64 characters, trimmed
+  "avatarUrl": "https://…"       // valid URL, max 2048, or null to clear
+}
+
+// 200 OK — UserResponseSchema, the same shape GET returns
+```
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `NOT_FOUND`.
+
+An empty body `{}` is `VALIDATION_FAILED`, not a 200 no-op: an `UPDATE` with no
+columns is a database error, and answering 500 for it would make the API's
+problem look like the caller's. Omitting `avatarUrl` leaves it untouched; sending
+`null` clears it.
+
 Changing an email address is out of scope for phase 1 — it requires a
-verify-then-swap flow and is not needed for the demo.
+verify-then-swap flow and is not needed for the demo. `emailVerified` and
+`lastLoginAt` are the system's to write and are not accepted here.
 
 ---
 

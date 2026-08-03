@@ -35,7 +35,8 @@ export interface IssuedTokens extends AccessToken {
   refreshExpiresAt: Date;
 }
 
-interface AccessTokenPayload {
+/** The claims an access token carries. `JwtStrategy` parses exactly these. */
+export interface AccessTokenPayload {
   sub: string;
   email: string;
 }

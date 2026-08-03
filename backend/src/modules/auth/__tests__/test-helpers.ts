@@ -24,6 +24,10 @@ export interface AuthTestContext {
   db: DrizzleDatabase;
   /** Creates a user and registers it for deletion in `close()`. */
   createUser(): Promise<{ id: string; email: string }>;
+  /** A unique, lower-case address — `users_email_lowercase` is a CHECK constraint. */
+  uniqueEmail(): string;
+  /** Registers a user created by other means (a service under test) for deletion. */
+  track(userId: string): void;
   close(): Promise<void>;
 }
 
@@ -49,17 +53,25 @@ export async function createAuthTestContext(): Promise<AuthTestContext> {
   const db = module.get<DrizzleDatabase>(DRIZZLE);
   const created: string[] = [];
 
+  // Lower-case, because `users_email_lowercase` is a CHECK constraint and not a
+  // convention. Unique per call so parallel spec files cannot collide on
+  // `users_email_uq`.
+  const uniqueEmail = (): string => {
+    sequence += 1;
+    return `auth-spec-${process.pid}-${sequence}-${Date.now()}@example.test`;
+  };
+
   return {
     module,
     db,
+    uniqueEmail,
+
+    track(userId: string) {
+      created.push(userId);
+    },
 
     async createUser() {
-      sequence += 1;
-
-      // Lower-case, because `users_email_lowercase` is a CHECK constraint and
-      // not a convention. Unique per call so parallel spec files cannot collide
-      // on `users_email_uq`.
-      const email = `auth-spec-${process.pid}-${sequence}-${Date.now()}@example.test`;
+      const email = uniqueEmail();
 
       const [row] = await db
         .insert(users)
