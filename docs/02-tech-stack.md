@@ -304,6 +304,33 @@ would have meant an extension or application-side generation.
    `npm update`, no "quick fix" of a transitive warning.
 5. **Re-verify versions at each phase boundary**, not continuously. Mastra
    releases quickly; chasing it mid-phase costs more than it returns.
+6. **Never run `npm audit fix --force`.** Read what it proposes first. On
+   2026-08-03 it offered to "fix" two advisories by *downgrading*
+   `drizzle-kit` 0.31.10 → 0.18.1 and `@nestjs/swagger` 11.4.6 → 11.4.5. The
+   first would break `drizzle-orm@0.45`, the config format and every generated
+   migration. Transitive advisories are pinned through `overrides` instead —
+   see §4.1.
+
+### 4.1 Security overrides on transitive dependencies
+
+`backend/package.json` carries an `overrides` block. Each entry exists because
+the vulnerable version is reachable only through a package that offers no
+upgrade path, and each is scoped to one dependency edge rather than applied
+globally.
+
+| Override | Advisory | Why no direct upgrade | Reachability | Remove when |
+|---|---|---|---|---|
+| `@nestjs/swagger` › `js-yaml` → `5.2.3` | GHSA-pm4m-ph32-ghv5, high — exponential parsing time on flow collections, a DoS | `@nestjs/swagger@11.4.6` depends on exactly `5.2.1`, not a range, so npm cannot resolve to the patched 5.2.3 on its own | None. The single call site is `jsyaml.dump()` in `swagger-module.js`, serving `/api/docs-yaml`. Nothing in the dependency parses YAML, let alone attacker-supplied YAML | `@nestjs/swagger` releases against `js-yaml >= 5.2.2` |
+| `@esbuild-kit/core-utils` › `esbuild` → `^0.25.12` | GHSA-67mh-4wv8-2f99, moderate — the esbuild dev server answers requests from any origin | `drizzle-kit@0.31.10` is the latest stable release and still declares the deprecated `@esbuild-kit/esm-loader`, even though it already ships `esbuild@0.25.12` and `tsx` directly. Only the `1.0.0-rc` line drops it, and that is out of scope | None. It is a `devDependency`, never present in a production image, and drizzle-kit never starts `esbuild serve` | `drizzle-kit` drops `@esbuild-kit/*` |
+
+Both overrides deduplicate onto a copy the tree already contains, so neither
+adds an install. The second is deliberately **not** a global `esbuild` pin:
+`tsx` keeps its own `0.28.1`, which a global override would have dragged
+backwards.
+
+Verified after applying them: `npm audit` reports zero vulnerabilities,
+`npm run db:generate` reads `drizzle.config.ts` and reports no drift — which is
+the code path that actually uses esbuild — and all 87 specs pass.
 
 ---
 
@@ -328,4 +355,5 @@ would have meant an extension or application-side generation.
 | `tsBuildInfoFile` outside `outDir` with `deleteOutDir: true` | Every build after the first wipes `dist/`, then TypeScript reads the surviving build info, concludes nothing changed and emits no JavaScript — leaving a `dist/` containing only copied assets | Pinned to `./dist/tsconfig.build.tsbuildinfo`, so it is deleted together with the output |
 | `Unsupported route path: "/api/*"` at startup | Cosmetic. It originates inside `SwaggerModule.setup` (absent from runs that do not call it) and NestJS auto-converts it to `/api/{*path}` | Nothing to do, but do not add bare `*` routes of your own — see the Express 5 row above |
 | `@types/nodemailer` tracks the v8 line while the runtime is v9 | An unparameterised `Transporter` field defaults its generic to `any`, so `sendMail` results silently become `any` and defeat the strict lint rules | Declare `Transporter<SMTPTransport.SentMessageInfo>` and type the options object as `SMTPTransport.Options`. Do **not** pass a generic to `createTransport` — that selects an overload whose options type no longer accepts `host` |
+| An `overrides` entry that npm silently ignores | The old version keeps resolving. Neither `npm install` nor `npm install --package-lock-only` reconsiders a nested `node_modules/<pkg>/node_modules/<dep>` path that is already written into `package-lock.json`; it is treated as settled. A clean resolution of the *same* `package.json` applies the override correctly, which is how the difference was proved | Delete those lockfile entries — and the directory under `node_modules/` — then reinstall. Encountered while adding the `esbuild` override in §4.1 |
 | Jest's 5-second default timeout on e2e specs | The first run opens the first database connection and the first SMTP connection inside one test window and loses the race; every warm run afterwards passes, so it reads as flakiness | `testTimeout: 30000` in `test/jest-e2e.json`. The e2e suite talks to the real containers, so `docker compose up -d` is a precondition for `npm run test:e2e` |
