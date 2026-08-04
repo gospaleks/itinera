@@ -69,7 +69,7 @@
 - [x] `itinera_test` exists alongside `itinera`
 - [x] Mailpit UI loads (HTTP 200 on :8025)
 - [x] `docs/` contains all five documents; `CLAUDE.md` links resolve
-- [ ] Committed as `chore: bootstrap repository structure`
+- [x] Committed as `chore: bootstrap repository structure and local infrastructure`
 
 `backend/` is deliberately not created here — `nest new` creates it in stage 1,
 and git cannot track an empty directory anyway.
@@ -155,7 +155,7 @@ Coarse progress is mirrored in `CLAUDE.md` §4.1; tick both in the same commit.
 - [x] `npm run openapi:export` writes a valid `openapi.json`
 - [x] `build`, `lint`, `test`, `test:e2e` all pass
 - [x] Authorization and cookie headers appear as `[Redacted]` in real log output
-- [ ] Commit: `feat(core): nestjs skeleton with config, logging, swagger`
+- [x] Commit: `feat(core): nestjs skeleton with config, logging, swagger`
 
 ---
 
@@ -206,7 +206,7 @@ Coarse progress is mirrored in `CLAUDE.md` §4.1; tick both in the same commit.
 - [x] The process **survives** a database outage rather than exiting
 - [x] `CHECK` rejects a mixed-case email; `UNIQUE` rejects a duplicate; deleting
       a user cascades to the profile and both token tables
-- [ ] Commit: `feat(db): drizzle schema and migrations`
+- [x] Commit: `feat(db): drizzle schema and migrations`
 
 ---
 
@@ -253,7 +253,7 @@ and a working mail path removes a whole class of debugging later.
       `send()` returns `false`, and the process stays up
 - [x] `/health/ready` reflects SMTP availability, and names `smtp` separately
       from `database` so the failing dependency is identifiable
-- [ ] Commit: `feat(mail): nodemailer service and transactional templates`
+- [x] Commit: `feat(mail): nodemailer service and transactional templates`
 
 Two things settled here that later stages depend on:
 
@@ -317,7 +317,7 @@ Pure logic, no HTTP. Unit-testable in isolation.
 - [x] No service in this stage imports anything HTTP-related — the only
       `@nestjs/common` imports are `Module`, `Injectable`, `Inject` and
       `OnModuleInit`
-- [ ] Commit: `feat(auth): password and token services`
+- [x] Commit: `feat(auth): password and token services`
 
 Four things settled here that later stages depend on:
 
@@ -382,7 +382,7 @@ Four things settled here that later stages depend on:
       raw response text, so a nested field cannot hide
 - [x] Rate limits return 429 with `Retry-After`
 - [x] `openapi.json` regenerated and committed — eight paths, two tags
-- [ ] Commit: `feat(auth): register, login, refresh rotation, logout`
+- [x] Commit: `feat(auth): register, login, refresh rotation, logout`
 
 87 specs pass (59 unit, 28 e2e).
 
@@ -453,12 +453,37 @@ a tech-stack edit for no gain.
 
 ### Definition of Done
 
-- [ ] Registration produces a verification email in Mailpit with a working link
-- [ ] Redeeming the token flips `emailVerified`
-- [ ] A second redemption returns `INVALID_TOKEN`
-- [ ] An expired token is rejected
-- [ ] Resend invalidates the previous token
+- [x] Registration produces a verification email in Mailpit with a working link —
+      asserted by parsing the link out of the real message, not by minting a token
+- [x] Redeeming the token flips `emailVerified`, and `GET /users/me` agrees
+- [x] A second redemption returns `INVALID_TOKEN`
+- [x] An expired token is rejected, and the account stays unverified
+- [x] Resend invalidates the previous token
 - [ ] Commit: `feat(auth): optional email verification`
+
+102 specs pass (66 unit, 36 e2e). `openapi.json` regenerated — ten paths.
+
+### Things settled here that stage 7 depends on
+
+- **`AuthService` injects `DRIZZLE`** and opens the transaction for
+  redeem-plus-action, passing the executor to `VerificationTokenService.redeem`
+  and to the owning module's service. Stage 7's reset is the same shape with
+  three participants instead of two. `docs/01-architecture.md` §4.3 records why
+  this does not breach the module boundary.
+- **`UsersService.markEmailVerified(id, executor?)`** is the template for the
+  password write stage 7 needs: a service method, not just a repository method,
+  carrying the optional trailing executor.
+- **Resend on a verified account issues nothing and sends nothing**, and still
+  answers 204. Recorded in `docs/04-api-contract.md` §3.8 — it is a product
+  decision, not an optimisation to be "fixed".
+- **`dispatchVerificationEmail` has two callers with different awaiting
+  behaviour**: `register` runs it unawaited, `resendVerification` awaits it. Safe
+  either way because it resolves whether or not the mail went out. Stage 7's
+  `forgot-password` must use the *unawaited* form — there, timing is the
+  enumeration channel.
+- **`test/support/mailpit.ts` reads the mail that was really sent.** Stage 7's
+  recovery flow gets its reset link the same way, and the password-changed
+  confirmation is assertable with the same helper.
 
 ---
 

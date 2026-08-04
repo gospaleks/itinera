@@ -183,9 +183,18 @@ export const AuthTokensSchema = AuthSessionSchema.omit({ user: true });
 | `POST /auth/register`, `POST /auth/login` | `AuthSessionSchema` |
 | `POST /auth/refresh` | `AuthTokensSchema` |
 | `GET /users/me`, `PATCH /users/me` | `UserResponseSchema` |
+| `POST /auth/verify-email` | `VerifyEmailResponseSchema` |
 
 The refresh token never appears in any response schema. It exists only as a
 `Set-Cookie` header, which is what makes it unreachable from JavaScript.
+
+`VerifyEmailResponseSchema` is `{ emailVerified: boolean }` and deliberately
+**not** `UserResponseSchema`, even though the handler holds the whole user. That
+route is public and is reached from a link in an inbox; answering with the shared
+user object would turn a forwarded or leaked email into a disclosure of the
+address and display name behind it. "One user shape for the whole API" is about
+the routes that return a user — it is not a reason to return one where the
+caller has not authenticated.
 
 ---
 
@@ -425,7 +434,7 @@ and reach the test database because `jest` sets `NODE_ENV=test`, which is what
 `drizzle.provider.ts` keys on. A spec deletes the rows it created and never
 truncates a table.
 
-Three facts about the e2e suite specifically:
+Four facts about the e2e suite specifically:
 
 - **It runs serially** (`maxWorkers: 1` in `test/jest-e2e.js`). The spec files
   share one database and one SMTP server, so parallelism is contention, not
@@ -442,6 +451,20 @@ Three facts about the e2e suite specifically:
   keep matching `main.ts` for anything a spec can observe — `cookieParser()` in
   particular, without which `req.cookies` is undefined and every refresh-cookie
   route silently behaves as though no cookie arrived.
+- **Email is read back out of Mailpit**, through `test/support/mailpit.ts`. Mail
+  is not mocked for the same reason the database is not: a token only exists in
+  readable form inside the message, so a spec that asks a service to mint one
+  proves that redemption works while leaving *the emailed link* — the thing the
+  user actually clicks — untested. The helper polls Mailpit's REST API on 8025,
+  because `register` dispatches without awaiting and the 201 arrives first. It
+  searches by recipient and deletes only its own messages, matching the targeted
+  row deletes elsewhere in the suite.
+
+  It is also the one file in `test/` that reads `process.env` (`MAILPIT_URL`,
+  defaulting to `http://localhost:8025`). That does not break §7's rule, which
+  confines `process.env` to `src/config/`: the Mailpit *UI* port is not an
+  application setting — nothing in `src/` knows the UI exists — so it belongs in
+  neither `env.schema.ts` nor `.env.example`.
 
 ---
 

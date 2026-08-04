@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 
 import type { RequestUser } from '../../common';
 import { loadConfiguration } from '../../config';
+import { DRIZZLE, type DrizzleDatabase } from '../../database';
 import { MailService, verifyEmailTemplate } from '../mail';
 import type { User } from '../users/users.repository';
 import { UsersService } from '../users/users.service';
@@ -40,6 +41,12 @@ export interface AuthSessionResult extends IssuedTokens {
 @Injectable()
 export class AuthService {
   constructor(
+    // The transaction handle, not a way into another module's tables. Email
+    // verification and — in stage 7 — password reset have to redeem a token and
+    // perform the action it authorises atomically, and the transaction has to be
+    // opened by whoever spans both modules. Every statement inside it still runs
+    // through the service that owns the table.
+    @Inject(DRIZZLE) private readonly db: DrizzleDatabase,
     private readonly users: UsersService,
     private readonly passwords: PasswordService,
     private readonly tokens: TokenService,
@@ -161,12 +168,76 @@ export class AuthService {
   }
 
   /**
+   * Spends a verification token and confirms the address.
+   *
+   * Both statements run in one transaction: a single-use token must be marked
+   * used in the same transaction as the action it authorises
+   * (docs/03-backend-conventions.md §5.8). Split, a failure between them would
+   * burn the token and leave the account unverified, and the emailed link the
+   * user is holding would already be dead.
+   *
+   * Returns the updated user rather than nothing, so the response reports what
+   * was persisted instead of asserting it. No session is issued and no cookie is
+   * touched — a verification link is not a credential.
+   *
+   * @throws InvalidTokenException if the token is unknown, of the wrong type,
+   * expired, or already spent — the four are deliberately indistinguishable.
+   * @throws UserNotFoundException
+   */
+  async verifyEmail(rawToken: string): Promise<User> {
+    const user = await this.db.transaction(async (tx) => {
+      const userId = await this.verificationTokens.redeem(
+        rawToken,
+        'email_verification',
+        tx,
+      );
+
+      return this.users.markEmailVerified(userId, tx);
+    });
+
+    this.logger.info({ userId: user.id }, 'auth.email_verification.succeeded');
+
+    return user;
+  }
+
+  /**
+   * Issues a fresh verification link, retiring any outstanding one.
+   *
+   * A verified account is a no-op that still succeeds: the caller is
+   * authenticated and already knows its own status from `GET /users/me`, so
+   * there is nothing to disclose, and answering an error would only invite the
+   * client to treat a settled state as a failure. Skipping the send is what
+   * stops a verified account being used as a mail generator, and avoids minting
+   * a token that could never usefully be spent.
+   *
+   * @throws UserNotFoundException when the access token outlived its subject.
+   */
+  async resendVerification(userId: string): Promise<void> {
+    const user = await this.users.getById(userId);
+
+    if (user.emailVerified) {
+      this.logger.info(
+        { userId },
+        'auth.verification_email.skipped_already_verified',
+      );
+      return;
+    }
+
+    await this.dispatchVerificationEmail(user);
+  }
+
+  /**
    * Sends the verification email, swallowing every failure.
    *
    * `MailService.send` never throws, but `VerificationTokenService.issue` writes
-   * to the database and can. This runs unawaited, so an escaping rejection would
-   * be an unhandled promise rejection rather than a failed request — the catch is
-   * what makes "dispatch without awaiting" safe.
+   * to the database and can. `register` runs this unawaited, so an escaping
+   * rejection would be an unhandled promise rejection rather than a failed
+   * request — the catch is what makes "dispatch without awaiting" safe.
+   *
+   * `resendVerification` awaits it instead, because there its 204 is the answer
+   * to "send me another one" and should mean the attempt finished. Awaiting is
+   * safe for the same reason: this method resolves whether or not the mail went
+   * out, so a mail outage cannot become a failed request either way.
    */
   private async dispatchVerificationEmail(user: User): Promise<void> {
     try {

@@ -31,6 +31,8 @@ import {
   THROTTLE_LOGOUT_ALL,
   THROTTLE_REFRESH,
   THROTTLE_REGISTER,
+  THROTTLE_RESEND_VERIFICATION,
+  THROTTLE_VERIFY_EMAIL,
 } from '../../config';
 import { ACCESS_TOKEN_SECURITY, REFRESH_COOKIE_SECURITY } from '../../swagger';
 import { AuthService } from './auth.service';
@@ -40,10 +42,14 @@ import {
   AuthTokensDto,
   LoginRequestDto,
   RegisterRequestDto,
+  VerifyEmailRequestDto,
+  VerifyEmailResponseDto,
   toAuthSession,
   toAuthTokens,
+  toVerifyEmailResponse,
   type AuthSession,
   type AuthTokens,
+  type VerifyEmailResponse,
 } from './dto';
 import { JwtRefreshGuard } from './guards';
 import { clearRefreshCookie, setRefreshCookie } from './refresh-cookie';
@@ -186,5 +192,47 @@ export class AuthController {
   ): Promise<void> {
     await this.auth.logoutAll(userId);
     clearRefreshCookie(response);
+  }
+
+  @Post('verify-email')
+  // Public because the caller arrives from an emailed link and may not be signed
+  // in — possibly on a different device from the one that registered.
+  @Public()
+  @Throttle({ default: THROTTLE_VERIFY_EMAIL })
+  @HttpCode(HttpStatus.OK)
+  @ZodSerializerDto(VerifyEmailResponseDto)
+  @ApiOperation({
+    summary: 'Redeem an email verification token',
+    description:
+      'Marks the address confirmed. The token is single use and expires after ' +
+      'EMAIL_VERIFICATION_TTL_HOURS; unknown, expired, wrong-type and already ' +
+      'spent are one indistinguishable INVALID_TOKEN. Redemption and the flag ' +
+      'write are one transaction. No session is issued and no cookie is set — ' +
+      'a verification link cannot be turned into a sign-in.',
+  })
+  @ApiOkResponse({ type: VerifyEmailResponseDto })
+  @ApiBadRequestResponse({ description: 'VALIDATION_FAILED, INVALID_TOKEN' })
+  async verifyEmail(
+    @Body() dto: VerifyEmailRequestDto,
+  ): Promise<VerifyEmailResponse> {
+    return toVerifyEmailResponse(await this.auth.verifyEmail(dto.token));
+  }
+
+  @Post('resend-verification')
+  @Throttle({ default: THROTTLE_RESEND_VERIFICATION })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBearerAuth(ACCESS_TOKEN_SECURITY)
+  @ApiOperation({
+    summary: 'Send a fresh verification email',
+    description:
+      'Takes no body. Issues a new verification token, which retires any ' +
+      'outstanding one, and sends the link to the signed-in user. Answers 204 ' +
+      'when the address is already verified as well, in which case nothing is ' +
+      'issued and nothing is sent.',
+  })
+  @ApiNoContentResponse()
+  @ApiUnauthorizedResponse({ description: 'UNAUTHENTICATED' })
+  async resendVerification(@CurrentUser('id') userId: string): Promise<void> {
+    await this.auth.resendVerification(userId);
   }
 }

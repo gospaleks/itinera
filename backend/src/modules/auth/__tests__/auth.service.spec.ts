@@ -1,20 +1,24 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 
+import { sha256Hex } from '../../../common';
 import { schema } from '../../../database';
 import { AuthService } from '../auth.service';
 import {
   InvalidCredentialsException,
   InvalidRefreshTokenException,
+  InvalidTokenException,
 } from '../exceptions';
+import { VerificationTokenService } from '../verification-token.service';
 import { createAuthTestContext, type AuthTestContext } from './test-helpers';
 
-const { users } = schema;
+const { users, verificationTokens } = schema;
 
 const PASSWORD = 'correct horse battery staple';
 
 describe('AuthService', () => {
   let context: AuthTestContext;
   let service: AuthService;
+  let verificationTokenService: VerificationTokenService;
 
   const register = async (overrides: { email?: string } = {}) => {
     const session = await service.register({
@@ -27,9 +31,44 @@ describe('AuthService', () => {
     return session;
   };
 
+  /**
+   * The verification specs build their user directly rather than through
+   * `register`, which dispatches its verification email **unawaited**. A token
+   * issued alongside that in-flight dispatch races it — `issue` invalidates
+   * outstanding tokens of the same type, so whichever lands second silently
+   * retires the other. A directly inserted user sends no mail and has no race.
+   */
+  const issueVerificationToken = (userId: string): Promise<string> =>
+    verificationTokenService.issue(userId, 'email_verification');
+
+  const isVerified = async (userId: string): Promise<boolean | undefined> => {
+    const [row] = await context.db
+      .select({ emailVerified: users.emailVerified })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    return row?.emailVerified;
+  };
+
+  const outstandingTokenCount = async (userId: string): Promise<number> => {
+    const rows = await context.db
+      .select({ id: verificationTokens.id })
+      .from(verificationTokens)
+      .where(
+        and(
+          eq(verificationTokens.userId, userId),
+          isNull(verificationTokens.usedAt),
+        ),
+      );
+
+    return rows.length;
+  };
+
   beforeAll(async () => {
     context = await createAuthTestContext();
     service = context.module.get(AuthService);
+    verificationTokenService = context.module.get(VerificationTokenService);
   });
 
   afterAll(async () => {
@@ -185,6 +224,99 @@ describe('AuthService', () => {
       await expect(service.refresh(session.refreshToken)).rejects.toThrow(
         InvalidRefreshTokenException,
       );
+    });
+  });
+
+  describe('verifyEmail', () => {
+    it('confirms the address and reports the persisted value', async () => {
+      const user = await context.createUser();
+      const token = await issueVerificationToken(user.id);
+
+      const verified = await service.verifyEmail(token);
+
+      expect(verified.id).toBe(user.id);
+      expect(verified.emailVerified).toBe(true);
+      await expect(isVerified(user.id)).resolves.toBe(true);
+    });
+
+    it('rejects a second redemption of the same token', async () => {
+      const user = await context.createUser();
+      const token = await issueVerificationToken(user.id);
+
+      await service.verifyEmail(token);
+
+      await expect(service.verifyEmail(token)).rejects.toThrow(
+        InvalidTokenException,
+      );
+      // Still verified: the second attempt fails without undoing the first.
+      await expect(isVerified(user.id)).resolves.toBe(true);
+    });
+
+    it('rejects an expired token and leaves the account unverified', async () => {
+      const user = await context.createUser();
+      const token = await issueVerificationToken(user.id);
+
+      // Backdating the row is the only way to test a 24-hour expiry in a suite
+      // that has to finish in seconds.
+      await context.db
+        .update(verificationTokens)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(verificationTokens.tokenHash, sha256Hex(token)));
+
+      await expect(service.verifyEmail(token)).rejects.toThrow(
+        InvalidTokenException,
+      );
+      await expect(isVerified(user.id)).resolves.toBe(false);
+    });
+
+    it('rejects a reset token presented as a verification token', async () => {
+      const user = await context.createUser();
+      const token = await verificationTokenService.issue(
+        user.id,
+        'password_reset',
+      );
+
+      await expect(service.verifyEmail(token)).rejects.toThrow(
+        InvalidTokenException,
+      );
+      await expect(isVerified(user.id)).resolves.toBe(false);
+    });
+
+    it('rejects a token that was never issued', async () => {
+      await expect(service.verifyEmail('not-a-real-token')).rejects.toThrow(
+        InvalidTokenException,
+      );
+    });
+  });
+
+  describe('resendVerification', () => {
+    it('issues a working token and retires the previous one', async () => {
+      const user = await context.createUser();
+      const first = await issueVerificationToken(user.id);
+
+      await service.resendVerification(user.id);
+
+      await expect(service.verifyEmail(first)).rejects.toThrow(
+        InvalidTokenException,
+      );
+      await expect(isVerified(user.id)).resolves.toBe(false);
+      await expect(outstandingTokenCount(user.id)).resolves.toBe(1);
+    });
+
+    it('does nothing for an account that is already verified', async () => {
+      const user = await context.createUser();
+      await context.db
+        .update(users)
+        .set({ emailVerified: true })
+        .where(eq(users.id, user.id));
+
+      await expect(
+        service.resendVerification(user.id),
+      ).resolves.toBeUndefined();
+
+      // No token minted: a verified account has nothing to confirm, and the
+      // route must not become a way to make the server send mail on demand.
+      await expect(outstandingTokenCount(user.id)).resolves.toBe(0);
     });
   });
 });

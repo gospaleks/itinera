@@ -207,7 +207,9 @@ is no HTTP request at all.
 - `UsersModule` owns `users` **and `travel_profiles`**, and exports
   `UsersService` — the only way into either table from outside.
 - `AuthModule` owns `refresh_tokens` and `verification_tokens`, and imports
-  `UsersModule`. It never queries `users`.
+  `UsersModule`. It never queries `users` — though it does inject `DRIZZLE` to
+  **open** transactions that span both modules, handing the executor down rather
+  than issuing the statement itself. See §4.3.
 - **Why `travel_profiles` sits with users rather than in a module of its own.**
   Registration writes the account and its empty profile in one transaction. A
   transaction spanning two modules would mean handing a `DrizzleTransaction`
@@ -338,6 +340,17 @@ the password write and the session revocation as one transaction.
 Plain hashing (not argon2) is correct here: these tokens have 256 bits of
 entropy and are short-lived, so they are not brute-forceable — the slow hash
 that passwords need would only add latency.
+
+**Who opens the transaction.** The token lives in `AuthModule` and the row it
+authorises a write to usually does not — email verification flips
+`users.email_verified`, and password reset writes `users.password_hash`. So
+`AuthService` injects `DRIZZLE`, calls `db.transaction()`, and passes the
+executor to both `VerificationTokenService.redeem` and the owning module's
+service (`UsersService.markEmailVerified`). That is not a hole in the module
+boundary in §3.2: `AuthModule` still issues no statement against `users`; it
+supplies the transaction and `UsersModule` runs the query inside it. Every
+service method that can be enlisted this way takes the executor as an optional
+trailing parameter, exactly as repository methods do.
 
 Password reset additionally **revokes all refresh tokens** for that user, on the
 assumption that a reset may be a response to compromise.

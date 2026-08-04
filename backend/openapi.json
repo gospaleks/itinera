@@ -588,6 +588,72 @@
           "auth"
         ]
       }
+    },
+    "/api/v1/auth/verify-email": {
+      "post": {
+        "description": "Marks the address confirmed. The token is single use and expires after EMAIL_VERIFICATION_TTL_HOURS; unknown, expired, wrong-type and already spent are one indistinguishable INVALID_TOKEN. Redemption and the flag write are one transaction. No session is issued and no cookie is set — a verification link cannot be turned into a sign-in.",
+        "operationId": "AuthController_verifyEmail_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmailRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyEmailResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED, INVALID_TOKEN"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        },
+        "summary": "Redeem an email verification token",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/resend-verification": {
+      "post": {
+        "description": "Takes no body. Issues a new verification token, which retires any outstanding one, and sends the link to the signed-in user. Answers 204 when the address is already verified as well, in which case nothing is issued and nothing is sent.",
+        "operationId": "AuthController_resendVerification_v1",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Send a fresh verification email",
+        "tags": [
+          "auth"
+        ]
+      }
     }
   },
   "info": {
@@ -797,6 +863,30 @@
         "required": [
           "accessToken",
           "expiresIn"
+        ]
+      },
+      "VerifyEmailRequestDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
+      "VerifyEmailResponseDto": {
+        "type": "object",
+        "properties": {
+          "emailVerified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "emailVerified"
         ]
       }
     }

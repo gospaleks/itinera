@@ -31,3 +31,5 @@ export const THROTTLE_LOGIN = { limit: 5, ttl: minutes(1) };
 export const THROTTLE_REFRESH = { limit: 30, ttl: minutes(1) };
 export const THROTTLE_LOGOUT = { limit: 30, ttl: minutes(1) };
 export const THROTTLE_LOGOUT_ALL = { limit: 10, ttl: hours(1) };
+export const THROTTLE_VERIFY_EMAIL = { limit: 10, ttl: hours(1) };
+export const THROTTLE_RESEND_VERIFICATION = { limit: 3, ttl: hours(1) };

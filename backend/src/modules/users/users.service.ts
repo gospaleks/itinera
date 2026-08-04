@@ -1,7 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 
-import { DRIZZLE, type DrizzleDatabase } from '../../database';
+import {
+  DRIZZLE,
+  type DrizzleDatabase,
+  type DrizzleExecutor,
+} from '../../database';
 import {
   EmailAlreadyRegisteredException,
   UserNotFoundException,
@@ -100,6 +104,31 @@ export class UsersService {
       throw new UserNotFoundException();
     }
 
+    return user;
+  }
+
+  /**
+   * Confirms the address.
+   *
+   * The trailing executor is not decoration: the caller is `AuthService`, which
+   * redeems the verification token and writes this flag in one transaction, so
+   * that a token can never be spent without the confirmation landing
+   * (docs/03-backend-conventions.md §5.8). `AuthModule` still does not query
+   * `users` — it opens the transaction and this module runs the statement.
+   *
+   * @throws UserNotFoundException
+   */
+  async markEmailVerified(
+    id: string,
+    executor?: DrizzleExecutor,
+  ): Promise<User> {
+    const user = await this.users.markEmailVerified(id, executor);
+
+    if (!user) {
+      throw new UserNotFoundException();
+    }
+
+    this.logger.info({ userId: user.id }, 'user.email_verified');
     return user;
   }
 

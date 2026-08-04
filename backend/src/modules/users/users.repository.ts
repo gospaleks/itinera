@@ -152,6 +152,27 @@ export class UsersRepository {
   }
 
   /**
+   * Marks the address confirmed.
+   *
+   * Unconditional rather than `WHERE email_verified = false`: the caller has
+   * already spent a single-use token to get here, and answering "not found" to a
+   * user who is simply verified twice would be a lie. Writing `true` over `true`
+   * costs one row version and keeps the return shape honest.
+   */
+  async markEmailVerified(
+    id: string,
+    executor: DrizzleExecutor = this.db,
+  ): Promise<User | null> {
+    const [row] = await executor
+      .update(users)
+      .set({ emailVerified: true })
+      .where(eq(users.id, id))
+      .returning(USER_COLUMNS);
+
+    return row ?? null;
+  }
+
+  /**
    * Records a successful sign-in.
    *
    * One `UPDATE … RETURNING` rather than an update followed by a read, so the

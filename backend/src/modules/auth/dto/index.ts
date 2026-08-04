@@ -19,3 +19,12 @@ export {
   RegisterRequestSchema,
   type RegisterRequest,
 } from './register.dto';
+export {
+  VerifyEmailRequestDto,
+  VerifyEmailRequestSchema,
+  VerifyEmailResponseDto,
+  VerifyEmailResponseSchema,
+  toVerifyEmailResponse,
+  type VerifyEmailRequest,
+  type VerifyEmailResponse,
+} from './verify-email.dto';

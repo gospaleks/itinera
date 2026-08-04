@@ -210,15 +210,38 @@ The guarantee is "no new access token can be minted", bounded by
 { "emailVerified": true }
 ```
 
-Errors: `INVALID_TOKEN`, `RATE_LIMITED`. The token is single use and expires
-after 24 hours. Redeeming an already-redeemed token returns `INVALID_TOKEN`;
-the client may treat this as benign if the account is already verified.
+Errors: `VALIDATION_FAILED`, `INVALID_TOKEN`, `RATE_LIMITED`. The token is single
+use and expires after 24 hours. Redeeming an already-redeemed token returns
+`INVALID_TOKEN`; the client may treat this as benign if the account is already
+verified. Unknown, expired, wrong-type and already-spent are one indistinguishable
+code — a redemption endpoint that told them apart would confirm which links had
+once been valid. Only a structurally absent token is `VALIDATION_FAILED`; a
+malformed one is `INVALID_TOKEN` like the rest.
+
+Notes: redeeming the token and setting `email_verified` happen in **one
+transaction**, so a link can never be spent without the confirmation landing.
+The response body is read back off the updated row rather than asserted. This
+route returns **no tokens and sets no cookie** — like `reset-password`, a link
+arriving by email cannot be converted directly into a session — and it is
+deliberately the narrow `{ emailVerified }` shape rather than the shared user
+object, because it is public and a leaked link must not disclose the address or
+display name of the account it belongs to.
 
 ### 3.8 `POST /auth/resend-verification` — Bearer
 
 Empty body. Sends a fresh verification email to the signed-in user and
 invalidates previously issued verification tokens. Returns `204 No Content`,
 including when the address is already verified.
+
+In that case **nothing is issued and nothing is sent**. There is no enumeration
+concern to trade against — the caller is authenticated and already learns its own
+status from `GET /users/me` — so the 204 is simply the honest answer to "make
+sure I have a working link", and skipping the send keeps a verified account from
+being used as a mail generator and avoids minting a token that could never
+usefully be spent.
+
+Errors: `UNAUTHENTICATED`, `NOT_FOUND`, `RATE_LIMITED`. The 404 is the same
+stateless-token case as `GET /users/me`.
 
 ### 3.9 `POST /auth/forgot-password` — Public
 
