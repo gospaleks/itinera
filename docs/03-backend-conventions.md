@@ -348,6 +348,14 @@ contract** rather than a deployment setting lives as a typed constant in
 The test is whether an operator could be *right* to change the value for their
 deployment. A database URL, yes. A rate limit the API contract publishes, no.
 
+The file holds one function as well as the numbers: `trackByEmail`, which keys
+`forgot-password` on the submitted address instead of the caller's IP. It lives
+beside the constant that carries it (`THROTTLE_FORGOT_PASSWORD` has a
+`getTracker` field alongside `limit` and `ttl`) so the controller declares that
+route exactly like every other — `@Throttle({ default: THROTTLE_X })` — and so
+the one limit whose *key* differs cannot be read without the note explaining why.
+Reasoning in `docs/04-api-contract.md` §3.1.
+
 ---
 
 ## 8. API documentation
@@ -433,6 +441,17 @@ behaves as it was written to. Unit specs live in `modules/<feature>/__tests__/`
 and reach the test database because `jest` sets `NODE_ENV=test`, which is what
 `drizzle.provider.ts` keys on. A spec deletes the rows it created and never
 truncates a table.
+
+It also means both suites need a `testTimeout` well above Jest's 5s default, and
+that both configurations are `.js` files rather than JSON — `backend/jest.config.js`
+for the unit suite, `backend/test/jest-e2e.js` for e2e. Jest rejects unknown keys,
+so a `_comment` in the `jest` block of `package.json` prints a validation warning
+on every run, and settings chosen for a non-obvious reason are worth less than the
+reason. The reason here is cold start: on the first run after
+`docker compose up -d`, the first database connection, the first SMTP connection
+and the first ~57 ms argon2 call land inside one test window and lose the race,
+and every warm run afterwards passes. Observed on both suites; neither is slow
+once warm, and a genuinely hanging dependency still fails, just not flakily.
 
 Four facts about the e2e suite specifically:
 

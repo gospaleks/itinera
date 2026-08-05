@@ -85,14 +85,34 @@ watched.
 
 **Implementation note on `forgot-password`.** Its limit is *per email*, not per
 IP, so `@nestjs/throttler`'s default tracker is wrong for it — that one keys on
-the client address. It needs a custom tracker deriving the key from the submitted
-email address (`getTracker()` override on a route-scoped guard). The key must be
-derived from the **submitted** address alone, so the counter advances identically
-whether or not an account exists — an attacker must see the same three-then-429
-pattern for every address they try. If the limiter ever consulted the database
-first, it would become exactly the enumeration oracle that this endpoint's
-unconditional 204 was designed to close. Written in stage 7, with the route — a
-tracker for an endpoint that does not exist yet would be untestable code.
+the client address. `THROTTLE_FORGOT_PASSWORD` therefore carries a `getTracker`
+alongside its `limit` and `ttl`, and the route declares it exactly like every
+other override: `@Throttle({ default: THROTTLE_FORGOT_PASSWORD })`. The tracker
+itself is `trackByEmail` in `src/config/throttle.constants.ts`.
+
+Three properties it has to hold, and one earlier plan that had to be abandoned to
+hold them:
+
+- The key comes from the **submitted** address alone, never from a lookup, so the
+  counter advances identically whether or not an account exists — an attacker
+  must see the same three-then-429 pattern for every address they try. A limiter
+  that consulted the database first would be exactly the enumeration oracle this
+  endpoint's unconditional 204 was designed to close.
+- It normalises the address itself. Guards run before pipes, so the tracker sees
+  the raw body and `EmailSchema` has not lower-cased anything yet; without
+  `trim().toLowerCase()` in the tracker, "3 per hour" would be 3 per spelling.
+- A body with no usable `email` falls back to the caller's address, matching what
+  the library's own tracker would return. Such a request is rejected by the
+  validation pipe moments later, but it must still cost the sender something.
+
+**This is deliberately *not* a route-scoped guard**, which is what an earlier
+draft of this note prescribed. A `@UseGuards(...)` throttler does not replace the
+global one — both run, both read the same `@Throttle` metadata, and the route
+would quietly end up with two counters: 3/hour per address *and* an unpublished
+3/hour per IP that blocks everyone behind one NAT. `@nestjs/throttler` 6.5.0
+resolves a per-route `getTracker` from the same metadata the limit comes from, so
+one guard and one counter is both simpler and the only version that matches this
+table.
 
 ### 3.2 `POST /auth/register` — Public
 
@@ -255,9 +275,11 @@ stateless-token case as `GET /users/me`.
 Errors: `VALIDATION_FAILED`, `RATE_LIMITED`.
 
 Notes: **must not** disclose account existence. Response time must be comparable
-in both cases, so email sending is dispatched without awaiting delivery. The
+in both cases, so email sending is dispatched without awaiting delivery — both
+branches do exactly one indexed lookup and nothing else before answering. The
 token expires after 30 minutes and is single use; issuing a new one invalidates
-any outstanding token for that user.
+any outstanding token for that user. The rate limit is keyed on the submitted
+address rather than the caller — see the implementation note under §3.1.
 
 ### 3.10 `POST /auth/reset-password` — Public
 
@@ -270,10 +292,26 @@ any outstanding token for that user.
 
 Errors: `VALIDATION_FAILED`, `INVALID_TOKEN`, `RATE_LIMITED`.
 
-Notes: redeeming the token, updating the hash, and revoking **all** refresh
-tokens for the user happen in one transaction. A confirmation email is sent
-afterwards. The client must sign in again — no tokens are returned here, so a
-reset link cannot be turned directly into a session.
+Notes: redeeming the token, updating the hash, marking the address verified, and
+revoking **all** refresh tokens for the user happen in one transaction. A
+confirmation email is sent afterwards. The client must sign in again — no tokens
+are returned here, so a reset link cannot be turned directly into a session.
+
+Two consequences worth stating outright, because neither is visible in the
+request or the response:
+
+- **The address becomes verified.** Redeeming a link delivered to the mailbox
+  proves control of it exactly as an `email_verification` token does, so
+  requiring the user to then also open a verification link would be asking them
+  to prove something they have just proved. `GET /users/me` reports
+  `emailVerified: true` afterwards even if the verification link was never
+  opened.
+- **The refresh cookie is cleared**, though none is set. Every refresh token for
+  the user was just revoked, so a cookie left on the calling device is known
+  dead — the same situation `logout-all` leaves behind, handled the same way.
+  Access tokens already issued survive until they expire ([ADR-0001](adr/0001-no-database-lookup-when-verifying-an-access-token.md));
+  "revokes all sessions" means refresh tokens, and the window is bounded by
+  `JWT_ACCESS_TTL`.
 
 ### 3.11 `POST /auth/change-password` — Bearer
 
@@ -284,11 +322,21 @@ reset link cannot be turned directly into a session.
 // 204 No Content
 ```
 
-Errors: `VALIDATION_FAILED`, `INVALID_CREDENTIALS`, `RATE_LIMITED`.
+Errors: `UNAUTHENTICATED`, `VALIDATION_FAILED`, `INVALID_CREDENTIALS`,
+`RATE_LIMITED`.
 
 Notes: revokes all refresh tokens **except** the current session, so other
-devices are signed out while the active one continues. Sends a confirmation
-email.
+devices are signed out while the active one continues. The spared session is the
+one identified by the refresh cookie on this request, and that cookie is left
+untouched — no `Set-Cookie` is emitted at all. Without a cookie there is nothing
+to spare and every token is revoked. Sends a confirmation email.
+
+`currentPassword` is length-bounded but **not** held to the 12–128 rule that
+`newPassword` is. It was accepted at some point in the past and the rule may have
+tightened since; rejecting it at the boundary would lock the one account that
+most needs to change its password out of doing so, and answering
+`VALIDATION_FAILED` rather than `INVALID_CREDENTIALS` would disclose that the
+stored password no longer satisfies current policy.
 
 ---
 

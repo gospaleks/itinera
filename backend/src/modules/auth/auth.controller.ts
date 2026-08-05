@@ -24,14 +24,17 @@ import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { ZodSerializerDto } from 'nestjs-zod';
 
-import { CurrentUser, Public } from '../../common';
+import { CurrentUser, Public, type RequestUser } from '../../common';
 import {
+  THROTTLE_CHANGE_PASSWORD,
+  THROTTLE_FORGOT_PASSWORD,
   THROTTLE_LOGIN,
   THROTTLE_LOGOUT,
   THROTTLE_LOGOUT_ALL,
   THROTTLE_REFRESH,
   THROTTLE_REGISTER,
   THROTTLE_RESEND_VERIFICATION,
+  THROTTLE_RESET_PASSWORD,
   THROTTLE_VERIFY_EMAIL,
 } from '../../config';
 import { ACCESS_TOKEN_SECURITY, REFRESH_COOKIE_SECURITY } from '../../swagger';
@@ -40,8 +43,11 @@ import { ClientContext, RefreshToken } from './decorators';
 import {
   AuthSessionDto,
   AuthTokensDto,
+  ChangePasswordRequestDto,
+  ForgotPasswordRequestDto,
   LoginRequestDto,
   RegisterRequestDto,
+  ResetPasswordRequestDto,
   VerifyEmailRequestDto,
   VerifyEmailResponseDto,
   toAuthSession,
@@ -234,5 +240,82 @@ export class AuthController {
   @ApiUnauthorizedResponse({ description: 'UNAUTHENTICATED' })
   async resendVerification(@CurrentUser('id') userId: string): Promise<void> {
     await this.auth.resendVerification(userId);
+  }
+
+  @Post('forgot-password')
+  @Public()
+  // The only limit in the contract keyed on the request body rather than the
+  // caller — see `trackByEmail` in src/config/throttle.constants.ts.
+  @Throttle({ default: THROTTLE_FORGOT_PASSWORD })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Start password recovery',
+    description:
+      'Emails a single-use reset link valid for PASSWORD_RESET_TTL_MINUTES, ' +
+      'retiring any outstanding one. Answers 204 whether or not the address ' +
+      'belongs to an account, and takes comparable time either way — the ' +
+      'response is not a way to find out who has registered. Rate limited per ' +
+      'submitted address rather than per client.',
+  })
+  @ApiNoContentResponse()
+  @ApiBadRequestResponse({ description: 'VALIDATION_FAILED' })
+  async forgotPassword(@Body() dto: ForgotPasswordRequestDto): Promise<void> {
+    await this.auth.forgotPassword(dto.email);
+  }
+
+  @Post('reset-password')
+  // Public because the caller arrives from an emailed link with no session —
+  // that is the whole point of recovery.
+  @Public()
+  @Throttle({ default: THROTTLE_RESET_PASSWORD })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Complete password recovery',
+    description:
+      'Redeems the token, writes the new password, confirms the email address ' +
+      'and revokes every refresh token, all in one transaction. The token is ' +
+      'single use; unknown, expired, wrong-type and already spent are one ' +
+      'indistinguishable INVALID_TOKEN. Returns no tokens and sets no cookie, ' +
+      'so a reset link cannot be turned into a session — the user signs in ' +
+      'again. Sends a confirmation email.',
+  })
+  @ApiNoContentResponse()
+  @ApiBadRequestResponse({ description: 'VALIDATION_FAILED, INVALID_TOKEN' })
+  async resetPassword(
+    @Body() dto: ResetPasswordRequestDto,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
+    await this.auth.resetPassword(dto.token, dto.newPassword);
+
+    // Clears rather than sets. Every refresh token for this user was just
+    // revoked, so a cookie left on this device is known dead — the same
+    // situation logout-all leaves behind, handled the same way.
+    clearRefreshCookie(response);
+  }
+
+  @Post('change-password')
+  @Throttle({ default: THROTTLE_CHANGE_PASSWORD })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBearerAuth(ACCESS_TOKEN_SECURITY)
+  @ApiOperation({
+    summary: 'Change the password of the signed-in user',
+    description:
+      'Verifies the current password, writes the new one, and signs every ' +
+      'other device out while this session continues — the refresh cookie ' +
+      'presented here is the one spared, and it is left untouched. A wrong ' +
+      'current password answers INVALID_CREDENTIALS, exactly as login does. ' +
+      'Sends a confirmation email.',
+  })
+  @ApiNoContentResponse()
+  @ApiBadRequestResponse({ description: 'VALIDATION_FAILED' })
+  @ApiUnauthorizedResponse({
+    description: 'UNAUTHENTICATED, INVALID_CREDENTIALS',
+  })
+  async changePassword(
+    @Body() dto: ChangePasswordRequestDto,
+    @CurrentUser() user: RequestUser,
+    @RefreshToken() token: string | undefined,
+  ): Promise<void> {
+    await this.auth.changePassword(user, dto, token);
   }
 }

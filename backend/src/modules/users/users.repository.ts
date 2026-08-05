@@ -112,6 +112,31 @@ export class UsersRepository {
   }
 
   /**
+   * Looks an account up by address, without its hash.
+   *
+   * Deliberately not `findCredentialsByEmail`: `forgot-password` needs a display
+   * name and an address to write an email with, and nothing else. Routing it
+   * through the credentials query would put `password_hash` in the hands of a
+   * caller that has no comparison to make with it, for no gain
+   * (docs/03-backend-conventions.md §5.6).
+   *
+   * Lower-cases the argument for the same reason `findCredentialsByEmail` does —
+   * `CHECK (email = lower(email))` means a mixed-case address can never match.
+   */
+  async findByEmail(
+    email: string,
+    executor: DrizzleExecutor = this.db,
+  ): Promise<User | null> {
+    const [row] = await executor
+      .select(USER_COLUMNS)
+      .from(users)
+      .where(eq(users.email, email.trim().toLowerCase()))
+      .limit(1);
+
+    return row ?? null;
+  }
+
+  /**
    * Reads the stored hash for a login attempt.
    *
    * Lower-cases the argument itself. `CHECK (email = lower(email))` means a
@@ -166,6 +191,28 @@ export class UsersRepository {
     const [row] = await executor
       .update(users)
       .set({ emailVerified: true })
+      .where(eq(users.id, id))
+      .returning(USER_COLUMNS);
+
+    return row ?? null;
+  }
+
+  /**
+   * Replaces the stored password hash.
+   *
+   * Takes the hash, never the plaintext: argon2 lives in `PasswordService` and
+   * this layer must not become a second place that decides how a password is
+   * stored. `USER_COLUMNS` in `returning` means the new hash does not come back
+   * out — the caller wrote it and has no further use for it.
+   */
+  async updatePasswordHash(
+    id: string,
+    passwordHash: string,
+    executor: DrizzleExecutor = this.db,
+  ): Promise<User | null> {
+    const [row] = await executor
+      .update(users)
+      .set({ passwordHash })
       .where(eq(users.id, id))
       .returning(USER_COLUMNS);
 

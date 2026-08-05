@@ -346,14 +346,27 @@ authorises a write to usually does not — email verification flips
 `users.email_verified`, and password reset writes `users.password_hash`. So
 `AuthService` injects `DRIZZLE`, calls `db.transaction()`, and passes the
 executor to both `VerificationTokenService.redeem` and the owning module's
-service (`UsersService.markEmailVerified`). That is not a hole in the module
-boundary in §3.2: `AuthModule` still issues no statement against `users`; it
-supplies the transaction and `UsersModule` runs the query inside it. Every
-service method that can be enlisted this way takes the executor as an optional
-trailing parameter, exactly as repository methods do.
+service (`UsersService.markEmailVerified`, `UsersService.setPassword`). That is
+not a hole in the module boundary in §3.2: `AuthModule` still issues no statement
+against `users`; it supplies the transaction and `UsersModule` runs the query
+inside it. Every service method that can be enlisted this way takes the executor
+as an optional trailing parameter, exactly as repository methods do.
 
-Password reset additionally **revokes all refresh tokens** for that user, on the
-assumption that a reset may be a response to compromise.
+Password reset is the four-statement version of that shape: redeem the token,
+write the new hash, mark the address verified, and **revoke all refresh tokens**
+for that user — the last on the assumption that a reset may be a response to
+compromise. Marking the address verified belongs in the same transaction rather
+than in a follow-up because it is justified by the same evidence: the token was
+delivered to the mailbox and redeemed, which is precisely what an
+`email_verification` token proves. Access tokens already issued are unaffected
+(`docs/adr/0001`), so "all sessions" means refresh tokens and the window is
+bounded by `JWT_ACCESS_TTL`.
+
+`change-password` runs the same transaction without the redemption: it verifies
+the current password through `AuthService.validateCredentials` — inheriting
+login's exception and its timing equalisation rather than reaching for
+`PasswordService` directly — then writes the hash and revokes every refresh token
+*except* the one presented on the request.
 
 ---
 

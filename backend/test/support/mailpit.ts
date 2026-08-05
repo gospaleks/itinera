@@ -110,17 +110,29 @@ export async function waitForMessagesTo(
  * The plain-text part is the one parsed: every template carries the action URL
  * as copyable text precisely so it does not depend on HTML rendering
  * (docs/plans/01, stage 3), which makes it the more stable thing to assert on.
+ *
+ * `path` is the frontend route the link targets, which is what distinguishes the
+ * two token flows — both carry `?token=`, and a spec that grabbed the first one
+ * it saw would happily verify an email with a reset token and call it a pass.
  */
-export function extractVerificationToken(message: MailpitMessage): string {
-  const match = /\/verify-email\?token=(\S+)/.exec(message.text);
+function extractTokenFromLink(message: MailpitMessage, path: string): string {
+  const match = new RegExp(`/${path}\\?token=(\\S+)`).exec(message.text);
 
   if (!match?.[1]) {
     throw new Error(
-      `No verification link in message "${message.subject}":\n${message.text}`,
+      `No /${path} link in message "${message.subject}":\n${message.text}`,
     );
   }
 
   return decodeURIComponent(match[1]);
+}
+
+export function extractVerificationToken(message: MailpitMessage): string {
+  return extractTokenFromLink(message, 'verify-email');
+}
+
+export function extractPasswordResetToken(message: MailpitMessage): string {
+  return extractTokenFromLink(message, 'reset-password');
 }
 
 /**

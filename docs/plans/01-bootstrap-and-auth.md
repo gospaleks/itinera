@@ -459,7 +459,7 @@ a tech-stack edit for no gain.
 - [x] A second redemption returns `INVALID_TOKEN`
 - [x] An expired token is rejected, and the account stays unverified
 - [x] Resend invalidates the previous token
-- [ ] Commit: `feat(auth): optional email verification`
+- [x] Commit: `feat(auth): optional email verification`
 
 102 specs pass (66 unit, 36 e2e). `openapi.json` regenerated — ten paths.
 
@@ -496,11 +496,11 @@ a tech-stack edit for no gain.
    - when it exists: issue a reset token (30 minutes), send the email
    - dispatch without awaiting, so timing does not disclose existence
 2. `POST /auth/reset-password`
-   - one transaction: redeem the token, write the new hash, **revoke every
-     refresh token** for that user
+   - one transaction: redeem the token, write the new hash, **mark the address
+     verified**, and **revoke every refresh token** for that user
    - send the password-changed confirmation email
    - returns 204 — **never returns tokens**, so a reset link cannot be converted
-     directly into a session
+     directly into a session — and clears the now-dead refresh cookie
 3. `POST /auth/change-password`
    - verify the current password, write the new hash, revoke all refresh tokens
      **except** the current session, send the confirmation email
@@ -510,12 +510,59 @@ a tech-stack edit for no gain.
 
 ### Definition of Done
 
-- [ ] Full recovery flow works end to end through Mailpit
-- [ ] Reset revokes all sessions
-- [ ] Change-password keeps the current session alive and drops the others
-- [ ] Unknown email returns 204 and sends nothing
-- [ ] Reset tokens are single use and expire
-- [ ] Commit: `feat(auth): password recovery and change`
+- [x] Full recovery flow works end to end through Mailpit — asserted by parsing
+      the reset link out of the real message, never by minting a token
+- [x] Reset revokes all sessions, and confirms the address on the way
+- [x] Change-password keeps the current session alive and drops the others
+- [x] Unknown email returns 204 and sends nothing, in comparable time
+      (measured: 67 ms known, 65 ms unknown)
+- [x] Reset tokens are single use and expire
+- [x] The per-email limit is real: three spellings of one address share a
+      counter, and a different address from the same client is unaffected
+- [x] `openapi.json` regenerated and committed — thirteen paths
+- [x] Commit: `feat(auth): password recovery and change`
+
+131 specs pass (78 unit, 53 e2e).
+
+### Two departures from the sketch
+
+**The address becomes verified.** Task 2 above did not originally say so.
+Redeeming a link delivered to the mailbox proves control of it exactly as an
+`email_verification` token does, so requiring the user to then also open a
+verification link asks them to prove something they have just proved. Recorded in
+`docs/04-api-contract.md` §3.10 — it is a product decision, not an optimisation.
+
+**The per-email limit is not a route-scoped guard.** `docs/04-api-contract.md`
+§3.1 originally prescribed a `getTracker()` override on a guard applied with
+`@UseGuards`. That does not work: a route-scoped `ThrottlerGuard` runs *in
+addition to* the global one and reads the same `@Throttle` metadata, so the route
+would silently carry two counters — 3/hour per address and an unpublished 3/hour
+per IP. `@nestjs/throttler` 6.5.0 resolves a per-route `getTracker` from that same
+metadata, so `THROTTLE_FORGOT_PASSWORD` carries the tracker and the controller
+looks like every other route. The note in §3.1 was rewritten in the same change.
+
+### Things settled here that stage 8 depends on
+
+- **`UsersService.setPassword(id, hash, executor?)` is the only password write**,
+  and it takes a hash, never a plaintext. `UsersService.findByEmail` is the one
+  read on that service that answers `null` instead of throwing, because
+  `forgot-password` treats "no such account" as an ordinary outcome.
+- **`PasswordSchema` and `SingleUseTokenSchema`** now live in
+  `modules/auth/dto/password.schema.ts` and `token.schema.ts`, shared by
+  register, reset, change and both token routes. A rule that held at registration
+  but not at reset would not be a rule.
+- **`dispatchPasswordChangedEmail` has no `try/catch`**, unlike the two token
+  dispatchers, because it issues nothing and both callers await it. The `try/catch`
+  in the other two is what makes *unawaited* dispatch safe, not decoration.
+- **Both Jest configurations are `.js` files** — `backend/jest.config.js` joined
+  `backend/test/jest-e2e.js`, and the `jest` key is gone from `package.json`.
+  Both carry `testTimeout: 30000` against the cold-start race described in
+  `docs/03-backend-conventions.md` §10. Stage 8's "a clean clone works from
+  nothing" check is exactly a cold start, and would have hit it.
+- **`test/support/mailpit.ts` extracts by link target.** `extractVerificationToken`
+  and `extractPasswordResetToken` share one private helper keyed on the frontend
+  path, because both links carry `?token=` and a spec that grabbed the first one
+  it saw would happily verify an email with a reset token and call it a pass.
 
 ---
 

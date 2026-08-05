@@ -2,6 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 
 import { sha256Hex } from '../../../common';
 import { schema } from '../../../database';
+import type { VerificationTokenType } from '../../../database/schema';
 import { AuthService } from '../auth.service';
 import {
   InvalidCredentialsException,
@@ -14,6 +15,7 @@ import { createAuthTestContext, type AuthTestContext } from './test-helpers';
 const { users, verificationTokens } = schema;
 
 const PASSWORD = 'correct horse battery staple';
+const NEW_PASSWORD = 'a completely different passphrase';
 
 describe('AuthService', () => {
   let context: AuthTestContext;
@@ -51,7 +53,13 @@ describe('AuthService', () => {
     return row?.emailVerified;
   };
 
-  const outstandingTokenCount = async (userId: string): Promise<number> => {
+  const issueResetToken = (userId: string): Promise<string> =>
+    verificationTokenService.issue(userId, 'password_reset');
+
+  const outstandingTokenCount = async (
+    userId: string,
+    type?: VerificationTokenType,
+  ): Promise<number> => {
     const rows = await context.db
       .select({ id: verificationTokens.id })
       .from(verificationTokens)
@@ -59,10 +67,45 @@ describe('AuthService', () => {
         and(
           eq(verificationTokens.userId, userId),
           isNull(verificationTokens.usedAt),
+          ...(type ? [eq(verificationTokens.type, type)] : []),
         ),
       );
 
     return rows.length;
+  };
+
+  /**
+   * `forgotPassword` dispatches without awaiting, on purpose — waiting for the
+   * token to appear is the only way to observe it, exactly as the e2e suite
+   * polls Mailpit for the message it produced.
+   */
+  const waitForResetToken = async (
+    userId: string,
+    timeoutMs = 5000,
+  ): Promise<void> => {
+    const deadline = Date.now() + timeoutMs;
+
+    for (;;) {
+      if ((await outstandingTokenCount(userId, 'password_reset')) > 0) {
+        return;
+      }
+
+      if (Date.now() >= deadline) {
+        throw new Error(`No reset token for ${userId} within ${timeoutMs}ms`);
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+
+  const storedHash = async (userId: string): Promise<string | null> => {
+    const [row] = await context.db
+      .select({ passwordHash: users.passwordHash })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    return row?.passwordHash ?? null;
   };
 
   beforeAll(async () => {
@@ -317,6 +360,204 @@ describe('AuthService', () => {
       // No token minted: a verified account has nothing to confirm, and the
       // route must not become a way to make the server send mail on demand.
       await expect(outstandingTokenCount(user.id)).resolves.toBe(0);
+    });
+  });
+
+  describe('forgotPassword', () => {
+    it('resolves for an address with no account', async () => {
+      // The whole endpoint rests on this: an unknown address has to leave no
+      // trace in the control flow, or the 204 is a lie told after the fact.
+      await expect(
+        service.forgotPassword('nobody@example.test'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('issues a reset token for a known address', async () => {
+      const user = await context.createUser();
+
+      await service.forgotPassword(user.email);
+      await waitForResetToken(user.id);
+
+      await expect(
+        outstandingTokenCount(user.id, 'password_reset'),
+      ).resolves.toBe(1);
+    });
+
+    it('retires an outstanding reset token when asked again', async () => {
+      const user = await context.createUser();
+      const first = await issueResetToken(user.id);
+
+      await service.forgotPassword(user.email);
+      await waitForResetToken(user.id);
+
+      // Two working links in two inboxes is the failure mode this prevents.
+      await expect(
+        outstandingTokenCount(user.id, 'password_reset'),
+      ).resolves.toBe(1);
+      await expect(service.resetPassword(first, NEW_PASSWORD)).rejects.toThrow(
+        InvalidTokenException,
+      );
+    });
+
+    it('matches the address case-insensitively', async () => {
+      const user = await context.createUser();
+
+      await service.forgotPassword(user.email.toUpperCase());
+      await waitForResetToken(user.id);
+
+      await expect(
+        outstandingTokenCount(user.id, 'password_reset'),
+      ).resolves.toBe(1);
+    });
+  });
+
+  describe('resetPassword', () => {
+    it('replaces the password, confirms the address and ends every session', async () => {
+      const registered = await register();
+      const second = await service.login({
+        id: registered.user.id,
+        email: registered.user.email,
+      });
+      const token = await issueResetToken(registered.user.id);
+
+      await service.resetPassword(token, NEW_PASSWORD);
+
+      await expect(
+        service.validateCredentials(registered.user.email, PASSWORD),
+      ).rejects.toThrow(InvalidCredentialsException);
+      await expect(
+        service.validateCredentials(registered.user.email, NEW_PASSWORD),
+      ).resolves.toMatchObject({ id: registered.user.id });
+
+      // Redeeming the link proved control of the mailbox, which is the same
+      // thing a verification token proves.
+      await expect(isVerified(registered.user.id)).resolves.toBe(true);
+
+      // Every session, not just the one that asked — a reset may be a response
+      // to compromise (docs/01-architecture.md §4.3).
+      await expect(service.refresh(registered.refreshToken)).rejects.toThrow(
+        InvalidRefreshTokenException,
+      );
+      await expect(service.refresh(second.refreshToken)).rejects.toThrow(
+        InvalidRefreshTokenException,
+      );
+    });
+
+    it('rejects a second redemption and leaves the password alone', async () => {
+      const registered = await register();
+      const token = await issueResetToken(registered.user.id);
+
+      await service.resetPassword(token, NEW_PASSWORD);
+      const afterFirst = await storedHash(registered.user.id);
+
+      await expect(
+        service.resetPassword(token, 'yet another passphrase'),
+      ).rejects.toThrow(InvalidTokenException);
+      await expect(storedHash(registered.user.id)).resolves.toBe(afterFirst);
+    });
+
+    it('rejects an expired token and leaves the password alone', async () => {
+      const registered = await register();
+      const token = await issueResetToken(registered.user.id);
+      const before = await storedHash(registered.user.id);
+
+      await context.db
+        .update(verificationTokens)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(verificationTokens.tokenHash, sha256Hex(token)));
+
+      await expect(service.resetPassword(token, NEW_PASSWORD)).rejects.toThrow(
+        InvalidTokenException,
+      );
+      await expect(storedHash(registered.user.id)).resolves.toBe(before);
+      await expect(
+        service.validateCredentials(registered.user.email, PASSWORD),
+      ).resolves.toMatchObject({ id: registered.user.id });
+    });
+
+    it('rejects a verification token presented as a reset token', async () => {
+      const user = await context.createUser();
+      const token = await issueVerificationToken(user.id);
+
+      await expect(service.resetPassword(token, NEW_PASSWORD)).rejects.toThrow(
+        InvalidTokenException,
+      );
+      // Nothing was written by the rolled-back transaction, the flag included.
+      await expect(isVerified(user.id)).resolves.toBe(false);
+      await expect(storedHash(user.id)).resolves.toBeNull();
+    });
+
+    it('rejects a token that was never issued', async () => {
+      await expect(
+        service.resetPassword('not-a-real-token', NEW_PASSWORD),
+      ).rejects.toThrow(InvalidTokenException);
+    });
+  });
+
+  describe('changePassword', () => {
+    it('rejects a wrong current password and changes nothing', async () => {
+      const registered = await register();
+      const before = await storedHash(registered.user.id);
+
+      await expect(
+        service.changePassword(
+          { id: registered.user.id, email: registered.user.email },
+          {
+            currentPassword: 'not the current password',
+            newPassword: NEW_PASSWORD,
+          },
+          registered.refreshToken,
+        ),
+      ).rejects.toThrow(InvalidCredentialsException);
+
+      await expect(storedHash(registered.user.id)).resolves.toBe(before);
+      await expect(
+        service.validateCredentials(registered.user.email, PASSWORD),
+      ).resolves.toMatchObject({ id: registered.user.id });
+    });
+
+    it('keeps the presented session and ends the others', async () => {
+      const registered = await register();
+      const second = await service.login({
+        id: registered.user.id,
+        email: registered.user.email,
+      });
+
+      await service.changePassword(
+        { id: registered.user.id, email: registered.user.email },
+        { currentPassword: PASSWORD, newPassword: NEW_PASSWORD },
+        registered.refreshToken,
+      );
+
+      await expect(
+        service.validateCredentials(registered.user.email, NEW_PASSWORD),
+      ).resolves.toMatchObject({ id: registered.user.id });
+      await expect(service.refresh(second.refreshToken)).rejects.toThrow(
+        InvalidRefreshTokenException,
+      );
+      // Asserted last, because refreshing rotates it.
+      const rotated = await service.refresh(registered.refreshToken);
+      expect(rotated.refreshToken).not.toBe(registered.refreshToken);
+    });
+
+    it('ends every session when no refresh token is presented', async () => {
+      const registered = await register();
+      const second = await service.login({
+        id: registered.user.id,
+        email: registered.user.email,
+      });
+
+      await service.changePassword(
+        { id: registered.user.id, email: registered.user.email },
+        { currentPassword: PASSWORD, newPassword: NEW_PASSWORD },
+      );
+
+      await expect(service.refresh(registered.refreshToken)).rejects.toThrow(
+        InvalidRefreshTokenException,
+      );
+      await expect(service.refresh(second.refreshToken)).rejects.toThrow(
+        InvalidRefreshTokenException,
+      );
     });
   });
 });

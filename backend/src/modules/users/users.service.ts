@@ -88,6 +88,20 @@ export class UsersService {
   }
 
   /**
+   * Finds an account by address, or answers `null`.
+   *
+   * The one read on this service that does **not** throw when nothing matches.
+   * Its caller is `forgot-password`, where "no such account" is an ordinary
+   * outcome that has to produce exactly the same 204 as a hit
+   * (docs/04-api-contract.md §3.9) — turning it into an exception would put the
+   * enumeration answer into the control flow of the only endpoint written to
+   * withhold it.
+   */
+  findByEmail(email: string): Promise<User | null> {
+    return this.users.findByEmail(email);
+  }
+
+  /**
    * The one sanctioned exit for `password_hash`
    * (docs/03-backend-conventions.md §5.6). The caller compares it and discards
    * it; nothing derived from it is ever returned.
@@ -129,6 +143,36 @@ export class UsersService {
     }
 
     this.logger.info({ userId: user.id }, 'user.email_verified');
+    return user;
+  }
+
+  /**
+   * Stores an already-hashed password.
+   *
+   * The trailing executor carries the same weight as it does on
+   * `markEmailVerified`, and more of it: `reset-password` spends a single-use
+   * token, writes this hash, confirms the address and ends every session, and a
+   * failure part-way through must not leave a spent token beside an unchanged
+   * password (docs/03-backend-conventions.md §5.8).
+   *
+   * @throws UserNotFoundException
+   */
+  async setPassword(
+    id: string,
+    passwordHash: string,
+    executor?: DrizzleExecutor,
+  ): Promise<User> {
+    const user = await this.users.updatePasswordHash(
+      id,
+      passwordHash,
+      executor,
+    );
+
+    if (!user) {
+      throw new UserNotFoundException();
+    }
+
+    this.logger.info({ userId: user.id }, 'user.password_changed');
     return user;
   }
 

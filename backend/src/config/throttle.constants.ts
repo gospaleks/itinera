@@ -1,4 +1,9 @@
-import { hours, minutes, type ThrottlerOptions } from '@nestjs/throttler';
+import {
+  hours,
+  minutes,
+  type ThrottlerGetTrackerFunction,
+  type ThrottlerOptions,
+} from '@nestjs/throttler';
 
 /** One throttler, named `default`. See `RETRY_AFTER` note below. */
 export const THROTTLERS: ThrottlerOptions[] = [
@@ -33,3 +38,51 @@ export const THROTTLE_LOGOUT = { limit: 30, ttl: minutes(1) };
 export const THROTTLE_LOGOUT_ALL = { limit: 10, ttl: hours(1) };
 export const THROTTLE_VERIFY_EMAIL = { limit: 10, ttl: hours(1) };
 export const THROTTLE_RESEND_VERIFICATION = { limit: 3, ttl: hours(1) };
+
+/**
+ * Keys `forgot-password` by the address it was asked about rather than by the
+ * caller's IP — the one limit in §3.1 that is not per client.
+ *
+ * Three things this function has to get right, none of them obvious:
+ *
+ * 1. **The key comes from the submitted address alone, never from the database.**
+ *    The counter has to advance identically whether or not an account exists; a
+ *    limiter that looked the address up first would be exactly the enumeration
+ *    oracle that the endpoint's unconditional 204 exists to close.
+ * 2. **Guards run before pipes**, so this sees the *raw* body — `EmailSchema`
+ *    has not run yet. Normalising here is what stops `User@X.com`,
+ *    `user@x.com` and `" user@x.com "` from getting three separate buckets and
+ *    turning a 3/hour limit into 3 per spelling. It is the same ordering hazard
+ *    that cost `LocalStrategy` its place in stage 5.
+ * 3. A body with no usable `email` falls back to the caller's address, matching
+ *    what `ThrottlerGuard.getTracker` would have returned. Such a request is
+ *    rejected by the validation pipe moments later; it must still cost the
+ *    sender something, and it must not share a bucket with everyone else's
+ *    malformed requests.
+ */
+const trackByEmail: ThrottlerGetTrackerFunction = (req) => {
+  const { body, ips, ip } = req as {
+    body?: unknown;
+    ips?: string[];
+    ip?: string;
+  };
+
+  const email =
+    typeof body === 'object' && body !== null
+      ? (body as { email?: unknown }).email
+      : undefined;
+
+  if (typeof email === 'string' && email.trim() !== '') {
+    return `email:${email.trim().toLowerCase()}`;
+  }
+
+  return ips?.[0] ?? ip ?? 'unknown';
+};
+
+export const THROTTLE_FORGOT_PASSWORD = {
+  limit: 3,
+  ttl: hours(1),
+  getTracker: trackByEmail,
+};
+export const THROTTLE_RESET_PASSWORD = { limit: 5, ttl: hours(1) };
+export const THROTTLE_CHANGE_PASSWORD = { limit: 5, ttl: hours(1) };
