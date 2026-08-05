@@ -6,6 +6,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { ZodSerializerDto } from 'nestjs-zod';
@@ -24,6 +25,10 @@ import { UsersService } from './users.service';
 @ApiBearerAuth(ACCESS_TOKEN_SECURITY)
 @ApiUnauthorizedResponse({ description: 'UNAUTHENTICATED' })
 @ApiNotFoundResponse({ description: 'NOT_FOUND' })
+// These routes declare no `@Throttle` override, but "no override" is not "no
+// limit": the catch-all throttler still applies, so 429 is reachable here and
+// the document has to say so (docs/04-api-contract.md §3.1, §4).
+@ApiTooManyRequestsResponse({ description: 'RATE_LIMITED' })
 @Controller('users')
 export class UsersController {
   constructor(private readonly users: UsersService) {}

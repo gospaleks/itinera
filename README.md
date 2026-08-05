@@ -21,9 +21,16 @@ demonstrating it.
 
 ## Status
 
-**Phase 1 of 6 — repository bootstrap and authentication.** Infrastructure runs;
-the backend is not scaffolded yet, and the frontend directory is intentionally
-empty until phase 4. Current progress is tracked in [`CLAUDE.md`](CLAUDE.md) §4.
+**Phase 1 of 6 is complete.** The backend is a running, documented, rate-limited
+NestJS API with the whole email-and-password account lifecycle — registration,
+sessions with refresh-token rotation and reuse detection, optional email
+verification, password recovery and change — behind 131 passing tests against a
+real PostgreSQL and a real SMTP server.
+
+**Phase 2 — the agent core — is next.** The frontend directory stays intentionally
+empty until phase 4. Current progress is tracked in [`CLAUDE.md`](CLAUDE.md) §4;
+how phase 1 was built and why is in
+[`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md).
 
 ---
 
@@ -45,13 +52,24 @@ Check with `node -v` and `docker compose version`.
 # 1. infrastructure — PostgreSQL (PostGIS + pgvector) and Mailpit
 docker compose up -d --build
 
-# 2. backend (from phase 1 stage 1 onwards)
+# 2. backend
 cd backend
 cp .env.example .env          # then fill in the JWT secrets
 npm ci
 npm run db:migrate
+npm run db:seed               # optional: two development accounts
 npm run start:dev
 ```
+
+Generate each JWT secret separately — they must differ, and the process refuses
+to start if they do not:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
+```
+
+[`backend/README.md`](backend/README.md) covers the scripts, every environment
+variable, the authentication flows, and the Postman collection.
 
 The database image is built locally: no published image carries both PostGIS and
 pgvector, so [`infra/db/Dockerfile`](infra/db/Dockerfile) adds pgvector on top of
@@ -105,6 +123,7 @@ updated in the same change.
 | [`docs/04-api-contract.md`](docs/04-api-contract.md) | Canonical HTTP endpoint catalogue |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
 | [`docs/plans/`](docs/plans/) | Implementation plans, one active at a time |
+| [`backend/README.md`](backend/README.md) | Running the API: scripts, configuration, flows, Postman, Docker |
 
 [`CLAUDE.md`](CLAUDE.md) is the entry point for AI-assisted sessions: hard rules,
 current state, and where new knowledge belongs.

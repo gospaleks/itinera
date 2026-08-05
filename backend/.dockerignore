@@ -1,0 +1,22 @@
+# Everything the build context does not need. Without this, `COPY . .` in the
+# build stage ships node_modules and dist from the host — a slow context, and a
+# `node_modules` compiled against the host's platform silently overwriting the
+# one `npm ci` just installed for the image.
+node_modules
+dist
+coverage
+
+# Never in an image. `.env` holds the JWT secrets; `.dockerignore` is the only
+# thing standing between it and a layer anyone who pulls the image can read.
+.env
+.env.local
+*.log
+
+# Not needed at runtime, and each one is a reason to rebuild a layer that did not
+# change.
+test
+postman
+.git
+.vscode
+README.md
+*.md

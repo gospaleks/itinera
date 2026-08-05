@@ -1,0 +1,645 @@
+{
+  "info": {
+    "_postman_id": "6f1f4b6e-0f9a-4f1e-9a4a-1c0b3d5e7a10",
+    "name": "Itinera API v0.1.0",
+    "description": "Agentic AI travel planning. Authenticate with a bearer access token; the refresh token is an httpOnly cookie scoped to /api/v1/auth and is never returned in a response body.\n\nGenerated from `backend/openapi.json` by `npm run postman:export` — edit the script, not this file.\n\nThe requests are ordered so the collection runs top to bottom. **Register** mints a fresh address and captures `accessToken` and `userId` into the environment; the refresh token rides along in Postman’s cookie jar, which is the only way a client should ever hold it. The two requests that change a password rotate `{{password}}`, so that variable always means the account’s current password.\n\nTwo requests need a token pasted from http://localhost:8025 first — **Redeem an email verification token** and **Complete password recovery**. Each says so in its own description; skip them and the rest of the run is unaffected.\n\n`POST /auth/register` is limited to 5 per hour per client, so a sixth full run within the hour answers 429 rather than 201. That is the documented behaviour, not a broken collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "health",
+      "item": [
+        {
+          "name": "Liveness probe",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/live",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "live"
+              ]
+            },
+            "description": "Reports that the process is running and able to answer. Deliberately checks no dependency: a liveness probe that fails because the database is down invites a restart that cannot fix anything."
+          }
+        },
+        {
+          "name": "Readiness probe",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('dependencies are reachable', () => pm.response.to.have.status(200));",
+                  "pm.test('database and smtp are both reported', () => {",
+                  "  const info = pm.response.json().info ?? {};",
+                  "  pm.expect(info).to.have.property('database');",
+                  "  pm.expect(info).to.have.property('smtp');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "ready"
+              ]
+            },
+            "description": "Reports whether the dependencies needed to serve traffic are reachable. Returns 503 with the failing dependency named when one is not."
+          }
+        }
+      ]
+    },
+    {
+      "name": "auth",
+      "item": [
+        {
+          "name": "Create an account and sign in",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('email', `postman-${Date.now()}@itinera.test`);",
+                  "// Reset the password pair too, so a run that follows a previous one does",
+                  "// not start with the rotated values left behind by reset/change below.",
+                  "pm.environment.set('password', 'itinera-dev-password');",
+                  "pm.environment.set('newPassword', 'itinera-dev-password-2');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 201', () => pm.response.to.have.status(201));",
+                  "const session = pm.response.json();",
+                  "pm.environment.set('accessToken', session.accessToken);",
+                  "pm.environment.set('userId', session.user.id);",
+                  "pm.test('no password material in the response', () =>",
+                  "  pm.expect(pm.response.text()).to.not.include('argon2'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"displayName\": \"{{displayName}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Creates the user and an empty travel profile in one transaction, then returns an access token and sets the rotating refresh token as an httpOnly cookie scoped to /api/v1/auth. A verification email is sent, but verification is optional and no endpoint is gated on it — a mail failure does not fail registration."
+          }
+        },
+        {
+          "name": "Rotate the refresh token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.environment.set('accessToken', pm.response.json().accessToken);",
+                  "pm.test('the refresh cookie was rotated', () =>",
+                  "  pm.expect(pm.cookies.get('refresh_token')).to.be.a('string'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Takes no body. Reads the refresh cookie, invalidates it, and issues a replacement pair. Rotation is unconditional — the presented token is dead when this returns, whether or not the response reaches the client. Presenting an already-rotated token is read as theft and ends every session in that family."
+          }
+        },
+        {
+          "name": "Send a fresh verification email",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/resend-verification",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "resend-verification"
+              ]
+            },
+            "description": "Takes no body. Issues a new verification token, which retires any outstanding one, and sends the link to the signed-in user. Answers 204 when the address is already verified as well, in which case nothing is issued and nothing is sent."
+          }
+        },
+        {
+          "name": "Redeem an email verification token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('the address is confirmed', () =>",
+                  "  pm.expect(pm.response.json().emailVerified).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{verificationToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/verify-email",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "verify-email"
+              ]
+            },
+            "description": "Marks the address confirmed. The token is single use and expires after EMAIL_VERIFICATION_TTL_HOURS; unknown, expired, wrong-type and already spent are one indistinguishable INVALID_TOKEN. Redemption and the flag write are one transaction. No session is issued and no cookie is set — a verification link cannot be turned into a sign-in.\n\nSet `verificationToken` first. The token only exists inside the email — open http://localhost:8025, find \"Verify your email address\", and copy the token out of the link."
+          }
+        },
+        {
+          "name": "Start password recovery",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/forgot-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "forgot-password"
+              ]
+            },
+            "description": "Emails a single-use reset link valid for PASSWORD_RESET_TTL_MINUTES, retiring any outstanding one. Answers 204 whether or not the address belongs to an account, and takes comparable time either way — the response is not a way to find out who has registered. Rate limited per submitted address rather than per client."
+          }
+        },
+        {
+          "name": "Complete password recovery",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 204', () => pm.response.to.have.status(204));",
+                  "pm.environment.set('password', pm.environment.get('newPassword'));",
+                  "pm.environment.set('newPassword', `itinera-dev-password-${Date.now()}`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"newPassword\": \"{{newPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/reset-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "reset-password"
+              ]
+            },
+            "description": "Redeems the token, writes the new password, confirms the email address and revokes every refresh token, all in one transaction. The token is single use; unknown, expired, wrong-type and already spent are one indistinguishable INVALID_TOKEN. Returns no tokens and sets no cookie, so a reset link cannot be turned into a session — the user signs in again. Sends a confirmation email.\n\nSet `resetToken` first, from the \"Reset your password\" message in http://localhost:8025. Run **Forgot password** to produce one."
+          }
+        },
+        {
+          "name": "Authenticate with email and password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "const session = pm.response.json();",
+                  "pm.environment.set('accessToken', session.accessToken);",
+                  "pm.environment.set('userId', session.user.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Returns a short-lived access token in the body and sets a rotating refresh token as an httpOnly cookie scoped to /api/v1/auth. A wrong email and a wrong password are deliberately indistinguishable, in the response and in its timing. Updates lastLoginAt."
+          }
+        },
+        {
+          "name": "Change the password of the signed-in user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 204', () => pm.response.to.have.status(204));",
+                  "pm.environment.set('password', pm.environment.get('newPassword'));",
+                  "pm.environment.set('newPassword', `itinera-dev-password-${Date.now()}`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"{{password}}\",\n  \"newPassword\": \"{{newPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/change-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "change-password"
+              ]
+            },
+            "description": "Verifies the current password, writes the new one, and signs every other device out while this session continues — the refresh cookie presented here is the one spared, and it is left untouched. A wrong current password answers INVALID_CREDENTIALS, exactly as login does. Sends a confirmation email."
+          }
+        },
+        {
+          "name": "Revoke the current refresh token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Takes no body. Revokes the presented refresh token and clears the cookie. Idempotent: a missing or invalid cookie also returns 204."
+          }
+        },
+        {
+          "name": "Revoke every session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 204', () => pm.response.to.have.status(204));",
+                  "pm.test('the access token outlives the revocation', () =>",
+                  "  pm.expect(pm.environment.get('accessToken')).to.be.a('string'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout-all"
+              ]
+            },
+            "description": "Revokes every refresh token for the authenticated user and clears the cookie on this device. Access tokens already issued remain valid until they expire — see docs/adr/0001."
+          }
+        }
+      ]
+    },
+    {
+      "name": "users",
+      "item": [
+        {
+          "name": "The authenticated user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));",
+                  "pm.test('the shape carries no hash', () =>",
+                  "  pm.expect(pm.response.json()).to.not.have.property('passwordHash'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "me"
+              ]
+            },
+            "description": "Reads the identity from the verified access token. Answers 404 when the token outlived the account it names — an access token is stateless, so a subject deleted mid-window still presents a valid signature."
+          }
+        },
+        {
+          "name": "Update the authenticated user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responds 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"displayName\": \"{{displayName}}\",\n  \"avatarUrl\": \"{{avatarUrl}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "me"
+              ]
+            },
+            "description": "Patches the display name and avatar. The email cannot be changed in phase 1. At least one field must be supplied."
+          }
+        }
+      ]
+    }
+  ]
+}

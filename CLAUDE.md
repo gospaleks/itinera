@@ -36,10 +36,12 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/02-tech-stack.md`](docs/02-tech-stack.md) | Before adding any dependency or changing versions. Pinned versions and the rationale behind each choice. |
 | [`docs/03-backend-conventions.md`](docs/03-backend-conventions.md) | Before writing any backend code. Coding rules, file naming, error handling, validation, Swagger. |
 | [`docs/04-api-contract.md`](docs/04-api-contract.md) | When adding, changing, or consuming an HTTP endpoint. Canonical route catalogue. |
-| [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | The currently active implementation plan. |
+| [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
 
-Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named
-in section 4 below.
+Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named in
+section 4 below. **No plan is active right now** — plan 01 is finished and
+`docs/plans/02-agent-core.md` has not been written. Writing it is the first task
+of phase 2.
 
 ---
 
@@ -79,13 +81,21 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > a session that trusts a stale checklist will redo or skip work. Tick a box in
 > the same commit that earns it.
 
-- **Phase:** 1 of 6 — *Repository bootstrap and authentication*
+- **Phase:** 1 of 6 is **complete**. Phase 2 — *Agent core* — is next
   (phases are defined in [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
-- **Active plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md)
-- **Position in the plan:** Stages 0–7 complete — **Stage 8 (hardening, seeds,
-  Postman, document reconciliation) is next**
+- **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
+  all nine stages
+- **Active plan:** none. `docs/plans/02-agent-core.md` does not exist yet and is
+  the first thing phase 2 needs — Mastra, the streaming chat endpoint,
+  conversation memory, and the native weather and currency tools. Write it before
+  writing phase 2 code, not alongside.
 - **Focus:** backend only. The frontend directory is intentionally empty; its
   structure will be decided later and is **not** to be scaffolded proactively.
+
+Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
+the error envelope, the configuration layer and both test suites are the ground
+phase 2 builds on — in particular hard rule 4, that `userId` reaches an agent tool
+from a verified JWT and never from the model.
 
 ### 4.1 Plan 01 progress
 
@@ -99,33 +109,29 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 | 5 | Core auth flows: register, login, refresh rotation, logout | **complete** |
 | 6 | Optional email verification | **complete** |
 | 7 | Password recovery and change | **complete** |
-| 8 | Hardening, seeds, Postman, document reconciliation | **next** |
+| 8 | Hardening, seeds, Postman, document reconciliation | **complete** |
 
-### 4.2 What Stage 8 inherits
+### 4.2 What phase 2 inherits
 
 A complete, authenticated HTTP API with the **whole** account lifecycle: register,
 login, refresh with rotation and reuse detection, logout, logout-all, optional
-email verification, password recovery and password change. Everything Stage 5
-inherited (validated configuration with security floors, the `ERROR_CODES`
-vocabulary and `AllExceptionsFilter` envelope, redacted request logging, Swagger
-plus a committed `openapi.json`, Drizzle with four migrated tables, working email,
-a readiness probe reporting `database` and `smtp`), plus:
+email verification, password recovery and password change. Validated
+configuration with security floors, the `ERROR_CODES` vocabulary and
+`AllExceptionsFilter` envelope, redacted request logging, Swagger plus a committed
+`openapi.json`, Drizzle with four migrated tables, working email, and a readiness
+probe reporting `database` and `smtp`. Specifically:
 
 - `UsersModule` owning `users` **and** `travel_profiles`, exporting only
   `UsersService`, with `GET`/`PATCH /users/me`
 - `AuthModule` with `AuthService`, `AuthController`, `JwtStrategy`,
   `JwtRefreshStrategy`, `JwtAuthGuard` (global) and `JwtRefreshGuard`
-- eleven auth routes; thirteen paths in `openapi.json`
+- eleven auth routes; thirteen paths and fourteen operations in `openapi.json`
 - a global `ThrottlerGuard` and a global `ZodSerializerInterceptor`
 - 131 passing specs (78 unit, 53 e2e) and `docs/adr/0001`
+- `npm run db:seed`, a generated Postman collection, and a multi-stage
+  `Dockerfile` verified to migrate and serve
 
-Stage 8 is hardening and reconciliation: it writes no new endpoint. What is left
-is the seed script, the Postman collection, `backend/README.md`, the multi-stage
-`Dockerfile`, and a pass over every route confirming guard, limit and Swagger
-decorators against `docs/04-api-contract.md`.
-
-Facts Stage 8 and later depend on — none of them re-derivable by reading a
-single file:
+Facts phase 2 depends on — none of them re-derivable by reading a single file:
 
 1. **Primary keys are `uuidv7()`**, generated by PostgreSQL 18 itself. Do not
    generate ids in application code.
@@ -224,8 +230,21 @@ single file:
     set `testTimeout: 30000` against a cold-start race: on the first run after
     `docker compose up -d`, the first database connection, the first SMTP
     connection and the first argon2 call land in one test window and lose against
-    Jest's 5s default. Every warm run passes in seconds. Stage 8's "a clean clone
-    works from nothing" check is exactly a cold start.
+    Jest's 5s default. Every warm run passes in seconds — a slow first run is not
+    a regression.
+19. **The Postman collection is generated from `openapi.json`**, by
+    `npm run postman:export`. Never hand-edit `backend/postman/*.json`; edit
+    `src/scripts/export-postman.ts`. A new endpoint appears automatically, and a
+    new body field appears as `{{fieldName}}`. The two ids in that script are
+    fixed constants on purpose — a fresh UUID per export would import as a new
+    collection every time and churn the diff.
+20. **"No `@Throttle` override" is not "no rate limit".** The catch-all throttler
+    applies to every route that does not opt out with `@SkipThrottle()`, which is
+    only the two health probes. Any new route can answer 429 and must declare
+    `@ApiTooManyRequestsResponse`.
+21. **`docker run --env-file` is not dotenv.** It keeps trailing `#` comments as
+    part of the value, and `.env.example` documents every variable with one.
+    Strip them first — the `Dockerfile` header carries the `sed`.
 
 ### 4.3 Preconditions for any session
 
@@ -312,7 +331,7 @@ Documents already anticipated — create them when their phase begins, not befor
 |---|---|---|
 | `docs/05-security-model.md` | Phase 3, with the first MCP server | Threat model for the agentic surface: prompt injection, tool poisoning, the `userId` trust boundary, approval gating. Phase 1's auth security stays in `01`/`03` |
 | `docs/06-frontend-conventions.md` | Phase 4, with the first frontend code | Frontend structure, state, the generated API client |
-| `docs/plans/02-agent-core.md` | Plan 01 is complete | Mastra, streaming chat, memory, native tools |
+| `docs/plans/02-agent-core.md` | **Now** — plan 01 is complete and nothing is active | Mastra, streaming chat, memory, native tools |
 
 Creating a document is not finished until it is **registered**: add it to §2
 above, add it to the repository map in §8, and link to it from whichever document
@@ -373,16 +392,20 @@ npm run test:e2e                  # end-to-end — needs the container
 npm run db:generate               # generate SQL migration from schema changes
 npm run db:migrate                # apply migrations
 npm run db:migrate:test           # same, against DATABASE_URL_TEST
+npm run db:seed                   # two dev accounts, one verified; idempotent
 npm run db:studio                 # browse data
 
 # email
 npm run mail:preview -- you@example.com   # render every template into Mailpit
 
 # API documentation
-npm run openapi:export            # write openapi.json for Postman import
+npm run openapi:export            # write openapi.json
+npm run postman:export            # regenerate postman/ from openapi.json
 ```
 
-`db:seed` arrives in stage 8 — it seeds users, which do not exist until stage 5.
+Any change to an endpoint means running **both** export scripts and committing
+the result; the Postman collection is derived from `openapi.json`, so exporting
+only the first leaves the collection a version behind.
 
 Local service endpoints:
 
@@ -422,8 +445,11 @@ itinera/
 │  │  └─ modules/         #     auth/, users/, mail/, health/
 │  ├─ test/               #   e2e specs; support/test-app.ts builds every one,
 │  │                      #   support/mailpit.ts reads the mail that was sent
+│  ├─ postman/            #   generated by npm run postman:export — never hand-edit
 │  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin
+│  ├─ Dockerfile          #   multi-stage production image; not used for dev
 │  ├─ .env.example        #   mirrors src/config/env.schema.ts
+│  ├─ README.md           #   setup, scripts, variables, the auth flows
 │  └─ openapi.json        #   generated, committed
 └─ frontend/              # empty until phase 4 — do not scaffold
 ```

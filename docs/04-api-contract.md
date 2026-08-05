@@ -342,10 +342,14 @@ stored password no longer satisfies current policy.
 
 ## 4. Users — `/api/v1/users`
 
-| Method | Path | Auth | Purpose |
-|---|---|---|---|
-| `GET` | `/users/me` | Bearer | Current user |
-| `PATCH` | `/users/me` | Bearer | Update `displayName`, `avatarUrl` |
+| Method | Path | Auth | Rate limit | Purpose |
+|---|---|---|---|---|
+| `GET` | `/users/me` | Bearer | default | Current user |
+| `PATCH` | `/users/me` | Bearer | default | Update `displayName`, `avatarUrl` |
+
+"default" means no per-route override: the catch-all throttler in §3.1 applies,
+100 per minute per client. That is a limit, not the absence of one — both routes
+can answer `RATE_LIMITED`, and both declare it.
 
 ```jsonc
 // GET /users/me — 200 OK
@@ -360,9 +364,9 @@ stored password no longer satisfies current policy.
 }
 ```
 
-Errors: `UNAUTHENTICATED`, `NOT_FOUND`. The 404 is reachable on an authenticated
-route: an access token is stateless and outlives the row it names, so a subject
-deleted mid-window still presents a valid signature
+Errors: `UNAUTHENTICATED`, `NOT_FOUND`, `RATE_LIMITED`. The 404 is reachable on an
+authenticated route: an access token is stateless and outlives the row it names,
+so a subject deleted mid-window still presents a valid signature
 (see [ADR-0001](adr/0001-no-database-lookup-when-verifying-an-access-token.md)).
 404 is the honest answer — the credential is fine, the resource is gone.
 
@@ -376,7 +380,7 @@ deleted mid-window still presents a valid signature
 // 200 OK — UserResponseSchema, the same shape GET returns
 ```
 
-Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `NOT_FOUND`.
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `NOT_FOUND`, `RATE_LIMITED`.
 
 An empty body `{}` is `VALIDATION_FAILED`, not a 200 no-op: an `UPDATE` with no
 columns is a database error, and answering 500 for it would make the API's

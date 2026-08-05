@@ -4,8 +4,8 @@ NestJS 11 API on the Express platform. See the repository [`README.md`](../READM
 for what Itinera is, and [`docs/`](../docs/) for architecture, conventions and the
 active plan.
 
-> Expanded in stage 8 of `docs/plans/01-bootstrap-and-auth.md` with the full flow
-> documentation. What is here is accurate for the current state.
+Phase 1 is complete: the whole email-and-password account lifecycle, documented,
+rate limited and tested. The agent, MCP and the frontend arrive in later phases.
 
 ## Running
 
@@ -14,6 +14,8 @@ Infrastructure must be up first (`docker compose up -d` from the repository root
 ```bash
 cp .env.example .env    # then generate the two JWT secrets, see below
 npm ci
+npm run db:migrate
+npm run db:seed         # optional: two development accounts
 npm run start:dev       # http://localhost:3000/api/v1
 ```
 
@@ -33,10 +35,26 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 | `npm run lint` | ESLint with `--fix` |
 | `npm test` | Unit tests |
 | `npm run test:e2e` | End-to-end tests |
+| `npm run db:generate` | Generate a migration from schema changes |
+| `npm run db:migrate` | Apply migrations |
+| `npm run db:migrate:test` | Apply them to `DATABASE_URL_TEST` |
+| `npm run db:seed` | Two development accounts, one verified and one not |
+| `npm run db:studio` | Browse the data |
+| `npm run mail:preview -- you@example.com` | Render every email template into Mailpit |
 | `npm run openapi:export` | Rebuild and write `openapi.json` |
+| `npm run postman:export` | Regenerate the Postman collection from `openapi.json` |
 
 Regenerating `openapi.json` is part of the definition of done for any endpoint
-change — it is committed, so a contract change shows up as a diff in review.
+change — it is committed, so a contract change shows up as a diff in review. The
+Postman collection is generated from it, so it cannot describe an endpoint the
+document does not have.
+
+**Both test suites need the containers running**, unit tests included. Rotation
+and single-use token enforcement are properties of the SQL, so nothing is mocked
+— the reasoning is in [`docs/03-backend-conventions.md`](../docs/03-backend-conventions.md) §10.
+Expect the first run after `docker compose up -d` to be far slower than the ones
+after it; that is what the 30-second `testTimeout` in both Jest configurations is
+for.
 
 ## Configuration
 
@@ -45,10 +63,81 @@ and validated at startup; a missing or malformed value crashes the process with
 the variable named. `.env.example` mirrors that schema exactly — when one
 changes, both change.
 
+| Group | Variables |
+|---|---|
+| Application | `NODE_ENV`, `PORT`, `API_URL`, `FRONTEND_URL`, `CORS_ORIGINS` |
+| Database | `DATABASE_URL`, `DATABASE_URL_TEST` |
+| Authentication | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `ARGON2_MEMORY_COST`, `ARGON2_TIME_COST`, `ARGON2_PARALLELISM` |
+| Tokens | `EMAIL_VERIFICATION_TTL_HOURS`, `PASSWORD_RESET_TTL_MINUTES` |
+| Email | `MAIL_HOST`, `MAIL_PORT`, `MAIL_SECURE`, `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_FROM_NAME`, `MAIL_FROM_ADDRESS` |
+
 The schema enforces security floors, not just types: JWT secrets of at least 32
 characters that must differ from each other, argon2 parameters at or above the
 OWASP baseline, and no wildcard CORS origin in production. Lowering a value in
 `.env` cannot quietly weaken authentication.
+
+**Rate limits are not environment variables.** They are typed constants in
+[`src/config/throttle.constants.ts`](src/config/throttle.constants.ts), because
+`docs/04-api-contract.md` §3.1 publishes them as part of the contract and there
+is no deployment that should differ. The reasoning is in
+[`docs/03-backend-conventions.md`](../docs/03-backend-conventions.md) §7.1.
+
+## The flows
+
+All routes are under `/api/v1`. The canonical catalogue is
+[`docs/04-api-contract.md`](../docs/04-api-contract.md); this is the shape of it.
+
+**Sessions.** `POST /auth/register` and `POST /auth/login` return a short-lived
+access token in the body and set the refresh token as an `httpOnly` cookie scoped
+to `/api/v1/auth`. The refresh token is never in a response body — a client is
+not meant to be able to read it.
+
+**Rotation.** `POST /auth/refresh` invalidates the cookie it was given and issues
+a replacement pair, unconditionally. Presenting an already-rotated token is read
+as theft: the entire token family is revoked, ending every session descended from
+that login.
+
+**Revocation.** `POST /auth/logout` revokes one refresh token and is idempotent;
+`POST /auth/logout-all` revokes every one. Access tokens are deliberately *not*
+revocable — verifying one reads no database, which is what keeps every
+authenticated request free of a round trip. The window is bounded by
+`JWT_ACCESS_TTL`. See
+[ADR-0001](../docs/adr/0001-no-database-lookup-when-verifying-an-access-token.md).
+
+**Verification.** Registration emails a link to `{FRONTEND_URL}/verify-email?token=…`;
+`POST /auth/verify-email` redeems it. Verification is optional and gates nothing
+— it drives a soft banner and nothing else.
+
+**Recovery.** `POST /auth/forgot-password` answers 204 whether or not the address
+has an account, and takes comparable time either way; it is the one route rate
+limited per submitted address rather than per client.
+`POST /auth/reset-password` redeems the token, writes the new password, confirms
+the address, and revokes every session — in one transaction, and without
+returning a token, so a reset link cannot become a session.
+`POST /auth/change-password` does the same from inside a session and spares the
+one it was called with.
+
+Every emailed link is single use, and issuing a new one retires the outstanding
+one. Unknown, expired, wrong-type and already-spent tokens are one
+indistinguishable `INVALID_TOKEN`.
+
+## Postman
+
+[`postman/`](postman/) holds a collection and an environment, both generated by
+`npm run postman:export`. Import both, select **Itinera — local**, and the folders
+run top to bottom: **Register** mints a fresh address and captures the access
+token, and the refresh cookie is carried by Postman's own cookie jar.
+
+Two requests need a token pasted from <http://localhost:8025> first — the email
+verification and password reset redemptions — because that token exists in
+readable form only inside the message. Each request says so in its description.
+
+## Docker
+
+[`Dockerfile`](Dockerfile) builds a multi-stage production image. It is **not**
+used for development; it exists so the claim that this deploys is checked rather
+than asserted. Build and run instructions, including the `--env-file` trap, are
+in the file's own header comment.
 
 ## Endpoints
 

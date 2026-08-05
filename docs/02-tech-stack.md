@@ -291,6 +291,24 @@ secondary index. The cost is that an id discloses when its row was created —
 irrelevant here, where `created_at` sits in the same row anyway. Before 18 this
 would have meant an extension or application-side generation.
 
+### 3.7 Container base image: Debian, not Alpine
+
+`backend/Dockerfile` builds on `node:24-bookworm` and ships on
+`node:24-bookworm-slim`. Alpine would produce a smaller image and would work —
+`argon2` 0.45 ships prebuilt binaries for musl as well as glibc, loaded by
+`node-gyp-build` at require time, which is also why npm 12's blocking of install
+scripts costs nothing here.
+
+It is still the wrong trade for this project. The single native dependency in the
+tree is the one that hashes every password and verifies every login, and a musl
+build of it is the least-exercised path in a stack that is otherwise pure
+JavaScript. The image is a thesis deliverable run a handful of times, not a fleet:
+100 MB is worth less than not having to debug argon2 under musl at all. Revisit
+only if the image is ever deployed for real.
+
+The image is not used for development. `npm run start:dev` on the host against
+the compose containers stays the workflow (`docs/01-architecture.md` §7).
+
 ---
 
 ## 4. Version pinning policy
