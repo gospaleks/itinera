@@ -1,0 +1,284 @@
+# Plan 02 — Agent Core
+
+> **Document:** `docs/plans/02-agent-core.md`
+> **Project:** Itinera — agentic AI travel-planning web application (bachelor's thesis)
+> **Status:** Planned (not started)
+> **Author:** Lead engineer
+> **Last updated:** 2026-08-06
+
+---
+
+## 1. Purpose
+
+This plan specifies phase 2 ("Agent core") of Itinera: introducing the Mastra 1.x agent runtime into the existing NestJS 11 / Express 5 backend and delivering an authenticated, streaming, multi-session travel-planning chat with memory, a domain scope guardrail, and two native tools. It is written so that each stage is independently reviewable and so that every non-obvious decision is defensible in the thesis.
+
+Phase 2 turns Itinera from "an authenticated REST backend" into "an authenticated agentic backend": the user can hold multiple conversations with a travel-planning agent that remembers context per thread, reads their travel profile, calls weather and currency tools, refuses out-of-scope requests cheaply, and streams responses in an AI SDK-compatible format ready for the phase-4 frontend.
+
+## 2. Status & prerequisites
+
+- **Prerequisite:** Plan 01 (bootstrap & auth) is COMPLETE — full auth (register/login, 15-minute stateless HS256 access token + refresh-token rotation with family reuse detection in an httpOnly cookie, email verification, password reset/change), `UsersModule` owning `users` and `travel_profiles`, `MailModule`, `HealthModule`, seeds, 131 passing tests. Global `JwtAuthGuard` (deny-by-default, `@Public()` opt-out), `ThrottlerGuard`, `ZodSerializerInterceptor`, `AllExceptionsFilter` with `ERROR_CODES` and the error envelope are all in place.
+- **Runtime:** Node 24 (Mastra 1.x requires ≥ 22.13.0). PostgreSQL 18 + PostGIS 3.6 + pgvector already provisioned. Mailpit for mail.
+- **Directories that exist but are empty:** `backend/src/agent/` (this plan) and `backend/src/mcp/` (phase 3).
+
+## 3. Scope
+
+**Phase 2 delivers:**
+1. A Mastra instance bootstrapped inside NestJS with a PostgresStore backing threads, messages and traces in the same PostgreSQL database.
+2. `MastraModule` mounted under `/api/agent`, imported LAST, with NestJS-native auth (JWT) and `resourceId = userId` injection.
+3. A streaming chat endpoint (authenticated POST, Bearer, AI SDK-compatible stream).
+4. Multi-session chat over Mastra Memory threads (no application-owned chats table) with thin REST endpoints for list/create/rename/delete/history, all enforcing ownership.
+5. A closed, versioned Zod preferences schema owned by `UsersModule`, plus profile injection into the agent context.
+6. Two native tools — `get_weather_forecast` (Open-Meteo) and `convert_currency` (Frankfurter/ECB) — with progress events and model-vs-UI payload separation.
+7. A three-layer scope guardrail (system prompt, cheap-model input classifier with tripwire abort + fixed refusals, tools-as-boundary), with unit tests.
+8. Hardening: stricter chat rate limiting, abort handling, minimal tracing, docs reconciliation and OpenAPI/Postman export.
+
+**Explicitly deferred (see §9):** MCP servers/clients, `update_preferences` approval tool, pgvector semantic memory, elicitation, `trips` table / `TripsModule`, the frontend, travel-supply simulation.
+
+## 4. Decisions settled by this plan
+
+Each decision below is recorded with a one-paragraph rationale suitable for thesis defence.
+
+### 4.1 Threads via Mastra Memory — no application `chats` table
+Multi-session chat (ChatGPT-style) is implemented directly on Mastra Memory threads with `resourceId = userId`. Mastra already owns and indexes `mastra_threads` and `mastra_messages` (composite index `mastra_threads_resourceid_createdat_idx`), so an application-owned `chats` table would duplicate state and create a two-source-of-truth problem for the transcript. The backend exposes only thin authenticated REST wrappers over the Memory API. **Rationale:** minimise data duplication, rely on the framework's tested isolation primitives, and keep the security boundary (ownership) in one place. The transcript is *not* the source of truth for structured trip data — that will be the `trips` table in phase 3 — so nothing durable is lost by treating threads as a conversation log.
+
+### 4.2 Closed, versioned Zod preferences schema (jsonb stays)
+`travel_profiles.preferences` remains a `jsonb` column, but its shape is now governed by a closed, versioned Zod schema (~10 fields) defined and validated in `UsersModule`. **Rationale:** jsonb keeps schema migrations cheap during a fast-moving thesis while a closed Zod schema at the boundary gives us type safety, validation, and a stable contract for prompt injection. Versioning (`schemaVersion`) lets later phases evolve preferences without breaking stored rows. The agent only *reads* preferences in phase 2; the write path with human approval (`update_preferences` MCP tool) is deliberately phase 3.
+
+### 4.3 Three-layer scope guardrail with fixed, non-model refusals
+Domain restriction is enforced in three layers: (a) a system prompt that defines the agent as a travel planner and truthfully enumerates its capabilities; (b) a cheap-model (Flash-Lite) **input processor** that classifies intent (`in_scope | out_of_scope | ambiguous`) using the current message plus the last 2–3 messages and aborts via the Mastra tripwire mechanism before the main model spends tokens, with the backend streaming a fixed, pre-written polite redirect (2–3 randomised variants); (c) tools as a natural boundary — the agent only has travel tools, so the worst case of a jailbreak is an off-topic essay, never a crossed trust boundary. **Rationale for the thesis:** the scope guardrail is a *product/UX* boundary, not a security control; identity (JWT-derived `userId`) and approval (phase 3) are the *security* boundaries. Ambiguous inputs pass through because a false rejection is worse UX than occasionally answering a borderline question.
+
+### 4.4 Native tools as a control group
+`get_weather_forecast` and `convert_currency` are implemented as plain in-process Mastra tools (not MCP) using free, keyless APIs. **Rationale:** they are a deliberate control group for the phase-3+ thesis experiment comparing native-tool overhead against MCP-tool overhead. Keeping them native and simple isolates the variable (transport/protocol) that the MCP experiment will introduce.
+
+### 4.5 Model as environment string
+All model identities are environment strings (`AGENT_MODEL`, `AGENT_MODEL_LITE`, optional `AGENT_MODEL_FALLBACK`) validated in `env.schema.ts`; no model name appears in code. **Rationale:** Mastra's Model Router resolves `provider/model` strings and reads provider API keys from the environment, so the model choice becomes a deployment/config decision, supports fallback chains, and lets the thesis swap models without code changes.
+
+### 4.6 Streaming format: AI SDK-compatible, fetch-based
+The chat endpoint streams in AI SDK-compatible format so a future `@ai-sdk/react` `useChat` client can consume it directly; streaming is fetch-based with an `Authorization: Bearer` header, never `EventSource`, never a token in a query string. **Rationale:** aligns the backend with the phase-4 frontend contract, keeps the JWT out of URLs/logs, and lets us abort mid-stream with `AbortController`.
+
+## 5. Key API facts verified against Mastra 1.x (August 2026)
+
+The following were verified against current Mastra documentation and npm. Where the current API differs from older (0.x) documentation, it is flagged **[API DRIFT]**.
+
+- **Versions to pin (latest 1.x as of Aug 2026):** `@mastra/core@1.55.0`, `@mastra/pg@1.16.0`, `@mastra/memory@1.22.1`, `@mastra/ai-sdk@1.6.3`, and `@mastra/nestjs@0.2.7`. **[API DRIFT]** `@mastra/nestjs` is versioned independently and is still on a `0.2.x` line — it is *not* `1.x` despite targeting Mastra v1; pin it explicitly. The `ai` (Vercel AI SDK) package: Mastra 1.x tracks the **AI SDK v6** contract (while remaining backward-compatible with v4/v5 and, in recent releases, v7 / LanguageModelV4); pin `ai@^6`.
+- **Supply-chain note (verified):** Per the Microsoft Security Blog (June 17, 2026), the North Korean actor "Sapphire Sleet" republished 140+ `@mastra` packages in an ~88-minute burst (01:12–02:39 UTC) adding a single dependency; the weaponized version is `easy-day-js@1.11.22` (published 01:01 UTC June 17), which "triggered a postinstall hook that executed an obfuscated dropper script, disabled TLS certificate verification, contacted attacker-controlled C2 infrastructure, downloaded a second-stage payload." StepSecurity/Orca note `@mastra/core` alone had ~918K weekly downloads (>1.1M combined). **Consequence:** pin exact current clean versions, commit the lockfile, and add a CI audit asserting `easy-day-js` is absent from the dependency tree.
+- **`RuntimeContext` was renamed to `RequestContext`** throughout v1. **[API DRIFT]** older docs and blog posts say `RuntimeContext`; use `RequestContext` (`@mastra/core/request-context`). The `runtimeContext` execute parameter is now `requestContext`.
+- **`createTool` signature is `(inputData, context)`** in v1. **[API DRIFT]** 0.x used `execute: async ({ context }) => …`. `context` exposes `requestContext`, `abortSignal`, `writer` (for `writer.custom(...)`), and observability helpers. `toModelOutput(output)` returns `{ type: 'text' | 'json', value }` to give the model a compact view while the UI receives the full `outputSchema` payload. v1 validates tool output against `outputSchema` at runtime (return types now include `ValidationError`, so narrow before accessing output).
+- **Input processors** implement `processInput({ messages, systemMessages, abort, messageList, requestContext, tracingContext })`. `abort(reason, { metadata? })` throws a `TripWire`; on `stream()` Mastra emits a `tripwire` chunk, and on `generate()` the result carries `result.tripwire` with `finishReason === 'other'`. Input processors run **after** memory loads history, so the classifier can read recent messages via `messages`/`messageList`. (Text lives in `message.content.parts`, filtered by `part.type === 'text'`.)
+- **Memory thread API (v1):** on the `Memory` instance (`await agent.getMemory()`): `createThread({ resourceId, title?, metadata?, threadId? })`, `listThreads({ filter: { resourceId }, page, perPage })` (`perPage: false` returns all), `getThreadById({ threadId })`, `recall({ threadId, resourceId?, page?, perPage? })` (returns `{ messages: MastraDBMessage[] }`). **[API DRIFT]** `getThreadsByResourceId()` → `listThreads()` (paginated); `query()`/`getMessages()` → `recall()`; the `format` param was removed; `MastraMessageV2` type → `MastraDBMessage`. Thread rename/delete are canonically done on the **memory store**: `const memoryStore = await storage.getStore('memory')` then `updateThread({ id, title, metadata })`, `deleteThread({ threadId })`, and `listMessages({ threadId, page, perPage })`. Note: `Memory.deleteThread({ threadId })` also exists (confirmed via changelog) but is lightly documented; use the memory store for rename/delete as the canonical path with a defence-in-depth ownership check in our service.
+- **Reserved context keys:** `MASTRA_RESOURCE_ID_KEY` and `MASTRA_THREAD_ID_KEY` (from `@mastra/core/request-context`) take precedence over client-provided values; the server validates ownership and returns **403** on cross-user access. The easiest wiring is the auth config `mapUserToResourceId: user => user.id`, which sets `MASTRA_RESOURCE_ID_KEY` after authentication.
+- **`@mastra/nestjs` `MastraModule.register({ mastra, prefix, auth, rateLimitOptions, shutdownOptions, streamOptions, tracingOptions, contextOptions, customRouteAuthConfig })`** and `registerAsync({ imports, useFactory, inject })`. It registers a catch-all `@All('*')` controller, so it MUST be imported last or under a dedicated prefix. `auth` defaults to `{ enabled: false }` (most NestJS apps use their own guards). `rateLimitOptions` supports `{ enabled, defaultLimit, windowMs, generateLimit }`. Access Mastra via the `MASTRA` token or `MastraService`. Health routes (`/health`, `/ready`, `/info`) stay unprefixed. Express-only: `MastraModule` fails fast on Fastify.
+- **`@mastra/ai-sdk` `chatRoute({ path, agent, version })`** — `version` defaults to `'v5'`; pass `'v6'` when typed against AI SDK v6. `chatRoute()` forwards the request `AbortSignal` to `agent.stream()`, so client disconnect aborts generation. `toAISdkV5Messages()` / `toAISdkMessages()` (from `@mastra/ai-sdk/ui`) convert stored Mastra messages for `useChat` history. Standalone handlers (`handleChatStream`) return a `ReadableStream` you can wrap with `createUIMessageStreamResponse`.
+- **Known data-parts issues:** `writer.custom(...)` events can be wrapped in a `tool-output` chunk and dropped by `toAISdkFormat` (#9874), and custom data parts are not persisted when history is reloaded (#12985). **Design consequence:** never rely on custom data parts for durable state — the database is the source of truth; progress events are transient UI signals only.
+- **Model Router:** Gemini via `google/gemini-2.5-flash` and `google/gemini-2.5-flash-lite` strings; provider key read from `GOOGLE_GENERATIVE_AI_API_KEY`/`GOOGLE_API_KEY`. Fallback is an array of `{ model, maxRetries, modelSettings, providerOptions }`; `OPENROUTER_API_KEY` enables `openrouter/...` gateway fallbacks. Model may be a function of `requestContext` for per-task overrides.
+- **Observability/tracing (v1):** `new Observability({ configs: { default: { serviceName, exporters: [new DefaultExporter()] } } })` from `@mastra/observability`; storage required. **[API DRIFT]** `DefaultExporter` is now aliased `MastraStorageExporter` (the old name is deprecated but still exported). Traces persist to `mastra_ai_spans` in Postgres.
+- **Gemini free tier (volatile — sources disagree, design conservatively):** Per AI Free API (updated Mar 17, 2026), after Google reduced free-tier quotas by 50–80% on December 7, 2025, "Gemini 2.5 Flash provides 10 RPM and 250 RPD, while Flash-Lite leads with 15 RPM and 1,000 RPD," with all models sharing a 250,000 TPM limit. A conflicting source (TokenMix.ai, data as of 2026-04-28, citing Google AI's pricing page) reports Gemini 2.5 Flash at "1,500 RPD with 1,000,000 TPM... 15 RPM" and Flash-Lite at 30 RPM. Treat these as approximate; size the chat rate limit against the *lower* bound (10 RPM / 250 RPD for Flash).
+- **Open-Meteo:** `GET https://api.open-meteo.com/v1/forecast` with `latitude`, `longitude`, `daily`/`hourly` variable lists, `forecast_days`, `timezone=auto`; free, no key. Confirmed by Open-Meteo docs: the endpoint returns 7 days by default, and "If &forecast_days=16 is set, up to 16 days of forecast can be returned."
+- **Frankfurter:** `GET https://api.frankfurter.dev/v1/latest?base=EUR&symbols=USD,GBP` (also `/v1/{date}` historical); free, no key, ECB reference rates. **Caveat (verified):** Per the European Central Bank, "the reference rates are usually updated at around 16:00 CET every working day, except on TARGET closing days"; there are no weekend/holiday rates — the tool must handle "nearest prior business day".
+
+---
+
+## 6. Stages
+
+Each stage lists goal, tasks, files, "what it settles for later stages", and a Definition of Done (DoD) checklist including tests.
+
+### Stage 0 — Dependencies, env, config, Mastra instance bootstrap
+**Goal:** Install and pin Mastra, extend config, and construct a standalone Mastra instance backed by PostgresStore — without wiring it into HTTP yet.
+
+**Tasks:**
+- Add and pin dependencies: `@mastra/core@1.55.0`, `@mastra/memory@1.22.1`, `@mastra/pg@1.16.0`, `@mastra/ai-sdk@1.6.3`, `@mastra/nestjs@0.2.7`, `@mastra/observability`, and `ai@^6`. Commit the lockfile; verify `easy-day-js` is absent.
+- Extend `env.schema.ts`: `AGENT_MODEL`, `AGENT_MODEL_LITE`, optional `AGENT_MODEL_FALLBACK`, `GOOGLE_GENERATIVE_AI_API_KEY`, optional `OPENROUTER_API_KEY`, and an agent-specific DB URL if the Mastra store uses a dedicated connection string. Update `.env.example`.
+- Create `backend/src/agent/mastra.provider.ts` constructing `new Mastra({ storage: new PostgresStore({ connectionString }), agents: {...}, observability })`. Read all config via `loadConfiguration()`.
+- Confirm Mastra auto-creates its tables (`mastra_threads`, `mastra_messages`, `mastra_ai_spans`, etc.) on first init and that Drizzle migrations exclude anything prefixed `mastra_`.
+
+**Files:** `backend/src/agent/mastra.provider.ts`, `backend/src/agent/config/*`, `backend/src/config/env.schema.ts`, `.env.example`.
+
+**Settles for later stages:** a single canonical Mastra instance and the env-string model contract; the "Mastra owns its `mastra_*` tables" boundary.
+
+**DoD:**
+- [ ] All Mastra packages pinned to exact versions; lockfile committed; `easy-day-js` absent from the tree.
+- [ ] `env.schema.ts` validates all new vars; app fails fast if any are missing; `.env.example` in sync.
+- [ ] Mastra instance instantiates against Postgres and creates its `mastra_*` tables on boot in a scratch run.
+- [ ] A Drizzle migration check/test asserts no migration references `mastra_*` tables.
+- [ ] Unit test: config loader returns model strings and never reads `process.env` outside `src/config/`.
+
+### Stage 1 — Mount MastraModule in NestJS with auth + requestContext wiring
+**Goal:** Expose Mastra over HTTP under `/api/agent`, integrate JWT auth, inject `resourceId = req.user.id`, and prove the catch-all controller does not swallow existing `/api/v1` routes.
+
+**Tasks:**
+- Register `MastraModule` in `AppModule` **last**, with `prefix: '/api/agent'`, `auth: { enabled: false }` (we use our own `JwtAuthGuard`), and `rateLimitOptions` present but conservative.
+- Add server middleware/interceptor that reads the verified `req.user.id` and sets `requestContext.set(MASTRA_RESOURCE_ID_KEY, req.user.id)` — never from the request body. Prefer `mapUserToResourceId` if the NestJS adapter surfaces it; otherwise set the reserved key in middleware.
+- Verify Express 5 wildcard syntax: named wildcards (`/*splat`) where a wildcard is authored by us.
+- Add an integration test hitting an existing `/api/v1/...` route AND an `/api/agent/...` route to prove no route interception.
+
+**Files:** `backend/src/app.module.ts`, `backend/src/agent/agent.module.ts`, `backend/src/agent/request-context.middleware.ts`.
+
+**Settles for later stages:** the identity injection contract (`userId` from JWT → `MASTRA_RESOURCE_ID_KEY`), the mount prefix, and import order.
+
+**DoD:**
+- [ ] `MastraModule` imported last; `/api/v1/health` and other REST routes still resolve (regression e2e test green).
+- [ ] `MASTRA_RESOURCE_ID_KEY` is set from `req.user.id` on every agent request; unit test asserts a spoofed body `resourceId`/`userId` is ignored.
+- [ ] Unauthenticated request to an agent route returns 401 via the global guard.
+- [ ] Graceful-shutdown option configured; in-flight request tracking verified in a smoke test.
+
+### Stage 2 — Minimal streaming "hello agent" end-to-end with memory threads
+**Goal:** One travel agent, memory-enabled, reachable through an authenticated streaming endpoint; a message persists to a thread and streams back in AI SDK-compatible format.
+
+**Tasks:**
+- Define `backend/src/agent/agents/travel.agent.ts`: `new Agent({ id, name, instructions, model: <env string>, memory: new Memory({ storage, options: { lastMessages: 10, generateTitle: false } }) })`. **[API DRIFT]** in v1, `lastMessages` defaults to 10, `semanticRecall` is disabled by default, and title generation is off by default.
+- Implement the streaming chat controller/service: authenticated POST, body `{ message, threadId }`, sets reserved context keys, calls `agent.stream(...)` with the AI SDK-compatible format, forwards the request `AbortSignal`.
+- Decide the streaming surface: either use `@mastra/ai-sdk` `chatRoute`/`handleChatStream` mounted through Mastra, or a custom Nest controller wrapping `agent.stream(..., { format: 'aisdk' })` and returning `toUIMessageStreamResponse()`. Given the custom-data-parts issues (#9874/#12985) and the need for NestJS guards, prefer the custom Nest controller with `format: 'aisdk'`.
+
+**Files:** `backend/src/agent/agents/travel.agent.ts`, `backend/src/agent/chat.controller.ts`, `backend/src/agent/chat.service.ts`.
+
+**Settles for later stages:** the agent identity, the streaming contract, and the chat request shape.
+
+**DoD:**
+- [ ] Authenticated POST streams a text response; tokens arrive incrementally (not one blob).
+- [ ] A message and its reply persist to `mastra_messages` under a thread whose `resourceId` equals the caller's id.
+- [ ] Aborting the client request stops generation (verified by log/trace).
+- [ ] e2e test: two turns in one thread show the model has the earlier turn in context.
+
+### Stage 3 — Thread management REST endpoints with ownership + title generation
+**Goal:** ChatGPT-style thread list/create/rename/delete/history, each enforcing ownership, plus cheap-model auto-titles.
+
+**Tasks:**
+- Implement thin REST endpoints (a Nest controller under `/api/agent`): `GET /threads` (list mine), `POST /threads` (create), `PATCH /threads/:id` (rename), `DELETE /threads/:id`, `GET /threads/:id/messages` (history).
+- Back them with the Memory API: `listThreads({ filter: { resourceId }, perPage: false })`, `createThread({ resourceId })`, memory store `updateThread({ id, title })`, `deleteThread({ threadId })`, and `recall({ threadId, resourceId })` for history. Convert history for the client via `toAISdkV5Messages()`.
+- Enforce ownership using the reserved keys so cross-user access returns 403; add an explicit ownership check in the service as defence in depth.
+- Enable title generation: set memory `generateTitle` to use `AGENT_MODEL_LITE` with concise instructions. **[API DRIFT / conflict]** the v1 migration guide says `generateTitle` moved to the top level of memory options, while the threads-and-resources reference still shows the `threads.generateTitle` object form with `model` + `instructions`; implement against the installed version's types and pin behaviour with a test.
+
+**Files:** `backend/src/agent/threads.controller.ts`, `backend/src/agent/threads.service.ts`.
+
+**Settles for later stages:** the thread ownership contract and the title-generation model wiring.
+
+**DoD:**
+- [ ] All five endpoints implemented, Zod-validated, documented in Swagger.
+- [ ] Cross-user access to another user's thread returns 403 (e2e test with two users).
+- [ ] New thread's title is auto-generated by the lite model from the first user message (async, does not block the response).
+- [ ] Deleting a thread removes its messages (cascade) and it no longer appears in the list.
+- [ ] Unit + e2e tests for each endpoint.
+
+### Stage 4 — Preferences Zod schema + endpoint + profile injection
+**Goal:** A closed, versioned preferences schema owned by `UsersModule`, an update endpoint, and profile injection into the agent context.
+
+**Tasks:**
+- Define the versioned Zod schema (`schemaVersion` + ~10 fields): `homeCity`, `homeAirport`, `budgetTier` (`budget|mid|comfort`) + default `currency`, `interests` (enum array: food, culture, history, nature, nightlife, art, shopping, sport), `pace` (`relaxed|moderate|packed`), `mornings` (`early|late`), `dietary` (enum array), `accommodationType` (`hotel|apartment|hostel`), `mobility`/walking tolerance, `avoid` (short free-text list). Store under `travel_profiles.preferences` jsonb.
+- Add `PATCH /users/me/preferences` (or extend `PATCH /users/me`) validated by the schema in `UsersModule`; other modules read preferences through `UsersService`.
+- Inject the profile into the agent: prefer a system-prompt injection derived from the profile (read via `UsersService`, keyed by `userId` from `requestContext`) OR a native `get_travel_profile` read-only tool. Given token economy and determinism, prefer system-prompt injection built server-side from the DB.
+
+**Files:** `backend/src/modules/users/preferences.schema.ts`, `backend/src/modules/users/users.controller.ts` (endpoint), `backend/src/agent/context/profile-injection.ts`.
+
+**Settles for later stages:** the preferences contract that phase 3's `update_preferences` approval tool will write to.
+
+**DoD:**
+- [ ] Preferences schema defined, versioned, exported, and validated at the boundary; invalid payloads rejected with the error envelope.
+- [ ] `PATCH` endpoint persists and round-trips preferences; unknown fields rejected (closed schema).
+- [ ] Agent responses reflect the profile (e.g. budget tier, interests) — asserted via a deterministic test using a stubbed/lite model or a prompt-content assertion.
+- [ ] `userId` for profile lookup comes only from verified context, never from the model.
+- [ ] Unit tests for schema; e2e test for the endpoint.
+
+### Stage 5 — Native tools: weather + currency
+**Goal:** Two keyless native tools with Zod schemas, progress events, and model-vs-UI payload separation.
+
+**Tasks:**
+- `get_weather_forecast` (Open-Meteo): input `{ latitude, longitude, startDate?, endDate? }` (or city + geocode step), output daily/hourly summary; call `/v1/forecast` with `daily`/`hourly`, `forecast_days`, `timezone=auto`. Note the 16-day forecast horizon in the tool description so the model doesn't request beyond it.
+- `convert_currency` (Frankfurter/ECB): input `{ amount, from, to, date? }`, output `{ amount, rate, result, date }`; call `/v1/latest` or `/v1/{date}`. Handle the "no weekend/holiday rate → nearest prior business day" case (ECB publishes ~16:00 CET on working days only) and surface the effective date.
+- Both tools: `createTool({ id, description, inputSchema, outputSchema, execute: async (inputData, { writer }) => {...}, toModelOutput })`. Emit progress via `writer.custom({ type: 'data-agent-step', ... })`; return rich JSON in `outputSchema` but a compact text summary via `toModelOutput`. Treat progress events as transient (issues #9874/#12985).
+- Register both tools on the travel agent.
+
+**Files:** `backend/src/agent/tools/get-weather-forecast.tool.ts`, `backend/src/agent/tools/convert-currency.tool.ts`, `backend/src/agent/tools/index.ts`.
+
+**Settles for later stages:** the native-tool baseline (control group) for the MCP comparison; the progress-event and `toModelOutput` conventions.
+
+**DoD:**
+- [ ] Both tools have Zod input/output schemas; output validated at runtime.
+- [ ] Weather tool returns a real forecast for a known coordinate; currency tool converts correctly and reports the effective rate date, including a weekend fallback case.
+- [ ] `toModelOutput` returns a compact summary while the full payload is available to the UI stream.
+- [ ] Progress events are emitted (observed in the stream) but the app never depends on them for durable state.
+- [ ] Unit tests with mocked HTTP for both tools (happy path + API error + weekend/holiday fallback).
+
+### Stage 6 — Scope guardrail: system prompt + classifier input processor + fixed refusals
+**Goal:** The three-layer domain restriction, with the cheap-model classifier as a tripwire input processor and fixed refusals.
+
+**Tasks:**
+- Write the system prompt: define the agent as a travel planner; enumerate in-scope topics (destinations, itineraries, weather during trips, currency, user preferences, saved trips, greetings/small-talk, and questions about the app's own capabilities which the agent answers itself); forbid inventing features; describe only actual capabilities.
+- Implement the classifier input processor: `processInput` builds a small prompt from the current message + last 2–3 messages, calls the lite model, and classifies `in_scope | out_of_scope | ambiguous`. On `out_of_scope`, call `abort('out_of_scope', { metadata: { category: 'scope' } })` so the main model never runs. `ambiguous` and `in_scope` pass through.
+- Handle the tripwire in the chat service: detect the `tripwire` chunk (stream) / `result.tripwire` (generate) and stream one of 2–3 fixed, pre-written redirect variants — never model-generated.
+- Add unit tests over a small labelled example set; document the future eval set (~30 queries: 15 in-scope, 10 out-of-scope, 5 borderline) for the thesis analysis chapter.
+
+**Files:** `backend/src/agent/guardrails/scope-classifier.processor.ts`, `backend/src/agent/guardrails/refusals.ts`, `backend/src/agent/agents/travel.agent.ts` (register processor + system prompt), `backend/test/guardrails/scope-classifier.spec.ts`.
+
+**Settles for later stages:** the guardrail measurement harness the thesis will extend; the abort→fixed-refusal streaming pattern.
+
+**DoD:**
+- [ ] System prompt truthfully describes capabilities and answers "what can you do?" without inventing features (asserted test).
+- [ ] Classifier runs BEFORE the main model; an out-of-scope message aborts with zero main-model tokens spent (verified via trace/token count).
+- [ ] Out-of-scope responses are one of the fixed variants, never model-generated.
+- [ ] Follow-ups ("what about day 2?") classify correctly using recent context.
+- [ ] Classifier unit tests over the labelled set pass; eval-set plan documented.
+
+### Stage 7 — Hardening: rate limiting, abort, tracing, docs, exports
+**Goal:** Production-readiness for a free-tier deployment and thesis reproducibility.
+
+**Tasks:**
+- Chat rate limiting stricter than global (each turn fans out into classifier + main model + title calls on a free-tier quota that can be as low as 10 RPM / 250 RPD for Flash). Configure via `MastraModule` `rateLimitOptions` and/or a Nest `@Throttle` on the chat route. Add a quota-exhaustion warning path (map provider 429 / `RESOURCE_EXHAUSTED` to the error envelope).
+- Confirm abort handling end-to-end (client disconnect + explicit stop).
+- Enable minimal tracing: `new Observability({ configs: { default: { serviceName: 'itinera-agent', exporters: [new DefaultExporter()] } } })` persisting to Postgres; confirm spans for agent run, LLM call, tool call, and tripwire.
+- Reconcile docs: `docs/04-api-contract.md` (new endpoints), `docs/02-tech-stack.md` (version pins), `CLAUDE.md §4` (agent conventions). Regenerate and commit `openapi.json`; export a Postman collection.
+
+**Files:** `backend/src/agent/*` (rate-limit config), `backend/src/config/*`, `docs/04-api-contract.md`, `docs/02-tech-stack.md`, `CLAUDE.md`, `backend/openapi.json`, `backend/postman/*`.
+
+**Settles for later stages:** the observability baseline the thesis uses for the native-vs-MCP comparison, and the quota-safety posture.
+
+**DoD:**
+- [ ] Chat endpoint rate limit is stricter than global and returns the error envelope on breach.
+- [ ] Provider quota errors surface as a clean, typed error (not a 500).
+- [ ] Traces for agent/LLM/tool/tripwire persist to Postgres and are queryable.
+- [ ] `openapi.json` regenerated and committed; Postman collection exported; `04-api-contract.md`, `02-tech-stack.md`, `CLAUDE.md §4` updated.
+- [ ] Full suite green (existing 131 + new agent tests).
+
+---
+
+## 7. Risks & mitigations
+
+| Risk | Impact | Likelihood | Mitigation |
+|---|---|---|---|
+| Free-tier quota exhaustion (Gemini) — as low as 10 RPM / 250 RPD for Flash; a single turn = classifier + main + title calls | Chat fails under light load | High | Cheap Flash-Lite (15–30 RPM) for classifier/titles; stricter chat rate limit sized to the lower bound; abort out-of-scope before main model; fallback chain via `AGENT_MODEL_FALLBACK` + OpenRouter; map 429/`RESOURCE_EXHAUSTED` to a clean error. |
+| Mastra API drift (fast-moving 1.x) | Compile/runtime breakage on upgrade | High | Pin exact versions + lockfile; isolate Mastra behind our own `agent/` service layer; verify method names against installed types, not blog posts. |
+| Catch-all controller intercepts REST routes | `/api/v1` routes 404 | Medium | Import `MastraModule` last; dedicated `/api/agent` prefix; regression e2e test asserting both route trees resolve. |
+| AI SDK version mismatch (v5/v6/v7) | Stream format/type errors | Medium | Pin `ai@^6` (Mastra tracks the v6 contract); set `chatRoute` `version` explicitly; conversion via `@mastra/ai-sdk/ui`. |
+| Custom data-parts lost/not persisted (#9874, #12985) | UI progress/structured parts disappear on reload | Medium | Treat data parts as transient; DB is the source of truth for structured outputs (phase-3 `trips`); assert this in design and tests. |
+| Supply-chain (`easy-day-js`, Sapphire Sleet, June 17 2026) | Compromised dependency (dropper + C2 + second-stage payload) | Low (now, if pinned) | Pin clean current versions; commit lockfile; CI audit that `easy-day-js` is absent; only install `@mastra` versions published after remediation. |
+| Frankfurter weekend/holiday gaps (ECB publishes working days only, ~16:00 CET) | Missing rate on non-business days | Medium | Nearest-prior-business-day fallback; surface effective date; unit test. |
+
+## 8. Thesis relevance
+
+| Thesis chapter / theme | Stage(s) | What it provides |
+|---|---|---|
+| The agent loop | 2, 5 | A working stream→tool-call→result loop with progress events and observable spans. |
+| Memory & multi-session state | 2, 3 | Thread-per-conversation over Mastra Memory; resource-scoped isolation as a measurable design. |
+| Guardrails as a measurable result | 6 | Classifier accuracy over the labelled/eval set; token cost avoided by aborting out-of-scope before the main model. |
+| Native tools as a control group | 5 | Baseline latency/overhead for native tools, to be compared against MCP tools in phase 3+. |
+| Security boundaries vs product boundaries | 1, 4, 6 | Explicit separation: identity (JWT→`resourceId`) and approval (phase 3) are security; scope is UX. |
+| Observability / reproducibility | 7 | Persisted traces for quantitative analysis. |
+
+## 9. Out of scope for phase 2
+
+- MCP servers and clients (`@mastra/mcp`, `@modelcontextprotocol/sdk` — stay on MCP spec 2025-11-25 / `^1.x`) — phase 3.
+- `update_preferences` tool with human approval / elicitation — phase 3.
+- pgvector semantic memory / semantic recall — later.
+- `trips` table and `TripsModule` (durable structured outputs) — phase 3.
+- Frontend (`@ai-sdk/react` `useChat` UI) — phase 4.
+- Travel-supply simulation — later phase.
+
+> **Phase-3 non-corner note:** because threads are Mastra-native, identity flows through `RequestContext` reserved keys, tools already separate model-vs-UI payloads via `toModelOutput`, and structured state is destined for a DB (`trips`) rather than the transcript, adding MCP tools and the approval-gated `update_preferences` tool in phase 3 requires no rework of the phase-2 contracts. The `requireApproval` / tool-suspend (`suspend()` + `suspendSchema`) mechanism exists in `createTool` today and is intentionally unused in phase 2.
+
+## 10. Definition of Done (phase-level)
+
+- [ ] All stage DoDs met.
+- [ ] Authenticated multi-session streaming chat works end-to-end with memory, tools, preferences, and the scope guardrail.
+- [ ] No application `chats` table; Drizzle never touches `mastra_*` tables.
+- [ ] `userId` is only ever derived from the verified JWT.
+- [ ] Docs, `openapi.json`, and Postman collection reconciled and committed.
+- [ ] Full test suite green.
