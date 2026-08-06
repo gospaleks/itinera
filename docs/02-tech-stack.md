@@ -28,7 +28,7 @@
 | Rate limiting | `@nestjs/throttler` | Custom middleware | First-party, per-route configuration |
 | Agent framework | Mastra 1.x, mounted by first-party controllers | Bare AI SDK, LangGraph.js | Ships an MCP client *and* server, approval primitives, memory, tracing. The first-party NestJS adapter was evaluated and rejected — `docs/adr/0002` |
 | MCP | Spec **2025-11-25**, `@modelcontextprotocol/sdk` **^1.x** | Spec 2026-07-28, SDK v2 | v2 SDK is prerelease; Mastra and Mapbox do not negotiate the new revision yet |
-| Frontend | Vite + React 19 + Tailwind v4 + shadcn/ui + AI Elements | Next.js | The backend is NestJS; Next.js would add a second server for nothing |
+| Frontend | Vite + React 19 + Tailwind v4 + shadcn/ui + AI Elements | Next.js | The backend is NestJS; Next.js would add a second server for nothing. Scaffolding command in §6 — **not run yet** |
 | Orchestration | Docker Compose | Kubernetes, cloud | Local, reproducible, sufficient for a defence |
 
 ---
@@ -429,3 +429,24 @@ is to document what remains rather than to game the scanner:
 | `@types/nodemailer` tracks the v8 line while the runtime is v9 | An unparameterised `Transporter` field defaults its generic to `any`, so `sendMail` results silently become `any` and defeat the strict lint rules | Declare `Transporter<SMTPTransport.SentMessageInfo>` and type the options object as `SMTPTransport.Options`. Do **not** pass a generic to `createTransport` — that selects an overload whose options type no longer accepts `host` |
 | An `overrides` entry that npm silently ignores | The old version keeps resolving. Neither `npm install` nor `npm install --package-lock-only` reconsiders a nested `node_modules/<pkg>/node_modules/<dep>` path that is already written into `package-lock.json`; it is treated as settled. A clean resolution of the *same* `package.json` applies the override correctly, which is how the difference was proved | Delete those lockfile entries — and the directory under `node_modules/` — then reinstall. Encountered while adding the `esbuild` override in §4.1 |
 | Jest's 5-second default timeout on e2e specs | The first run opens the first database connection and the first SMTP connection inside one test window and loses the race; every warm run afterwards passes, so it reads as flakiness | `testTimeout: 30000` in `test/jest-e2e.json`. The e2e suite talks to the real containers, so `docker compose up -d` is a precondition for `npm run test:e2e` |
+
+---
+
+## 6. Frontend scaffolding — phase 4, not run yet
+
+`frontend/` is deliberately empty until phase 4 (`CLAUDE.md` §4). When it begins,
+the stack in §1 is created with:
+
+```bash
+npx shadcn@latest init --preset b1Z6BvbGa --template vite --pointer
+```
+
+Recorded verbatim because the preset id is opaque: it identifies a specific
+shadcn configuration the repository owner chose, and nothing in this repository
+would let it be reconstructed. "Initialise shadcn with our preset" is not a
+recoverable instruction.
+
+The two frontend agent skills that pair with this — `frontend-design` and
+`shadcn` — are listed in [`07-agent-skills.md`](07-agent-skills.md) §5, and are
+installed in the same phase for the same reason: generic advice is worth nothing
+until there is code to apply it to.
