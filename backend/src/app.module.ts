@@ -5,6 +5,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import { ZodSerializerInterceptor, ZodValidationPipe } from 'nestjs-zod';
 
+import { AgentModule } from './agent';
 import { AllExceptionsFilter } from './common';
 import { AppConfigModule, THROTTLERS, loadConfiguration } from './config';
 import { buildLoggerOptions } from './config/logger.config';
@@ -34,12 +35,7 @@ import { UsersModule } from './modules/users';
     HealthModule,
     UsersModule,
     AuthModule,
-
-    // ─────────────────────────────────────────────────────────────────
-    // MastraModule (phase 2) MUST be imported LAST and mounted under its
-    // own prefix. It registers a catch-all controller that will otherwise
-    // swallow every route declared above it. CLAUDE.md hard rule 3.
-    // ─────────────────────────────────────────────────────────────────
+    AgentModule,
   ],
   providers: [
     // Global guards run in registration order, and this order is deliberate: an

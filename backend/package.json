@@ -34,7 +34,6 @@
     "@mastra/ai-sdk": "1.7.2",
     "@mastra/core": "1.57.0",
     "@mastra/memory": "1.26.0",
-    "@mastra/nestjs": "0.2.14",
     "@mastra/observability": "1.16.5",
     "@mastra/pg": "1.19.0",
     "@nestjs/common": "^11.0.1",

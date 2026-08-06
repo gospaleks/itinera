@@ -6,14 +6,17 @@
  * `_comment` in a JSON config prints a validation warning on every run, and
  * these settings need explaining more than they need to be terse.
  */
+const esmInterop = require('./jest.esm-interop');
+
 module.exports = {
-  moduleFileExtensions: ['js', 'json', 'ts'],
+  // Module resolution and transform are shared with the e2e configuration:
+  // both suites import Mastra, and the settings that make that work are
+  // explained once, in jest.esm-interop.js.
+  ...esmInterop,
+
   rootDir: 'src',
   testEnvironment: 'node',
   testRegex: '.*\\.spec\\.ts$',
-  transform: {
-    '^.+\\.(t|j)s$': 'ts-jest',
-  },
   collectCoverageFrom: ['**/*.(t|j)s'],
   coverageDirectory: '../coverage',
 

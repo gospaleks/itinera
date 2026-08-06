@@ -4,14 +4,16 @@ import { ConfigService } from '@nestjs/config';
 
 import { loadConfiguration, type AppConfiguration } from '../config';
 import { createObservability } from './config/observability.config';
-import { createMastraStorage } from './config/storage.config';
+import {
+  createMastraStorage,
+  resolveMastraStorageUrl,
+} from './config/storage.config';
 
 /**
  * Injection token for the application's single Mastra instance.
  *
- * Named MASTRA_INSTANCE, not MASTRA: `@mastra/nestjs` exports its own `MASTRA`
- * token once `MastraModule` is registered (stage 1), and two identically named
- * tokens for the same object would be a debugging trap.
+ * Named for the instance rather than the library, so it does not read as an
+ * alias of the `Mastra` class imported alongside it in the same files.
  */
 export const MASTRA_INSTANCE = Symbol('MASTRA_INSTANCE');
 
@@ -20,13 +22,14 @@ export const MASTRA_INSTANCE = Symbol('MASTRA_INSTANCE');
  * persisted tracing. Agents register here as later stages add them (the
  * travel agent arrives in stage 2).
  *
- * Exported as a plain function so the table-bootstrap check and tests can
- * construct an instance without NestJS. The HTTP mount (`MastraModule`,
- * `/api/agent`, identity injection) is stage 1 and does not exist yet.
+ * Exported as a plain function so a script or a test can construct an instance
+ * without NestJS. `AgentModule` owns its lifecycle; the HTTP surface is our own
+ * controllers under `/api/v1/agent`, never a mounted framework router
+ * (docs/adr/0002-first-party-agent-http-surface.md).
  */
 export function createMastra(config: AppConfiguration): Mastra {
   return new Mastra({
-    storage: createMastraStorage(config),
+    storage: createMastraStorage(resolveMastraStorageUrl(config)),
     observability: createObservability(),
   });
 }

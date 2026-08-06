@@ -2,7 +2,7 @@
 
 > **Document:** `docs/plans/02-agent-core.md`
 > **Project:** Itinera — agentic AI travel-planning web application (bachelor's thesis)
-> **Status:** In progress — stage 0 complete
+> **Status:** In progress — stages 0 and 1 complete
 > **Author:** Lead engineer
 > **Last updated:** 2026-08-06
 
@@ -24,7 +24,7 @@ Phase 2 turns Itinera from "an authenticated REST backend" into "an authenticate
 
 **Phase 2 delivers:**
 1. A Mastra instance bootstrapped inside NestJS with a PostgresStore backing threads, messages and traces in the same PostgreSQL database.
-2. `MastraModule` mounted under `/api/agent`, imported LAST, with NestJS-native auth (JWT) and `resourceId = userId` injection.
+2. An agent HTTP surface under `/api/v1/agent` with NestJS-native auth (JWT) and `resourceId = userId` injection. **Delivered by first-party controllers, not `MastraModule`** — see the departure note in stage 1 and `docs/adr/0002`.
 3. A streaming chat endpoint (authenticated POST, Bearer, AI SDK-compatible stream).
 4. Multi-session chat over Mastra Memory threads (no application-owned chats table) with thin REST endpoints for list/create/rename/delete/history, all enforcing ownership.
 5. A closed, versioned Zod preferences schema owned by `UsersModule`, plus profile injection into the agent context.
@@ -66,7 +66,7 @@ The following were verified against current Mastra documentation and npm. Where 
 - **`createTool` signature is `(inputData, context)`** in v1. **[API DRIFT]** 0.x used `execute: async ({ context }) => …`. `context` exposes `requestContext`, `abortSignal`, `writer` (for `writer.custom(...)`), and observability helpers. `toModelOutput(output)` returns `{ type: 'text' | 'json', value }` to give the model a compact view while the UI receives the full `outputSchema` payload. v1 validates tool output against `outputSchema` at runtime (return types now include `ValidationError`, so narrow before accessing output).
 - **Input processors** implement `processInput({ messages, systemMessages, abort, messageList, requestContext, tracingContext })`. `abort(reason, { metadata? })` throws a `TripWire`; on `stream()` Mastra emits a `tripwire` chunk, and on `generate()` the result carries `result.tripwire` with `finishReason === 'other'`. Input processors run **after** memory loads history, so the classifier can read recent messages via `messages`/`messageList`. (Text lives in `message.content.parts`, filtered by `part.type === 'text'`.)
 - **Memory thread API (v1):** on the `Memory` instance (`await agent.getMemory()`): `createThread({ resourceId, title?, metadata?, threadId? })`, `listThreads({ filter: { resourceId }, page, perPage })` (`perPage: false` returns all), `getThreadById({ threadId })`, `recall({ threadId, resourceId?, page?, perPage? })` (returns `{ messages: MastraDBMessage[] }`). **[API DRIFT]** `getThreadsByResourceId()` → `listThreads()` (paginated); `query()`/`getMessages()` → `recall()`; the `format` param was removed; `MastraMessageV2` type → `MastraDBMessage`. Thread rename/delete are canonically done on the **memory store**: `const memoryStore = await storage.getStore('memory')` then `updateThread({ id, title, metadata })`, `deleteThread({ threadId })`, and `listMessages({ threadId, page, perPage })`. Note: `Memory.deleteThread({ threadId })` also exists (confirmed via changelog) but is lightly documented; use the memory store for rename/delete as the canonical path with a defence-in-depth ownership check in our service.
-- **Reserved context keys:** `MASTRA_RESOURCE_ID_KEY` and `MASTRA_THREAD_ID_KEY` (from `@mastra/core/request-context`) take precedence over client-provided values; the server validates ownership and returns **403** on cross-user access. The easiest wiring is the auth config `mapUserToResourceId: user => user.id`, which sets `MASTRA_RESOURCE_ID_KEY` after authentication.
+- **Reserved context keys:** `MASTRA_RESOURCE_ID_KEY` and `MASTRA_THREAD_ID_KEY` (from `@mastra/core/request-context`) take precedence over client-provided values; the server validates ownership and returns **403** on cross-user access. The documented wiring is the auth config `mapUserToResourceId: user => user.id`. **[API DRIFT — verified false for the NestJS adapter]** that callback is implemented in `@mastra/server`'s `coreAuthMiddleware`, which `@mastra/nestjs@0.2.14` never calls; configuring it there fails silently. This project sets the key itself, in `createAgentRequestContext` — stage 1 and `docs/adr/0002`.
 - **`@mastra/nestjs` `MastraModule.register({ mastra, prefix, auth, rateLimitOptions, shutdownOptions, streamOptions, tracingOptions, contextOptions, customRouteAuthConfig })`** and `registerAsync({ imports, useFactory, inject })`. It registers a catch-all `@All('*')` controller, so it MUST be imported last or under a dedicated prefix. `auth` defaults to `{ enabled: false }` (most NestJS apps use their own guards). `rateLimitOptions` supports `{ enabled, defaultLimit, windowMs, generateLimit }`. Access Mastra via the `MASTRA` token or `MastraService`. Health routes (`/health`, `/ready`, `/info`) stay unprefixed. Express-only: `MastraModule` fails fast on Fastify.
 - **`@mastra/ai-sdk` `chatRoute({ path, agent, version })`** — `version` defaults to `'v5'`; pass `'v6'` when typed against AI SDK v6. `chatRoute()` forwards the request `AbortSignal` to `agent.stream()`, so client disconnect aborts generation. `toAISdkV5Messages()` / `toAISdkMessages()` (from `@mastra/ai-sdk/ui`) convert stored Mastra messages for `useChat` history. Standalone handlers (`handleChatStream`) return a `ReadableStream` you can wrap with `createUIMessageStreamResponse`.
 - **Known data-parts issues:** `writer.custom(...)` events can be wrapped in a `tool-output` chunk and dropped by `toAISdkFormat` (#9874), and custom data parts are not persisted when history is reloaded (#12985). **Design consequence:** never rely on custom data parts for durable state — the database is the source of truth; progress events are transient UI signals only.
@@ -86,7 +86,7 @@ Each stage lists goal, tasks, files, "what it settles for later stages", and a D
 **Goal:** Install and pin Mastra, extend config, and construct a standalone Mastra instance backed by PostgresStore — without wiring it into HTTP yet.
 
 **Tasks:**
-- Add and pin dependencies: `@mastra/core`, `@mastra/memory`, `@mastra/pg`, `@mastra/ai-sdk`, `@mastra/nestjs`, `@mastra/observability`, and `ai@6` — exact versions re-verified at install; the pins now live in `docs/02-tech-stack.md` §2.2. Commit the lockfile; verify `easy-day-js` is absent.
+- Add and pin dependencies: `@mastra/core`, `@mastra/memory`, `@mastra/pg`, `@mastra/ai-sdk`, `@mastra/observability`, and `ai@6` — exact versions re-verified at install; the pins now live in `docs/02-tech-stack.md` §2.2. Commit the lockfile; verify `easy-day-js` is absent. (`@mastra/nestjs` was installed here too, and removed again in stage 1 — `docs/adr/0002`.)
 - Extend `env.schema.ts`: `AGENT_MODEL`, `AGENT_MODEL_LITE`, optional `AGENT_MODEL_FALLBACK`, `GOOGLE_GENERATIVE_AI_API_KEY`, optional `OPENROUTER_API_KEY`, and an agent-specific DB URL if the Mastra store uses a dedicated connection string. Update `.env.example`.
 - Create `backend/src/agent/mastra.provider.ts` constructing `new Mastra({ storage: new PostgresStore({ connectionString }), agents: {...}, observability })`. Read all config via `loadConfiguration()`.
 - Confirm Mastra auto-creates its tables (`mastra_threads`, `mastra_messages`, `mastra_ai_spans`, etc.) on first init and that Drizzle migrations exclude anything prefixed `mastra_`.
@@ -102,24 +102,42 @@ Each stage lists goal, tasks, files, "what it settles for later stages", and a D
 - [x] A Drizzle migration check/test asserts no migration references `mastra_*` tables (`src/database/__tests__/mastra-boundary.spec.ts`, covering migrations **and** schema sources).
 - [x] Unit test: config loader returns model strings and never reads `process.env` outside `src/config/` (`env.schema.spec.ts` + `process-env-boundary.spec.ts`).
 
-### Stage 1 — Mount MastraModule in NestJS with auth + requestContext wiring
-**Goal:** Expose Mastra over HTTP under `/api/agent`, integrate JWT auth, inject `resourceId = req.user.id`, and prove the catch-all controller does not swallow existing `/api/v1` routes.
+### Stage 1 — Agent module, identity contract, and the first route
+**Goal:** Expose the agent runtime over HTTP under `/api/v1/agent`, with `resourceId` derived from the verified JWT and from nothing else.
 
-**Tasks:**
-- Register `MastraModule` in `AppModule` **last**, with `prefix: '/api/agent'`, `auth: { enabled: false }` (we use our own `JwtAuthGuard`), and `rateLimitOptions` present but conservative.
-- Add server middleware/interceptor that reads the verified `req.user.id` and sets `requestContext.set(MASTRA_RESOURCE_ID_KEY, req.user.id)` — never from the request body. Prefer `mapUserToResourceId` if the NestJS adapter surfaces it; otherwise set the reserved key in middleware.
-- Verify Express 5 wildcard syntax: named wildcards (`/*splat`) where a wildcard is authored by us.
-- Add an integration test hitting an existing `/api/v1/...` route AND an `/api/agent/...` route to prove no route interception.
+> **Departure from this plan, recorded in [`docs/adr/0002-first-party-agent-http-surface.md`](../adr/0002-first-party-agent-http-surface.md).**
+> Stage 1 was written around `@mastra/nestjs`. Reading the installed 0.2.14
+> showed it cannot deliver the stage's own goal: its `prefix` option mounts
+> nothing (`@Controller()` + `@All('*')` registers at the application's global
+> prefix), and the bundle contains **zero** occurrences of
+> `mapUserToResourceId`, `coreAuthMiddleware` or `MASTRA_RESOURCE_ID_KEY` — so
+> the §5 bullet below, which calls `mapUserToResourceId` "the easiest wiring",
+> is true of Mastra in general and false of this adapter in particular. That is
+> the trap: configuring it as documented fails silently. The adapter also
+> exposes ~30 route groups including `POST /workspaces/:id/fs/write`. It was
+> removed; the agent surface is first-party controllers.
+>
+> A second item could not have worked either: the planned
+> `request-context.middleware.ts`. NestJS runs middleware **before** guards, so
+> `req.user` does not exist yet — the middleware would have read `undefined`, or
+> worse, reached for the body. The identity layer is a pure function called from
+> the controller instead.
 
-**Files:** `backend/src/app.module.ts`, `backend/src/agent/agent.module.ts`, `backend/src/agent/request-context.middleware.ts`.
+**What was built:**
+- `backend/src/agent/request-context.ts` — `createAgentRequestContext(user)` builds a `RequestContext` with `MASTRA_RESOURCE_ID_KEY` from a JWT-verified `RequestUser`; `resourceIdFrom(context)` reads it back. A pure function, not a REQUEST-scoped provider: request scope propagates through DI, and `MASTRA_INSTANCE` picking it up transitively would build a `Mastra`, a `PostgresStore` and a pool per HTTP request.
+- `backend/src/agent/agent.module.ts` — controller and providers, plus the lifecycle: `onApplicationBootstrap` initialises the store, `onApplicationShutdown` calls `mastra.shutdown()` (alone — it closes the store and the exporters itself).
+- `backend/src/agent/agent.service.ts`, `agent.controller.ts`, `dto/agent-status.dto.ts` — `GET /api/v1/agent/status`, documented in `docs/04-api-contract.md` §6.1.
+- `backend/src/scripts/migrate.ts` — also creates Mastra's tables, for the reason in the DoD below.
+- `backend/jest.esm-interop.js` — shared Jest settings for Mastra's ESM-only transitive dependencies.
 
-**Settles for later stages:** the identity injection contract (`userId` from JWT → `MASTRA_RESOURCE_ID_KEY`), the mount prefix, and import order.
+**Settles for later stages:** the identity contract (JWT → `createAgentRequestContext` → `MASTRA_RESOURCE_ID_KEY` → tools), the `/api/v1/agent` prefix, and the rule that services take a `RequestContext` rather than a `userId`.
 
 **DoD:**
-- [ ] `MastraModule` imported last; `/api/v1/health` and other REST routes still resolve (regression e2e test green).
-- [ ] `MASTRA_RESOURCE_ID_KEY` is set from `req.user.id` on every agent request; unit test asserts a spoofed body `resourceId`/`userId` is ignored.
-- [ ] Unauthenticated request to an agent route returns 401 via the global guard.
-- [ ] Graceful-shutdown option configured; in-flight request tracking verified in a smoke test.
+- [x] `/api/v1/health/live`, `/api/v1/users/me` and the auth routes still resolve, and an unknown path still answers the standard `NOT_FOUND` envelope (regression e2e green). Nearly vacuous without a catch-all, which is the point.
+- [x] `MASTRA_RESOURCE_ID_KEY` comes from `req.user.id`; an e2e test plants another user's id in **both** the query and the body and asserts the response is unchanged, and the response schema strips the spoofed field rather than echoing it.
+- [x] Unauthenticated request to an agent route returns 401 via the global guard.
+- [x] Graceful shutdown verified: `app.close()` reaches `onApplicationShutdown`, and the suite exits without open handles. In-flight request draining is NestJS's own — it closes the HTTP server between `onModuleDestroy` and `onApplicationShutdown` — rather than the adapter's `shutdownOptions`.
+- [x] Cold-start cost measured and fixed: with an empty `itinera_test`, lazy store init put ~36 tables of DDL inside a test window and the suite took **152.9 s with 7 failures**. Creating them in `db:migrate:test` (8 s, once) brings the same cold run to **14.7 s, 60/60 green**; the warm baseline before this stage was 10.8 s.
 
 ### Stage 2 — Minimal streaming "hello agent" end-to-end with memory threads
 **Goal:** One travel agent, memory-enabled, reachable through an authenticated streaming endpoint; a message persists to a thread and streams back in AI SDK-compatible format.
@@ -222,7 +240,7 @@ Each stage lists goal, tasks, files, "what it settles for later stages", and a D
 **Goal:** Production-readiness for a free-tier deployment and thesis reproducibility.
 
 **Tasks:**
-- Chat rate limiting stricter than global (each turn fans out into classifier + main model + title calls on a free-tier quota that can be as low as 10 RPM / 250 RPD for Flash). Configure via `MastraModule` `rateLimitOptions` and/or a Nest `@Throttle` on the chat route. Add a quota-exhaustion warning path (map provider 429 / `RESOURCE_EXHAUSTED` to the error envelope).
+- Chat rate limiting stricter than global (each turn fans out into classifier + main model + title calls on a free-tier quota that can be as low as 10 RPM / 250 RPD for Flash). A Nest `@Throttle` on the chat route, with the limit as a typed constant in `src/config/throttle.constants.ts` like every other one — the `MastraModule` `rateLimitOptions` path named in the original draft does not exist here (stage 1 departure). Add a quota-exhaustion warning path (map provider 429 / `RESOURCE_EXHAUSTED` to the error envelope).
 - Confirm abort handling end-to-end (client disconnect + explicit stop).
 - Enable minimal tracing: `new Observability({ configs: { default: { serviceName: 'itinera-agent', exporters: [new DefaultExporter()] } } })` persisting to Postgres; confirm spans for agent run, LLM call, tool call, and tripwire.
 - Reconcile docs: `docs/04-api-contract.md` (new endpoints), `docs/02-tech-stack.md` (version pins), `CLAUDE.md §4` (agent conventions). Regenerate and commit `openapi.json`; export a Postman collection.
@@ -246,7 +264,7 @@ Each stage lists goal, tasks, files, "what it settles for later stages", and a D
 |---|---|---|---|
 | Free-tier quota exhaustion (Gemini) — as low as 10 RPM / 250 RPD for Flash; a single turn = classifier + main + title calls | Chat fails under light load | High | Cheap Flash-Lite (15–30 RPM) for classifier/titles; stricter chat rate limit sized to the lower bound; abort out-of-scope before main model; fallback chain via `AGENT_MODEL_FALLBACK` + OpenRouter; map 429/`RESOURCE_EXHAUSTED` to a clean error. |
 | Mastra API drift (fast-moving 1.x) | Compile/runtime breakage on upgrade | High | Pin exact versions + lockfile; isolate Mastra behind our own `agent/` service layer; verify method names against installed types, not blog posts. |
-| Catch-all controller intercepts REST routes | `/api/v1` routes 404 | Medium | Import `MastraModule` last; dedicated `/api/agent` prefix; regression e2e test asserting both route trees resolve. |
+| ~~Catch-all controller intercepts REST routes~~ | ~~`/api/v1` routes 404~~ | **Eliminated** | No catch-all is mounted: the agent surface is first-party controllers (`docs/adr/0002`). The regression e2e test was written anyway, since the risk was real for as long as the mount was planned. |
 | AI SDK version mismatch (v5/v6/v7) | Stream format/type errors | Medium | Pin `ai@^6` (Mastra tracks the v6 contract); set `chatRoute` `version` explicitly; conversion via `@mastra/ai-sdk/ui`. |
 | Custom data-parts lost/not persisted (#9874, #12985) | UI progress/structured parts disappear on reload | Medium | Treat data parts as transient; DB is the source of truth for structured outputs (phase-3 `trips`); assert this in design and tests. |
 | Supply-chain (`easy-day-js`, Sapphire Sleet, June 17 2026) | Compromised dependency (dropper + C2 + second-stage payload) | Low (now, if pinned) | Pin clean current versions; commit lockfile; CI audit that `easy-day-js` is absent; only install `@mastra` versions published after remediation. |

@@ -36,8 +36,8 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 | `npm test` | Unit tests |
 | `npm run test:e2e` | End-to-end tests |
 | `npm run db:generate` | Generate a migration from schema changes |
-| `npm run db:migrate` | Apply migrations |
-| `npm run db:migrate:test` | Apply them to `DATABASE_URL_TEST` |
+| `npm run db:migrate` | Apply migrations, then create Mastra's own tables |
+| `npm run db:migrate:test` | The same, against `DATABASE_URL_TEST` |
 | `npm run db:seed` | Two development accounts, one verified and one not |
 | `npm run db:studio` | Browse the data |
 | `npm run mail:preview -- you@example.com` | Render every email template into Mailpit |
@@ -55,6 +55,17 @@ and single-use token enforcement are properties of the SQL, so nothing is mocked
 Expect the first run after `docker compose up -d` to be far slower than the ones
 after it; that is what the 30-second `testTimeout` in both Jest configurations is
 for.
+
+**Run `db:migrate:test` before the e2e suite on a fresh database.** It is not
+only Drizzle's migrations: it also creates the ~36 tables Mastra owns. Left to
+the application, that happens lazily inside the first test that boots an app,
+which is slow enough to blow the timeout and fail unrelated specs. Measured on
+an empty `itinera_test`: 152.9 s with 7 failures, against 14.7 s and a green
+suite when the migration step created them first.
+
+Both Jest configurations share [`jest.esm-interop.js`](jest.esm-interop.js),
+which is what lets them import Mastra at all — its CommonJS bundle requires
+several ESM-only packages that Node 24 handles and Jest does not.
 
 ## Configuration
 
@@ -144,7 +155,7 @@ in the file's own header comment.
 
 | URL | |
 |---|---|
-| <http://localhost:3000/api/v1> | API |
+| <http://localhost:3000/api/v1> | API — `auth`, `users`, `health`, `agent` |
 | <http://localhost:3000/api/docs> | Swagger UI |
 | <http://localhost:3000/api/docs-json> | OpenAPI document |
 | <http://localhost:8025> | Mailpit, captured email |

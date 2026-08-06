@@ -26,8 +26,7 @@
 │  /api/v1/users     UsersModule     profile of the signed-in user     │
 │  /api/v1/health    HealthModule    liveness / readiness              │
 │  /api/v1/trips     TripsModule     saved itineraries       (phase 3+)│
-│  /api/agent/*      MastraModule    agent + streaming chat  (phase 2+)│
-│                    ── imported LAST, catch-all controller ──         │
+│  /api/v1/agent     AgentModule     agent + streaming chat   (phase 2)│
 │                                                                      │
 │  Cross-cutting: global JwtAuthGuard · Zod validation · Swagger ·     │
 │                 throttling · structured logging · exception filters  │
@@ -51,8 +50,10 @@
 ```
 
 The backend is a **single deployable process**. The agent is not a separate
-service: Mastra is mounted inside NestJS through `@mastra/nestjs`, so
-authentication, logging, and configuration are shared rather than duplicated.
+service: the Mastra runtime is constructed inside NestJS and reached through the
+application's own controllers, so authentication, logging, and configuration are
+shared rather than duplicated. Mastra's own HTTP adapter is deliberately not
+mounted — [`adr/0002`](adr/0002-first-party-agent-http-surface.md).
 
 ---
 
@@ -120,7 +121,7 @@ Rules that follow:
 backend/
 ├─ src/
 │  ├─ main.ts                     # bootstrap: logger, helmet, CORS, Swagger, listen
-│  ├─ app.module.ts               # composition root — MastraModule imported LAST
+│  ├─ app.module.ts               # composition root — global guards, pipe, filter
 │  ├─ app.setup.ts                # routing conventions shared with the export script
 │  ├─ swagger.ts                  # the single DocumentBuilder configuration
 │  │
@@ -165,10 +166,17 @@ backend/
 │  │
 │  ├─ scripts/
 │  │  ├─ export-openapi.ts        # writes openapi.json without starting the server
-│  │  ├─ migrate.ts               # applies migrations; --test targets the e2e database
+│  │  ├─ migrate.ts               # migrations + Mastra's own tables; --test targets e2e
 │  │  └─ send-preview-emails.ts   # renders every template into Mailpit
 │  │
-│  ├─ agent/                      # phase 2+ — Mastra instance, agents, native tools
+│  ├─ agent/                      # phase 2 — not a module under modules/, a sibling
+│  │  ├─ agent.module.ts          #   lifecycle: init at boot, shutdown last
+│  │  ├─ agent.controller.ts      #   /api/v1/agent — first-party, see adr/0002
+│  │  ├─ agent.service.ts         #   the entry point into the Mastra runtime
+│  │  ├─ request-context.ts       #   the identity contract — hard rule 4 lives here
+│  │  ├─ mastra.provider.ts       #   MASTRA_INSTANCE, the single Mastra object
+│  │  ├─ config/                  #   storage (PostgresStore) and observability
+│  │  └─ dto/
 │  └─ mcp/                        # phase 3+ — own MCP servers
 │     └─ travel-profile/
 │
@@ -221,6 +229,39 @@ is no HTTP request at all.
 - `MailModule` is a leaf: it depends on nothing but configuration, and everything
   may depend on it.
 - `DatabaseModule` and `ConfigModule` are global.
+- **`AgentModule` owns no table.** Mastra owns everything prefixed `mastra_`
+  and builds it from its own schema; the Drizzle schema never mentions those
+  names, and a spec enforces it
+  (`src/database/__tests__/mastra-boundary.spec.ts`). The module owns the
+  *lifecycle* instead: it initialises the store at boot and shuts Mastra down
+  after the HTTP server closes. It reads application data through
+  `UsersService`, like any other module.
+
+### 3.3 How identity reaches the agent
+
+The agent runs on behalf of a user, and which user is the one thing the model
+must never influence (CLAUDE.md hard rule 4). The path is deliberately short:
+
+```
+Authorization: Bearer …
+   → JwtAuthGuard → JwtStrategy.validate()      signature only, no database (adr/0001)
+   → req.user = { id, email }
+   → @CurrentUser() in AgentController
+   → createAgentRequestContext(user)            src/agent/request-context.ts
+   → RequestContext { MASTRA_RESOURCE_ID_KEY }
+   → AgentService → Mastra                      and, from phase 3, tool execute()
+```
+
+`createAgentRequestContext` accepts a `RequestUser` and nothing else. There is
+no parameter for a request, a body or a `resourceId`, so a client-supplied
+identity is not filtered out — it has nowhere to enter. Everything downstream,
+including the MCP tools of phase 3, reads the caller from the context rather
+than from its own arguments, which keeps the trust boundary in one function.
+
+This is also why no framework router is mounted: Mastra's generic agent and
+memory routes accept `resourceId` as an ordinary request field, and the
+adapter that was supposed to override it does not
+([`adr/0002`](adr/0002-first-party-agent-http-surface.md)).
 
 ---
 
@@ -482,11 +523,15 @@ key index rather than scattering through it, and rows sort by creation time.
 These exist for reasons documented in `02-tech-stack.md`. They are listed here
 because they constrain architecture directly.
 
-1. **NestJS must run on the Express platform.** `@mastra/nestjs` is Express-only
-   and throws at bootstrap under Fastify.
-2. **`MastraModule` registers a catch-all controller.** It must be imported last
-   in `AppModule` and mounted under its own prefix, or it will intercept
-   unrelated routes and return 404s. Verify this the day it is added, not later.
+1. **NestJS must run on the Express platform.** The original reason —
+   `@mastra/nestjs` is Express-only — lapsed when that package was removed
+   (ADR-0002), but every `app.use()` in `main.ts` is Express middleware and the
+   streaming chat endpoint writes to the Express `Response`.
+2. **No framework-supplied router is mounted.** The agent surface is
+   first-party controllers under `/api/v1/agent`. `MastraModule` registers a
+   catch-all `@All('*')` at the global prefix and cannot derive `resourceId`
+   from the authenticated user; see
+   [`adr/0002-first-party-agent-http-surface.md`](adr/0002-first-party-agent-http-surface.md).
 3. **Express 5 changed wildcard syntax.** NestJS 11 runs on Express 5, so a bare
    `*` route throws; named wildcards (`/*splat`) are required.
 4. **MCP stays on specification `2025-11-25` and SDK `1.x`.** The `2026-07-28`

@@ -17,9 +17,13 @@ import type { AppConfiguration } from '../../config';
  * the Drizzle pool would couple two shutdown paths for the price of a few
  * extra connections.
  */
-export function createMastraStorage(config: AppConfiguration): PostgresStore {
-  // Same selection rule as drizzle.provider.ts: under NODE_ENV=test the suite
-  // must reach itinera_test and never the development database.
+/**
+ * Which database the store talks to.
+ *
+ * Same selection rule as `drizzle.provider.ts`: under `NODE_ENV=test` the
+ * suite must reach `itinera_test` and never the development database.
+ */
+export function resolveMastraStorageUrl(config: AppConfiguration): string {
   const connectionString = config.app.isTest
     ? config.database.testUrl
     : config.database.url;
@@ -31,6 +35,15 @@ export function createMastraStorage(config: AppConfiguration): PostgresStore {
     );
   }
 
+  return connectionString;
+}
+
+/**
+ * Takes the connection string rather than the configuration, so the migration
+ * script can create Mastra's tables in a database of its choosing — it targets
+ * `DATABASE_URL_TEST` from a `--test` flag rather than from `NODE_ENV`.
+ */
+export function createMastraStorage(connectionString: string): PostgresStore {
   return new PostgresStore({
     id: 'itinera',
     connectionString,

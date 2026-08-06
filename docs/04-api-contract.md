@@ -6,7 +6,8 @@
 >
 > Update this file in the same change as any endpoint change.
 >
-> Status: Phase 1 (authentication). Later phases append sections.
+> Status: Phase 1 (authentication) complete; phase 2 (agent) in progress —
+> §6 grows as `docs/plans/02-agent-core.md` proceeds.
 
 ---
 
@@ -432,20 +433,52 @@ logged.
 
 ---
 
-## 6. Agent — `/api/agent/*` *(phase 2, not implemented)*
+## 6. Agent — `/api/v1/agent`
 
-Mounted by `MastraModule` under its own prefix. These routes are **not
-discoverable by `@nestjs/swagger`** because the adapter registers a catch-all
-controller, so they are documented here by hand.
+First-party NestJS controllers, not a mounted framework router
+([`docs/adr/0002`](adr/0002-first-party-agent-http-surface.md)). They are
+therefore ordinary routes: versioned like the rest of the API, visible to
+`@nestjs/swagger`, present in `openapi.json` and in the Postman collection, and
+covered by the global guards, the error envelope and the response serialiser.
 
-| Method | Path | Auth | Purpose |
-|---|---|---|---|
-| `POST` | `/api/agent/chat/:agentId` | Bearer | Streamed conversation with the agent |
+| Method | Path | Auth | Rate limit | Purpose |
+|---|---|---|---|---|
+| `GET` | `/agent/status` | Bearer | default | Identity the agent acts under, and the registered agents |
 
-Uses `fetch`-based streaming rather than `EventSource`, so the bearer token
-travels in the `Authorization` header. The `userId` is injected into the Mastra
-request context server-side from the verified token, and is never accepted from
-the request body — a client-supplied `userId` is overwritten, not trusted.
+Streaming chat and thread management arrive in stages 2 and 3 of
+`docs/plans/02-agent-core.md` and will be added here as they land.
+
+**The identity rule, which every route in this section obeys.** The resource id
+the agent acts under is derived from the verified access token by
+`createAgentRequestContext(user)` and from nothing else. A `resourceId` or
+`userId` in a query string or a request body is not overridden — it is never
+read, because the function that builds the context takes only the authenticated
+user. Streaming, when it arrives, uses `fetch` rather than `EventSource` so the
+bearer token stays in the `Authorization` header and out of URLs and logs
+(`docs/01-architecture.md` §5, §3.3).
+
+### 6.1 `GET /agent/status` — Bearer
+
+Reports the identity the agent runtime resolved for the caller, and which
+agents are registered on it.
+
+```jsonc
+// 200 OK — AgentStatusResponseSchema
+{
+  "resourceId": "0199c0de-0000-7000-8000-000000000001",  // the caller's own user id
+  "agents": []      // agent ids; empty until stage 2 registers the travel agent
+}
+```
+
+Errors: `UNAUTHENTICATED`, `RATE_LIMITED`.
+
+Notes: `resourceId` is schema-validated as a UUID, so a value that did not come
+from the users table fails serialisation and answers 500 rather than reaching
+the client — the same mechanism that keeps `password_hash` out of a response
+(`docs/03-backend-conventions.md` §3). The route exists to make the identity
+boundary observable: an e2e spec calls it with one user's token and another
+user's id planted in both the query and the body, and asserts the response is
+unchanged.
 
 ---
 

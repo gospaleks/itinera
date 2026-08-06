@@ -5,14 +5,17 @@
  * they explain — Jest rejects unknown keys, so a `_comment` in a JSON config
  * prints a validation warning on every run.
  */
+const esmInterop = require('../jest.esm-interop');
+
 module.exports = {
-  moduleFileExtensions: ['js', 'json', 'ts'],
+  // Module resolution and transform are shared with the unit configuration:
+  // both suites import Mastra, and the settings that make that work are
+  // explained once, in jest.esm-interop.js.
+  ...esmInterop,
+
   rootDir: '.',
   testEnvironment: 'node',
   testRegex: '.e2e-spec.ts$',
-  transform: {
-    '^.+\\.(t|j)s$': 'ts-jest',
-  },
 
   // These specs talk to the real PostgreSQL and the real Mailpit in docker
   // compose. Jest's 5s default is a cold-start trap: the first run opens the

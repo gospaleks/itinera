@@ -16,7 +16,7 @@
 |---|---|---|---|
 | Runtime | Node.js 24 LTS | Node 22 | 22 moved to maintenance LTS; 24 is active LTS with the longer support window |
 | Language | TypeScript 5.x, `strict` | JavaScript | Type safety is load-bearing across the agent tool contract |
-| Backend framework | NestJS 11 on **Express 5** | Fastify platform | `@mastra/nestjs` is Express-only and fails at bootstrap otherwise |
+| Backend framework | NestJS 11 on **Express 5** | Fastify platform | Every `app.use()` in `main.ts` is Express middleware and the streaming response writes to the Express `Response` |
 | ORM | **Drizzle ORM** + Drizzle Kit | TypeORM | Native PostGIS `geometry` and pgvector support; both are hard requirements |
 | Database | PostgreSQL 18 + PostGIS 3.6 + pgvector 0.8.2 | MongoDB | One engine for relational domain, geospatial queries, vector search, and agent memory |
 | Validation | **Zod** + `nestjs-zod` | `class-validator` DTOs | One schema drives validation, TypeScript types, and OpenAPI; the same schemas describe agent tools later |
@@ -26,7 +26,7 @@
 | Email | **Nodemailer** + typed TypeScript templates | `@nestjs-modules/mailer` + Handlebars | No template files to copy into `dist/`, no template engine dependency, typed props |
 | Email in development | **Mailpit** | Real SMTP, Ethereal | Zero configuration, nothing leaves the machine, web UI to inspect messages |
 | Rate limiting | `@nestjs/throttler` | Custom middleware | First-party, per-route configuration |
-| Agent framework | Mastra 1.x + `@mastra/nestjs` | Bare AI SDK, LangGraph.js | Ships an MCP client *and* server, approval primitives, memory, tracing, plus a first-party NestJS adapter |
+| Agent framework | Mastra 1.x, mounted by first-party controllers | Bare AI SDK, LangGraph.js | Ships an MCP client *and* server, approval primitives, memory, tracing. The first-party NestJS adapter was evaluated and rejected — `docs/adr/0002` |
 | MCP | Spec **2025-11-25**, `@modelcontextprotocol/sdk` **^1.x** | Spec 2026-07-28, SDK v2 | v2 SDK is prerelease; Mastra and Mapbox do not negotiate the new revision yet |
 | Frontend | Vite + React 19 + Tailwind v4 + shadcn/ui + AI Elements | Next.js | The backend is NestJS; Next.js would add a second server for nothing |
 | Orchestration | Docker Compose | Kubernetes, cloud | Local, reproducible, sufficient for a defence |
@@ -114,12 +114,29 @@ potential API change.
 | `@mastra/memory` | 1.26.0 | |
 | `@mastra/pg` | 1.19.0 | `PostgresStore` — threads, messages, traces in the application's PostgreSQL |
 | `@mastra/ai-sdk` | 1.7.2 | AI SDK-compatible streaming |
-| `@mastra/nestjs` | 0.2.14 | Versioned independently of Mastra core — a `0.2.x` line targeting v1 is correct, not stale |
 | `@mastra/observability` | 1.16.5 | `MastraStorageExporter` (the artist formerly known as `DefaultExporter`) |
 | `ai` | 6.0.244 | Mastra 1.x tracks the AI SDK **v6** contract; v7 exists and is deliberately not used (§4 rule 3) |
 
 Still not installed until phase 3: `@mastra/mcp`,
 `@modelcontextprotocol/sdk` (`^1.x` only).
+
+**`@mastra/nestjs` was installed and then removed** in stage 1 of plan 02, and
+must not be reintroduced. Its `prefix` option mounts nothing (the controller is
+`@Controller()` + `@All('*')`, registering at the application's global prefix),
+it never sets `MASTRA_RESOURCE_ID_KEY` from the authenticated user, and its
+catch-all exposes roughly thirty route groups including
+`POST /workspaces/:id/fs/write`. The agent surface is first-party controllers
+under `/api/v1/agent` instead. Full evidence, alternatives and the condition
+that would justify revisiting this are in
+[`docs/adr/0002-first-party-agent-http-surface.md`](adr/0002-first-party-agent-http-surface.md).
+
+**Jest needs help importing Mastra.** `@mastra/core`'s CommonJS bundle requires
+four ESM-only packages. Node 24 resolves those through `require(esm)`, so the
+built application and every script run unmodified; Jest does not, and both
+suites share `backend/jest.esm-interop.js` to bridge it. That file holds the
+package list and how to re-derive it after a Mastra upgrade — do it at each
+upgrade, because a new ESM-only dependency appears as
+`SyntaxError: Unexpected token 'export'` and nothing else.
 
 ---
 
@@ -391,8 +408,10 @@ is to document what remains rather than to game the scanner:
 
 | Trap | Effect | Mitigation |
 |---|---|---|
-| `MastraModule` registers `@All('*')` | Intercepts unrelated routes, returns 404 | Import last in `AppModule`, mount under its own prefix, test the day it is added |
-| Fastify platform | `@mastra/nestjs` throws at bootstrap | Stay on `@nestjs/platform-express`; note it in the README |
+| `MastraModule` registers `@All('*')`, and its `prefix` option does not mount it anywhere | Intercepts unrelated routes; identity cannot be derived from the JWT | Avoided entirely — the agent surface is first-party controllers. `docs/adr/0002` |
+| Fastify platform | Every `app.use()` in `main.ts` and the streaming response write are Express | Stay on `@nestjs/platform-express`; note it in the README |
+| `@mastra/core`'s CommonJS bundle requires ESM-only packages | Jest fails with `SyntaxError: Unexpected token 'export'`; the built application is unaffected, since Node 24 has `require(esm)` | `backend/jest.esm-interop.js`, shared by both Jest configs. Re-derive the package list at each Mastra upgrade |
+| Mastra initialises its storage lazily, on the first call to any store method | Left alone that call is `close()` at teardown, so ~36 tables of DDL run during shutdown — or inside the first test, where it exceeds the timeout | `AgentModule.onApplicationBootstrap` initialises at boot, and `db:migrate` creates the tables ahead of both |
 | Express 5 wildcard syntax | Bare `*` routes throw "Missing parameter name" | Use named wildcards (`/*splat`) |
 | MCP SDK package rename | Silent major-version drift | Depend on `@modelcontextprotocol/sdk` only, pinned `^1.x` |
 | AI SDK v5 versus v6 stream format | Streamed parts silently missing in the UI | Pin one major; match `@mastra/ai-sdk` |

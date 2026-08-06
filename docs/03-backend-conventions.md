@@ -398,9 +398,12 @@ Rules:
   `@ZodResponse` would have given.
 - After changing any endpoint, run `npm run openapi:export` and commit the
   updated `openapi.json`. **This is part of the definition of done.**
-- Routes mounted by `MastraModule` are invisible to `@nestjs/swagger`. Document
-  them by hand in `docs/04-api-contract.md` and, if useful, merge a static
-  OpenAPI fragment during export.
+- **There is no hand-documented route.** The agent endpoints are ordinary
+  NestJS controllers (`docs/adr/0002`), so `@nestjs/swagger` sees them and the
+  rules above apply to them unchanged. The former exemption — routes mounted by
+  `MastraModule` being invisible to Swagger — no longer exists, and with it goes
+  the standing excuse for an endpoint that is in `docs/04-api-contract.md` but
+  not in `openapi.json`.
 
 ---
 

@@ -640,6 +640,48 @@
           }
         }
       ]
+    },
+    {
+      "name": "agent",
+      "item": [
+        {
+          "name": "The agent runtime as the authenticated caller sees it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/agent/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "status"
+              ]
+            },
+            "description": "Reports the identity the agent acts under and the agents registered on the runtime. `resourceId` is derived from the verified access token and from nowhere else: a resourceId or userId sent in the query or the body is ignored, not merged (CLAUDE.md hard rule 4). `agents` is empty until the travel agent is registered."
+          }
+        }
+      ]
     }
   ]
 }

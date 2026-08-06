@@ -764,6 +764,40 @@
           "auth"
         ]
       }
+    },
+    "/api/v1/agent/status": {
+      "get": {
+        "description": "Reports the identity the agent acts under and the agents registered on the runtime. `resourceId` is derived from the verified access token and from nowhere else: a resourceId or userId sent in the query or the body is ignored, not merged (CLAUDE.md hard rule 4). `agents` is empty until the travel agent is registered.",
+        "operationId": "AgentController_status_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentStatusResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "The agent runtime as the authenticated caller sees it",
+        "tags": [
+          "agent"
+        ]
+      }
     }
   },
   "info": {
@@ -1047,6 +1081,26 @@
         "required": [
           "currentPassword",
           "newPassword"
+        ]
+      },
+      "AgentStatusResponseDto": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "resourceId",
+          "agents"
         ]
       }
     }

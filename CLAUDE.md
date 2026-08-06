@@ -51,11 +51,16 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 1. **Never introduce a dependency that is not listed in `docs/02-tech-stack.md`**
    without first proposing it and getting explicit approval. If approved, add it
    to that document in the same change.
-2. **Backend runs NestJS on the Express platform.** Never switch to Fastify —
-   `@mastra/nestjs` is Express-only and fails at bootstrap otherwise.
-3. **`MastraModule` must be imported last** in `AppModule` and mounted under its
-   own prefix. It registers a catch-all controller that will otherwise swallow
-   application routes.
+2. **Backend runs NestJS on the Express platform.** Never switch to Fastify. The
+   original reason — `@mastra/nestjs` is Express-only — no longer applies, but
+   the streaming chat endpoint writes to the Express `Response` directly, and
+   every `app.use()` in `main.ts` is Express middleware. Changing platforms is a
+   rewrite of the HTTP edge for no gain.
+3. **The agent HTTP surface is first-party controllers under `/api/v1/agent`.**
+   Never mount `MastraModule` or any framework-supplied router. It registers a
+   catch-all `@All('*')` at the global prefix and cannot derive `resourceId`
+   from the authenticated user — reasoning and evidence in
+   [`docs/adr/0002-first-party-agent-http-surface.md`](docs/adr/0002-first-party-agent-http-surface.md).
 4. **The user identity (`userId`) never comes from the LLM.** It is read from a
    verified JWT and injected into the Mastra request context. No agent tool may
    accept `userId` as a model-supplied input parameter.
@@ -85,8 +90,9 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
 - **Active plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md).
-  Stage 0 (dependencies, config, Mastra bootstrap) is **complete**; progress and
-  the facts it settled are in §4.5 below.
+  Stages 0 and 1 are **complete**; progress and the facts they settled are in
+  §4.5 below. Stage 1 departed from the written plan — see
+  [`docs/adr/0002`](docs/adr/0002-first-party-agent-http-surface.md).
 - **Focus:** backend only. The frontend directory is intentionally empty; its
   structure will be decided later and is **not** to be scaffolded proactively.
 
@@ -248,7 +254,12 @@ Facts phase 2 depends on — none of them re-derivable by reading a single file:
 
 `docker compose up -d` must be running before `npm run test` **and**
 `npm run test:e2e`, and `npm run db:migrate:test` must have been applied at least
-once. Both suites talk to the real PostgreSQL and the real Mailpit, not to
+once. Since stage 1 of plan 02 that step is not merely recommended: it also
+creates Mastra's `mastra_*` tables, and skipping it moves ~36 tables of DDL
+inside the first test window, where it fails specs rather than merely slowing
+them (§4.5.10). The same applies to `npm run db:migrate` before
+`npm run start:dev` or `npm run openapi:export`. Both suites talk to the real
+PostgreSQL and the real Mailpit, not to
 mocks — including the unit specs, because rotation and single-use enforcement are
 properties of the SQL rather than of the TypeScript around it
 (`docs/03-backend-conventions.md` §10). They reach `itinera_test` and never the
@@ -268,6 +279,14 @@ Expect the **first** run after `docker compose up -d` to be an order of magnitud
 slower than the ones after it — cold connections and a cold argon2. That is what
 `testTimeout: 30000` in both Jest configurations is for; do not read a slow first
 run as a regression, and do not lower the timeout on the evidence of a warm one.
+
+**Editing a Jest configuration has the same effect, and it surprises people
+more.** Any change to `jest.config.js`, `test/jest-e2e.js` or
+`jest.esm-interop.js` invalidates ts-jest's transform cache, so the next run
+recompiles the whole project. Measured on 2026-08-06: the unit suite went from
+4.8 s to **106 s with three timeouts**, then straight back to 4.8 s and 95/95 on
+the following run, with nothing changed in between. Re-run once before
+investigating.
 
 ### 4.4 Verified environment
 
@@ -300,7 +319,7 @@ Two infrastructure facts worth not rediscovering the hard way:
 | Stage | Scope | State |
 |---|---|---|
 | 0 | Dependencies, env, config, Mastra instance bootstrap | **complete** |
-| 1 | Mount `MastraModule` with auth + requestContext wiring | pending |
+| 1 | Agent module, identity contract, `GET /agent/status` | **complete** |
 | 2 | Streaming "hello agent" with memory threads | pending |
 | 3 | Thread management REST + ownership + titles | pending |
 | 4 | Preferences schema + endpoint + profile injection | pending |
@@ -317,10 +336,9 @@ Facts stage 0 settled — the same "not re-derivable from one file" category as
    supply-chain assertion (`easy-day-js` never in the lockfile) is a unit spec,
    `src/__tests__/supply-chain.spec.ts`, so it runs with every `npm test`.
 2. **`src/agent/mastra.provider.ts` exports `createMastra()` and the
-   `MASTRA_INSTANCE` token.** Deliberately not `MASTRA`: `@mastra/nestjs` will
-   surface its own `MASTRA` token when stage 1 registers `MastraModule`, and two
-   same-named tokens for one object is a debugging trap. Nothing imports the
-   provider yet — `AppModule` wiring is stage 1.
+   `MASTRA_INSTANCE` token.** Named for the instance rather than the library, so
+   it does not read as an alias of the `Mastra` class imported beside it.
+   `AgentModule` owns it and its lifecycle (stage 1, §4.5.9).
 3. **The Mastra store reuses the application database** (no dedicated URL):
    `PostgresStore` with `id: 'itinera'`, its own pool, default `public` schema.
    The dev/test selection mirrors `drizzle.provider.ts` — under `NODE_ENV=test`
@@ -339,8 +357,54 @@ Facts stage 0 settled — the same "not re-derivable from one file" category as
    moment any model string starts with `openrouter/`; a `superRefine` enforces
    the pairing). Model strings are validated `provider/model` shapes; no model
    name appears in code (plan §4.5).
-6. **The suite is now 90 unit + 53 e2e = 143 specs**, all green against the
+6. **The suite is now 95 unit + 60 e2e = 155 specs**, all green against the
    running stack on 2026-08-06.
+
+Facts stage 1 settled:
+
+7. **`@mastra/nestjs` is removed and must not come back** — hard rule 3 and
+   `docs/adr/0002`. The short version: its `prefix` option mounts nothing, it
+   never sets `MASTRA_RESOURCE_ID_KEY` from the authenticated user (zero
+   occurrences of that symbol, `mapUserToResourceId` and `coreAuthMiddleware` in
+   its bundle), and its catch-all exposes ~30 route groups including
+   `POST /workspaces/:id/fs/write`.
+8. **`createAgentRequestContext(user)` in `src/agent/request-context.ts` is the
+   only way identity enters the agent runtime.** It takes a `RequestUser` and
+   nothing else, so there is no parameter a client could spoof — the guarantee
+   is structural, not a filter. `resourceIdFrom(context)` reads it back, and
+   services take the context rather than a `userId`, because that is the same
+   object Mastra hands to a tool's `execute` in phase 3. A pure function, not a
+   REQUEST-scoped provider: request scope propagates through DI, and if
+   `MASTRA_INSTANCE` ever picked it up transitively, NestJS would build a fresh
+   `Mastra`, `PostgresStore` and pool **per HTTP request**.
+9. **`AgentModule` initialises Mastra's storage at boot and shuts it down
+   last.** Mastra wraps its store in a proxy that runs `init()` lazily on the
+   first method call — left alone, that call is `close()` during teardown, so a
+   schema bootstrap would run at shutdown. `onApplicationShutdown` (not
+   `onModuleDestroy`) so the HTTP server closes first and a stream in flight
+   keeps its storage. Call **only** `mastra.shutdown()`: it closes the store and
+   the observability exporters itself, and closing the store first would leave
+   the init proxy initialising against an ended pool.
+10. **`npm run db:migrate` and `db:migrate:test` now also create the `mastra_*`
+    tables**, by calling `storage.init()` after the Drizzle migrations. This is
+    not cosmetic. With a fresh `itinera_test` the lazy path put ~36 tables of
+    DDL inside a test window: the e2e suite took **152.9 s and failed 7 specs**.
+    With the tables created by the migration step (8 s, once) the same cold run
+    is **14.7 s and 60/60 green**. Warm baseline before the agent module existed
+    was 10.8 s, so the module itself costs ~3 s across six spec files.
+11. **Both Jest configurations share `backend/jest.esm-interop.js`.**
+    `@mastra/core`'s CommonJS bundle requires four ESM-only packages; Node 24
+    resolves that through `require(esm)` and the built application is fine, but
+    Jest is not. That file carries the exact package list, why `main` is not
+    evidence of a CommonJS build, and how to re-derive the list after a Mastra
+    upgrade.
+12. **`npm run openapi:export` now needs PostgreSQL running.** It boots the
+    whole `AppModule`, which includes `AgentModule`, which initialises storage.
+    Unavoidable in either direction — the lazy variant would hit the database at
+    `app.close()` instead.
+13. **`itinera_test` now contains the 36 `mastra_*` tables too.** The Drizzle
+    boundary spec still passes: it scans migration and schema *files*, and
+    nothing in `src/database/` mentions them.
 
 ---
 
@@ -482,17 +546,20 @@ itinera/
 │  ├─ 03-backend-conventions.md
 │  ├─ 04-api-contract.md
 │  ├─ adr/                # architecture decision records — see adr/README.md
-│  │  └─ 0001-no-database-lookup-when-verifying-an-access-token.md
+│  │  ├─ 0001-no-database-lookup-when-verifying-an-access-token.md
+│  │  └─ 0002-first-party-agent-http-surface.md
 │  └─ plans/
-│     └─ 01-bootstrap-and-auth.md
+│     ├─ 01-bootstrap-and-auth.md
+│     └─ 02-agent-core.md
 ├─ backend/               # NestJS 11 API — see docs/01-architecture.md §3
 │  ├─ src/                #   config, common, database, agent, modules, scripts
-│  │  ├─ agent/           #     Mastra instance + config (plan 02; HTTP mount in stage 1)
+│  │  ├─ agent/           #     Mastra instance, identity contract, /api/v1/agent
 │  │  └─ modules/         #     auth/, users/, mail/, health/
+│  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file
+│  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin
 │  ├─ test/               #   e2e specs; support/test-app.ts builds every one,
 │  │                      #   support/mailpit.ts reads the mail that was sent
 │  ├─ postman/            #   generated by npm run postman:export — never hand-edit
-│  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin
 │  ├─ Dockerfile          #   multi-stage production image; not used for dev
 │  ├─ .env.example        #   mirrors src/config/env.schema.ts
 │  ├─ README.md           #   setup, scripts, variables, the auth flows
