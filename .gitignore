@@ -25,3 +25,12 @@ npm-debug.log*
 Thumbs.db
 .idea/
 *.swp
+
+# agent skills
+# `npx skills add` writes the files here and links .claude/skills/ to them. Only
+# the .claude/ copy is committed — that is the path the tool reads, so a fresh
+# clone needs no setup step. Keeping both would store every file twice, because
+# git walks through the link rather than recording it (docs/07-agent-skills.md).
+.agents/
+.claude/*
+!.claude/skills/

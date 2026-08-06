@@ -38,6 +38,17 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/04-api-contract.md`](docs/04-api-contract.md) | When adding, changing, or consuming an HTTP endpoint. Canonical route catalogue. |
 | [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
 | [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Active.** Before writing any phase 2 code. Mastra runtime, streaming chat, memory threads, native tools, scope guardrail. |
+| [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Before adding an agent skill, and before trusting one. How they are installed and committed, and the table of where their generic advice is wrong for this repository. |
+
+**The `mastra` skill is installed** and is the right way to look up Mastra APIs —
+its own rule is to read the embedded docs of the *installed* version before
+anything else, which is what keeps it in step with the pinned 1.57.0. One
+correction it needs in every session, because getting it wrong is silent: its
+paths are written for a repository root, and **this project's are under
+`backend/`** — `backend/node_modules/@mastra/core/dist/docs/`. Following it
+literally finds nothing and falls back to remote documentation for whatever
+version shipped this week. The rest of its caveats are in
+[`docs/07-agent-skills.md`](docs/07-agent-skills.md) §4.
 
 Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named in
 section 4 below. **The active plan is `docs/plans/02-agent-core.md`.**
@@ -512,6 +523,14 @@ npm run openapi:export            # write openapi.json
 npm run postman:export            # regenerate postman/ from openapi.json
 ```
 
+Agent skills (from the repository root, not `backend/`):
+
+```bash
+# restore the installer's copy under .agents/ — the committed skill lives in
+# .claude/skills/ and needs nothing. See docs/07-agent-skills.md before running.
+npx skills add https://github.com/mastra-ai/skills --skill mastra
+```
+
 Any change to an endpoint means running **both** export scripts and committing
 the result; the Postman collection is derived from `openapi.json`, so exporting
 only the first leaves the collection a version behind.
@@ -536,6 +555,8 @@ Entries marked *(planned)* do not exist yet; see §4 for what is actually there.
 itinera/
 ├─ CLAUDE.md              # this file
 ├─ README.md
+├─ .claude/skills/        # agent skills, committed — see docs/07-agent-skills.md
+│  └─ mastra/             #   .agents/ holds the installer's copy and is ignored
 ├─ .vscode/settings.json  # points ESLint and TypeScript at backend/ — see the file
 ├─ docker-compose.yml     # PostgreSQL + PostGIS + pgvector, Mailpit
 ├─ infra/db/              # database image and init scripts (creates itinera_test)
@@ -545,6 +566,7 @@ itinera/
 │  ├─ 02-tech-stack.md
 │  ├─ 03-backend-conventions.md
 │  ├─ 04-api-contract.md
+│  ├─ 07-agent-skills.md  # installing/committing skills; where they mislead
 │  ├─ adr/                # architecture decision records — see adr/README.md
 │  │  ├─ 0001-no-database-lookup-when-verifying-an-access-token.md
 │  │  └─ 0002-first-party-agent-http-surface.md
