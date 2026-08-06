@@ -70,6 +70,7 @@ changes, both change.
 | Authentication | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `ARGON2_MEMORY_COST`, `ARGON2_TIME_COST`, `ARGON2_PARALLELISM` |
 | Tokens | `EMAIL_VERIFICATION_TTL_HOURS`, `PASSWORD_RESET_TTL_MINUTES` |
 | Email | `MAIL_HOST`, `MAIL_PORT`, `MAIL_SECURE`, `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_FROM_NAME`, `MAIL_FROM_ADDRESS` |
+| Agent | `AGENT_MODEL`, `AGENT_MODEL_LITE`, `AGENT_MODEL_FALLBACK`, `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENROUTER_API_KEY` |
 
 The schema enforces security floors, not just types: JWT secrets of at least 32
 characters that must differ from each other, argon2 parameters at or above the

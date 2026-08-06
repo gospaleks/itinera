@@ -43,9 +43,24 @@ export interface AppConfiguration {
     fromName: string;
     fromAddress: string;
   };
+  agent: {
+    /** Main conversational model, a Mastra Model Router `provider/model` string. */
+    model: string;
+    /** Cheap model for the scope classifier and thread titles. */
+    modelLite: string;
+    /** Optional fallback tried when the main model errors. */
+    modelFallback?: string;
+    googleApiKey: string;
+    openRouterApiKey?: string;
+  };
 }
 
-function buildConfiguration(env: Env): AppConfiguration {
+/**
+ * Exported for the config specs: it lets a test drive the env → configuration
+ * mapping from a constructed `Env` without mutating `process.env`, which
+ * persists across spec files in a Jest worker and would leak between suites.
+ */
+export function buildConfiguration(env: Env): AppConfiguration {
   return {
     app: {
       nodeEnv: env.NODE_ENV,
@@ -83,6 +98,13 @@ function buildConfiguration(env: Env): AppConfiguration {
       password: env.MAIL_PASSWORD,
       fromName: env.MAIL_FROM_NAME,
       fromAddress: env.MAIL_FROM_ADDRESS,
+    },
+    agent: {
+      model: env.AGENT_MODEL,
+      modelLite: env.AGENT_MODEL_LITE,
+      modelFallback: env.AGENT_MODEL_FALLBACK,
+      googleApiKey: env.GOOGLE_GENERATIVE_AI_API_KEY,
+      openRouterApiKey: env.OPENROUTER_API_KEY,
     },
   };
 }

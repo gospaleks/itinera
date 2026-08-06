@@ -39,6 +39,20 @@ const postgresUrl = z
     'must be a postgresql:// connection string',
   );
 
+/**
+ * Mastra Model Router identifier: `provider/model`, e.g.
+ * `google/gemini-2.5-flash` or `openrouter/deepseek/deepseek-chat` (gateway
+ * ids carry a second slash). Model identity is configuration, never code
+ * (docs/plans/02-agent-core.md §4.5), so this is the only shape check the
+ * process can make — whether the model exists is the provider's answer.
+ */
+const modelString = z
+  .string()
+  .regex(
+    /^[^\s/]+\/\S+$/,
+    'must be a provider/model string, e.g. google/gemini-2.5-flash',
+  );
+
 // OWASP Password Storage Cheat Sheet baseline. These are floors, not defaults:
 // a lower value may be faster, but it is a weaker password hash.
 const ARGON2_MIN_MEMORY_COST = 19456; // 19 MiB
@@ -120,6 +134,13 @@ export const EnvSchema = z
     MAIL_PASSWORD: z.string().optional(),
     MAIL_FROM_NAME: z.string().min(1).default('Itinera'),
     MAIL_FROM_ADDRESS: z.email(),
+
+    // ─── agent ──────────────────────────────────────────────────────
+    AGENT_MODEL: modelString,
+    AGENT_MODEL_LITE: modelString,
+    AGENT_MODEL_FALLBACK: modelString.optional(),
+    GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1),
+    OPENROUTER_API_KEY: z.string().min(1).optional(),
   })
   .superRefine((env, ctx) => {
     // Two token types exist so that compromising one does not yield the other.
@@ -129,6 +150,26 @@ export const EnvSchema = z
         code: 'custom',
         path: ['JWT_REFRESH_SECRET'],
         message: 'must differ from JWT_ACCESS_SECRET',
+      });
+    }
+
+    // An openrouter/ model resolves through the OpenRouter gateway, which
+    // needs its key. Catching the pairing here turns a mid-conversation
+    // fallback failure into a startup error.
+    const models = [
+      env.AGENT_MODEL,
+      env.AGENT_MODEL_LITE,
+      env.AGENT_MODEL_FALLBACK,
+    ];
+    if (
+      models.some((model) => model?.startsWith('openrouter/')) &&
+      !env.OPENROUTER_API_KEY
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['OPENROUTER_API_KEY'],
+        message:
+          'is required when any AGENT_MODEL* uses the openrouter/ gateway',
       });
     }
 

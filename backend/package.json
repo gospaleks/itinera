@@ -31,6 +31,12 @@
     "test:e2e": "jest --config ./test/jest-e2e.js"
   },
   "dependencies": {
+    "@mastra/ai-sdk": "1.7.2",
+    "@mastra/core": "1.57.0",
+    "@mastra/memory": "1.26.0",
+    "@mastra/nestjs": "0.2.14",
+    "@mastra/observability": "1.16.5",
+    "@mastra/pg": "1.19.0",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.0.1",
@@ -40,6 +46,7 @@
     "@nestjs/swagger": "^11.4.6",
     "@nestjs/terminus": "^11.1.1",
     "@nestjs/throttler": "^6.5.0",
+    "ai": "6.0.244",
     "argon2": "^0.45.1",
     "cookie-parser": "^1.4.7",
     "drizzle-orm": "^0.45.2",
@@ -94,6 +101,9 @@
     },
     "@esbuild-kit/core-utils": {
       "esbuild": "^0.25.12"
+    },
+    "@ai-sdk/provider-utils": {
+      "undici": "^6.28.0"
     }
   }
 }

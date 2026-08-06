@@ -37,11 +37,10 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/03-backend-conventions.md`](docs/03-backend-conventions.md) | Before writing any backend code. Coding rules, file naming, error handling, validation, Swagger. |
 | [`docs/04-api-contract.md`](docs/04-api-contract.md) | When adding, changing, or consuming an HTTP endpoint. Canonical route catalogue. |
 | [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
+| [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Active.** Before writing any phase 2 code. Mastra runtime, streaming chat, memory threads, native tools, scope guardrail. |
 
 Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named in
-section 4 below. **No plan is active right now** — plan 01 is finished and
-`docs/plans/02-agent-core.md` has not been written. Writing it is the first task
-of phase 2.
+section 4 below. **The active plan is `docs/plans/02-agent-core.md`.**
 
 ---
 
@@ -81,14 +80,13 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > a session that trusts a stale checklist will redo or skip work. Tick a box in
 > the same commit that earns it.
 
-- **Phase:** 1 of 6 is **complete**. Phase 2 — *Agent core* — is next
+- **Phase:** 2 of 6 — *Agent core* — is **in progress**
   (phases are defined in [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
-- **Active plan:** none. `docs/plans/02-agent-core.md` does not exist yet and is
-  the first thing phase 2 needs — Mastra, the streaming chat endpoint,
-  conversation memory, and the native weather and currency tools. Write it before
-  writing phase 2 code, not alongside.
+- **Active plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md).
+  Stage 0 (dependencies, config, Mastra bootstrap) is **complete**; progress and
+  the facts it settled are in §4.5 below.
 - **Focus:** backend only. The frontend directory is intentionally empty; its
   structure will be decided later and is **not** to be scaffolded proactively.
 
@@ -297,6 +295,53 @@ Two infrastructure facts worth not rediscovering the hard way:
    old path fails silently — the named volume stays empty while the real data
    goes to an anonymous one.
 
+### 4.5 Plan 02 progress
+
+| Stage | Scope | State |
+|---|---|---|
+| 0 | Dependencies, env, config, Mastra instance bootstrap | **complete** |
+| 1 | Mount `MastraModule` with auth + requestContext wiring | pending |
+| 2 | Streaming "hello agent" with memory threads | pending |
+| 3 | Thread management REST + ownership + titles | pending |
+| 4 | Preferences schema + endpoint + profile injection | pending |
+| 5 | Native tools: weather + currency | pending |
+| 6 | Scope guardrail | pending |
+| 7 | Hardening, tracing, docs, exports | pending |
+
+Facts stage 0 settled — the same "not re-derivable from one file" category as
+§4.2:
+
+1. **Mastra packages are pinned exact** (no `^`) — versions and why in
+   `docs/02-tech-stack.md` §2.2. One new transitive override (`undici`) and two
+   accepted low advisories are documented in §4.1/§4.2 of the same file. The
+   supply-chain assertion (`easy-day-js` never in the lockfile) is a unit spec,
+   `src/__tests__/supply-chain.spec.ts`, so it runs with every `npm test`.
+2. **`src/agent/mastra.provider.ts` exports `createMastra()` and the
+   `MASTRA_INSTANCE` token.** Deliberately not `MASTRA`: `@mastra/nestjs` will
+   surface its own `MASTRA` token when stage 1 registers `MastraModule`, and two
+   same-named tokens for one object is a debugging trap. Nothing imports the
+   provider yet — `AppModule` wiring is stage 1.
+3. **The Mastra store reuses the application database** (no dedicated URL):
+   `PostgresStore` with `id: 'itinera'`, its own pool, default `public` schema.
+   The dev/test selection mirrors `drizzle.provider.ts` — under `NODE_ENV=test`
+   it reaches `itinera_test` or throws. On first `init()` Mastra creates **36**
+   `mastra_*` tables, not just the four the plan names — that is normal.
+4. **The `mastra_*` boundary and the `process.env` boundary are now specs**, not
+   prose: `src/database/__tests__/mastra-boundary.spec.ts` (no Drizzle migration
+   or schema file may reference `mastra_`) and
+   `src/config/__tests__/process-env-boundary.spec.ts` (comment-stripping static
+   scan). `buildConfiguration` is exported from `src/config/configuration.ts` so
+   config specs never mutate `process.env`, which outlives a spec file inside a
+   Jest worker.
+5. **Five new environment variables** — `AGENT_MODEL`, `AGENT_MODEL_LITE`,
+   `AGENT_MODEL_FALLBACK` (optional), `GOOGLE_GENERATIVE_AI_API_KEY` (required —
+   boot fails without it), `OPENROUTER_API_KEY` (optional, but required the
+   moment any model string starts with `openrouter/`; a `superRefine` enforces
+   the pairing). Model strings are validated `provider/model` shapes; no model
+   name appears in code (plan §4.5).
+6. **The suite is now 90 unit + 53 e2e = 143 specs**, all green against the
+   running stack on 2026-08-06.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -441,7 +486,8 @@ itinera/
 │  └─ plans/
 │     └─ 01-bootstrap-and-auth.md
 ├─ backend/               # NestJS 11 API — see docs/01-architecture.md §3
-│  ├─ src/                #   config, common, database, modules, scripts
+│  ├─ src/                #   config, common, database, agent, modules, scripts
+│  │  ├─ agent/           #     Mastra instance + config (plan 02; HTTP mount in stage 1)
 │  │  └─ modules/         #     auth/, users/, mail/, health/
 │  ├─ test/               #   e2e specs; support/test-app.ts builds every one,
 │  │                      #   support/mailpit.ts reads the mail that was sent

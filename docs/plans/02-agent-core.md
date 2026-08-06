@@ -2,7 +2,7 @@
 
 > **Document:** `docs/plans/02-agent-core.md`
 > **Project:** Itinera — agentic AI travel-planning web application (bachelor's thesis)
-> **Status:** Planned (not started)
+> **Status:** In progress — stage 0 complete
 > **Author:** Lead engineer
 > **Last updated:** 2026-08-06
 
@@ -60,7 +60,7 @@ The chat endpoint streams in AI SDK-compatible format so a future `@ai-sdk/react
 
 The following were verified against current Mastra documentation and npm. Where the current API differs from older (0.x) documentation, it is flagged **[API DRIFT]**.
 
-- **Versions to pin (latest 1.x as of Aug 2026):** `@mastra/core@1.55.0`, `@mastra/pg@1.16.0`, `@mastra/memory@1.22.1`, `@mastra/ai-sdk@1.6.3`, and `@mastra/nestjs@0.2.7`. **[API DRIFT]** `@mastra/nestjs` is versioned independently and is still on a `0.2.x` line — it is *not* `1.x` despite targeting Mastra v1; pin it explicitly. The `ai` (Vercel AI SDK) package: Mastra 1.x tracks the **AI SDK v6** contract (while remaining backward-compatible with v4/v5 and, in recent releases, v7 / LanguageModelV4); pin `ai@^6`.
+- **Versions to pin (latest 1.x as of Aug 2026):** re-verified against npm on install day (2026-08-06) per the phase-boundary rule in `docs/02-tech-stack.md` §4.5, which moved every pin past the numbers this plan was drafted against: `@mastra/core@1.57.0`, `@mastra/pg@1.19.0`, `@mastra/memory@1.26.0`, `@mastra/ai-sdk@1.7.2`, `@mastra/observability@1.16.5`, and `@mastra/nestjs@0.2.14`. **[API DRIFT]** `@mastra/nestjs` is versioned independently and is still on a `0.2.x` line — it is *not* `1.x` despite targeting Mastra v1; pin it explicitly. The `ai` (Vercel AI SDK) package: Mastra 1.x tracks the **AI SDK v6** contract (while remaining backward-compatible with v4/v5 and, in recent releases, v7 / LanguageModelV4); pin `ai@^6`.
 - **Supply-chain note (verified):** Per the Microsoft Security Blog (June 17, 2026), the North Korean actor "Sapphire Sleet" republished 140+ `@mastra` packages in an ~88-minute burst (01:12–02:39 UTC) adding a single dependency; the weaponized version is `easy-day-js@1.11.22` (published 01:01 UTC June 17), which "triggered a postinstall hook that executed an obfuscated dropper script, disabled TLS certificate verification, contacted attacker-controlled C2 infrastructure, downloaded a second-stage payload." StepSecurity/Orca note `@mastra/core` alone had ~918K weekly downloads (>1.1M combined). **Consequence:** pin exact current clean versions, commit the lockfile, and add a CI audit asserting `easy-day-js` is absent from the dependency tree.
 - **`RuntimeContext` was renamed to `RequestContext`** throughout v1. **[API DRIFT]** older docs and blog posts say `RuntimeContext`; use `RequestContext` (`@mastra/core/request-context`). The `runtimeContext` execute parameter is now `requestContext`.
 - **`createTool` signature is `(inputData, context)`** in v1. **[API DRIFT]** 0.x used `execute: async ({ context }) => …`. `context` exposes `requestContext`, `abortSignal`, `writer` (for `writer.custom(...)`), and observability helpers. `toModelOutput(output)` returns `{ type: 'text' | 'json', value }` to give the model a compact view while the UI receives the full `outputSchema` payload. v1 validates tool output against `outputSchema` at runtime (return types now include `ValidationError`, so narrow before accessing output).
@@ -86,7 +86,7 @@ Each stage lists goal, tasks, files, "what it settles for later stages", and a D
 **Goal:** Install and pin Mastra, extend config, and construct a standalone Mastra instance backed by PostgresStore — without wiring it into HTTP yet.
 
 **Tasks:**
-- Add and pin dependencies: `@mastra/core@1.55.0`, `@mastra/memory@1.22.1`, `@mastra/pg@1.16.0`, `@mastra/ai-sdk@1.6.3`, `@mastra/nestjs@0.2.7`, `@mastra/observability`, and `ai@^6`. Commit the lockfile; verify `easy-day-js` is absent.
+- Add and pin dependencies: `@mastra/core`, `@mastra/memory`, `@mastra/pg`, `@mastra/ai-sdk`, `@mastra/nestjs`, `@mastra/observability`, and `ai@6` — exact versions re-verified at install; the pins now live in `docs/02-tech-stack.md` §2.2. Commit the lockfile; verify `easy-day-js` is absent.
 - Extend `env.schema.ts`: `AGENT_MODEL`, `AGENT_MODEL_LITE`, optional `AGENT_MODEL_FALLBACK`, `GOOGLE_GENERATIVE_AI_API_KEY`, optional `OPENROUTER_API_KEY`, and an agent-specific DB URL if the Mastra store uses a dedicated connection string. Update `.env.example`.
 - Create `backend/src/agent/mastra.provider.ts` constructing `new Mastra({ storage: new PostgresStore({ connectionString }), agents: {...}, observability })`. Read all config via `loadConfiguration()`.
 - Confirm Mastra auto-creates its tables (`mastra_threads`, `mastra_messages`, `mastra_ai_spans`, etc.) on first init and that Drizzle migrations exclude anything prefixed `mastra_`.
@@ -96,11 +96,11 @@ Each stage lists goal, tasks, files, "what it settles for later stages", and a D
 **Settles for later stages:** a single canonical Mastra instance and the env-string model contract; the "Mastra owns its `mastra_*` tables" boundary.
 
 **DoD:**
-- [ ] All Mastra packages pinned to exact versions; lockfile committed; `easy-day-js` absent from the tree.
-- [ ] `env.schema.ts` validates all new vars; app fails fast if any are missing; `.env.example` in sync.
-- [ ] Mastra instance instantiates against Postgres and creates its `mastra_*` tables on boot in a scratch run.
-- [ ] A Drizzle migration check/test asserts no migration references `mastra_*` tables.
-- [ ] Unit test: config loader returns model strings and never reads `process.env` outside `src/config/`.
+- [x] All Mastra packages pinned to exact versions; lockfile committed; `easy-day-js` absent from the tree — and asserted on every run by `src/__tests__/supply-chain.spec.ts`.
+- [x] `env.schema.ts` validates all new vars; app fails fast if any are missing; `.env.example` in sync. A `superRefine` also ties `openrouter/` model strings to `OPENROUTER_API_KEY`.
+- [x] Mastra instance instantiates against Postgres and creates its `mastra_*` tables on boot in a scratch run (2026-08-06: 36 tables, including `mastra_threads`, `mastra_messages`, `mastra_ai_spans`).
+- [x] A Drizzle migration check/test asserts no migration references `mastra_*` tables (`src/database/__tests__/mastra-boundary.spec.ts`, covering migrations **and** schema sources).
+- [x] Unit test: config loader returns model strings and never reads `process.env` outside `src/config/` (`env.schema.spec.ts` + `process-env-boundary.spec.ts`).
 
 ### Stage 1 — Mount MastraModule in NestJS with auth + requestContext wiring
 **Goal:** Expose Mastra over HTTP under `/api/agent`, integrate JWT auth, inject `resourceId = req.user.id`, and prove the catch-all controller does not swallow existing `/api/v1` routes.

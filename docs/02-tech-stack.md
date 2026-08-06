@@ -98,10 +98,28 @@ Installed and verified: NestJS 11.1.28, Zod 4.4.3, nestjs-zod 5.5.0,
 drizzle-orm 0.45.2, drizzle-kit 0.31.10, argon2 0.45.1, PostGIS 3.6.4,
 pgvector 0.8.5.
 
-### 2.2 Phase 2+ — do not install yet
+### 2.2 Phase 2 — agent runtime (installed 2026-08-06)
 
-`@mastra/core`, `@mastra/nestjs`, `@mastra/mcp`, `@mastra/pg`, `@mastra/ai-sdk`,
-`@modelcontextprotocol/sdk` (`^1.x` only), `ai`.
+Pinned **exact** — no `^` — unlike everything in §2.1. Two reasons, both from
+`docs/plans/02-agent-core.md` §5: the June 2026 `@mastra` republishing incident
+(a weaponized burst of 140+ packages adding an `easy-day-js` dependency; a
+lockfile-level test, `src/__tests__/supply-chain.spec.ts`, asserts that package
+never enters the tree), and Mastra's release cadence — several releases a week,
+with real API drift inside a major. A floating range would make every install a
+potential API change.
+
+| Package | Pinned | Note |
+|---|---|---|
+| `@mastra/core` | 1.57.0 | Plan 02 was written against 1.55.0; re-verified and bumped at install per §4.5 |
+| `@mastra/memory` | 1.26.0 | |
+| `@mastra/pg` | 1.19.0 | `PostgresStore` — threads, messages, traces in the application's PostgreSQL |
+| `@mastra/ai-sdk` | 1.7.2 | AI SDK-compatible streaming |
+| `@mastra/nestjs` | 0.2.14 | Versioned independently of Mastra core — a `0.2.x` line targeting v1 is correct, not stale |
+| `@mastra/observability` | 1.16.5 | `MastraStorageExporter` (the artist formerly known as `DefaultExporter`) |
+| `ai` | 6.0.244 | Mastra 1.x tracks the AI SDK **v6** contract; v7 exists and is deliberately not used (§4 rule 3) |
+
+Still not installed until phase 3: `@mastra/mcp`,
+`@modelcontextprotocol/sdk` (`^1.x` only).
 
 ---
 
@@ -340,6 +358,7 @@ globally.
 |---|---|---|---|---|
 | `@nestjs/swagger` › `js-yaml` → `5.2.3` | GHSA-pm4m-ph32-ghv5, high — exponential parsing time on flow collections, a DoS | `@nestjs/swagger@11.4.6` depends on exactly `5.2.1`, not a range, so npm cannot resolve to the patched 5.2.3 on its own | None. The single call site is `jsyaml.dump()` in `swagger-module.js`, serving `/api/docs-yaml`. Nothing in the dependency parses YAML, let alone attacker-supplied YAML | `@nestjs/swagger` releases against `js-yaml >= 5.2.2` |
 | `@esbuild-kit/core-utils` › `esbuild` → `^0.25.12` | GHSA-67mh-4wv8-2f99, moderate — the esbuild dev server answers requests from any origin | `drizzle-kit@0.31.10` is the latest stable release and still declares the deprecated `@esbuild-kit/esm-loader`, even though it already ships `esbuild@0.25.12` and `tsx` directly. Only the `1.0.0-rc` line drops it, and that is out of scope | None. It is a `devDependency`, never present in a production image, and drizzle-kit never starts `esbuild serve` | `drizzle-kit` drops `@esbuild-kit/*` |
+| `@ai-sdk/provider-utils` › `undici` → `^6.28.0` | Twelve undici advisories on `<=6.27.0`, worst high (request smuggling, response-queue poisoning) | `@ai-sdk/provider-utils@4.0.41` declares `undici@^5.29.0` and no patched 5.x exists; the only upstream "fix" is `ai@7`, a major this project does not use | Low. `provider-utils` touches undici in exactly one place — `Agent` + `fetch` for its DNS-pinned download fetch — and both APIs are unchanged in 6.x (verified against `dist/index.js` before overriding) | `@ai-sdk/provider-utils` declares `undici >= 6.28` |
 
 Both overrides deduplicate onto a copy the tree already contains, so neither
 adds an install. The second is deliberately **not** a global `esbuild` pin:
@@ -349,6 +368,22 @@ backwards.
 Verified after applying them: `npm audit` reports zero vulnerabilities,
 `npm run db:generate` reads `drizzle.config.ts` and reports no drift — which is
 the code path that actually uses esbuild — and all 87 specs pass.
+
+### 4.2 Accepted residual advisories
+
+Since phase 2, "zero vulnerabilities" no longer holds — and the honest position
+is to document what remains rather than to game the scanner:
+
+- **GHSA-866g-f22w-33x8 — 2 × low** on the aliased
+  `@ai-sdk/provider-utils-v5` (a v5-compat copy at `3.0.30` that
+  `@mastra/core` pins exactly). Uncontrolled resource consumption in JSON
+  response handling, CVSS 4.3: a DoS requiring a malicious *model provider*
+  response, and this project's providers are Google and OpenRouter over TLS.
+  No patched release exists — the affected range is `<=3.0.97` and the newest
+  v3 is `3.0.31` — and `npm audit fix` claims a fix but its dry run is "up to
+  date". Overriding the alias to v4 would swap the API contract underneath
+  Mastra's compat layer, a worse risk than the advisory. **Remove when**
+  `@mastra/core` bumps its pinned alias or a patched `3.0.x` ships.
 
 ---
 
