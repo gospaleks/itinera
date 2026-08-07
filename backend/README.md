@@ -63,9 +63,12 @@ which is slow enough to blow the timeout and fail unrelated specs. Measured on
 an empty `itinera_test`: 152.9 s with 7 failures, against 14.7 s and a green
 suite when the migration step created them first.
 
-Both Jest configurations share [`jest.esm-interop.js`](jest.esm-interop.js),
-which is what lets them import Mastra at all — its CommonJS bundle requires
-several ESM-only packages that Node 24 handles and Jest does not.
+**Run the suites through the npm scripts, not `npx jest`.** They invoke
+`node --experimental-vm-modules …/jest.js`, and without that flag Jest can
+neither import Mastra nor execute an agent — the second failure surfaces as
+"Exhausted all fallback models", which points at the model rather than the
+runner. Both configurations share
+[`jest.esm-interop.js`](jest.esm-interop.js), which explains the rest.
 
 ## Configuration
 

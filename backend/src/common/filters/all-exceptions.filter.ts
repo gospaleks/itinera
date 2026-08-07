@@ -59,6 +59,24 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const request = http.getRequest<Request & { id?: unknown }>();
     const response = http.getResponse<Response>();
 
+    // A streaming route can fail after its status line: the agent chat endpoint
+    // writes the first bytes as soon as the model produces them, and a provider
+    // error or a dropped connection can arrive long after that. Writing the
+    // envelope then throws ERR_HTTP_HEADERS_SENT, which replaces a truncated
+    // response with an unhandled one and tells the client nothing either way.
+    //
+    // So the envelope is skipped and the response is closed. The client sees the
+    // stream end early, which is the only signal HTTP still allows; the reason
+    // goes to the log, which is where the detail was going regardless.
+    if (response.headersSent) {
+      this.logger.error(
+        { err: exception, path: request.originalUrl || request.url },
+        'request.failed.mid_stream',
+      );
+      response.end();
+      return;
+    }
+
     // Health checks are the one documented exception to the error envelope.
     // Terminus signals a failing dependency by throwing, and its payload names
     // which one — which is the entire purpose of a readiness probe. Flattening

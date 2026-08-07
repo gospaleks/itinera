@@ -798,6 +798,59 @@
           "agent"
         ]
       }
+    },
+    "/api/v1/agent/chat": {
+      "post": {
+        "description": "Streams in the AI SDK UI message format (`text/event-stream`), so an `@ai-sdk/react` client consumes it directly. Omit `threadId` to start a conversation: the server creates the thread and returns its id in the `X-Thread-Id` header. Supplying a thread belonging to another user is 403 — the identity comes from the access token and never from the body (CLAUDE.md hard rule 4). Disconnecting aborts generation.",
+        "operationId": "ChatController_chatStream_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "An AI SDK UI message stream. `X-Thread-Id` names the conversation.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Send a message to the travel agent and stream the reply",
+        "tags": [
+          "agent"
+        ]
+      }
     }
   },
   "info": {
@@ -1101,6 +1154,24 @@
         "required": [
           "resourceId",
           "agents"
+        ]
+      },
+      "ChatRequestDto": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "threadId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "message"
         ]
       }
     }

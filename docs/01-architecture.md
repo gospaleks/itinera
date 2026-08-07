@@ -258,6 +258,29 @@ identity is not filtered out — it has nowhere to enter. Everything downstream,
 including the MCP tools of phase 3, reads the caller from the context rather
 than from its own arguments, which keeps the trust boundary in one function.
 
+The conversation continues from there:
+
+```
+ChatService.run(context, message, threadId?)
+   → thread created, or loaded and checked against resourceIdFrom(context)   403 / 404
+   → agent.stream(message, { memory: { thread, resource }, requestContext, abortSignal })
+   → MastraModelOutput
+   → toAISdkStream(output, { from: 'agent', version: 'v6' })                 UI message chunks
+   → pipeUIMessageStreamToResponse({ response, stream })                      SSE to the client
+```
+
+The ownership check duplicates what the reserved context key already enforces
+inside Mastra. That is deliberate: it is the only place the rule is visible in
+this project's own code, and it is what makes a cross-user request answer in the
+documented error envelope rather than in whatever the framework would say.
+
+Two consequences of streaming that the rest of the API does not have. The
+response cannot carry application fields, because its body belongs to the AI
+SDK's protocol — the thread id travels in an `X-Thread-Id` header instead. And a
+failure after the first byte cannot be an error envelope, because the status
+line is gone; `AllExceptionsFilter` detects that case and closes the response
+instead of throwing `ERR_HTTP_HEADERS_SENT` on top of the original fault.
+
 This is also why no framework router is mounted: Mastra's generic agent and
 memory routes accept `resourceId` as an ordinary request field, and the
 adapter that was supposed to override it does not

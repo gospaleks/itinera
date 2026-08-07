@@ -1,0 +1,83 @@
+import { simulateReadableStream } from 'ai';
+import { MockLanguageModelV3 } from 'ai/test';
+
+/**
+ * The chunk type `doStream` must emit.
+ *
+ * Derived from the mock's own constructor type rather than imported from
+ * `@ai-sdk/provider`, which is only a transitive dependency here — deriving it
+ * keeps this file honest against whatever `ai` is pinned to, and adds no
+ * package to reason about.
+ */
+type StreamResult = Awaited<
+  ReturnType<NonNullable<MockLanguageModelV3['doStream']>>
+>;
+type StreamPart = StreamResult extends { stream: ReadableStream<infer P> }
+  ? P
+  : never;
+
+/**
+ * A language model that answers from a script.
+ *
+ * `ai/test` rather than `@mastra/core/test-utils/llm-mock`: the latter's export
+ * map promises a `llm-mock.d.ts` that the published package does not contain,
+ * and its `createMockModel` emits the whole reply as one `text-delta`, which
+ * cannot express the assertion that tokens arrive incrementally.
+ *
+ * `MockLanguageModelV3` is assignable to an Agent's `model` because
+ * `MastraModelConfig` is a union of the Model Router's `provider/model` string
+ * and a language-model object. That is the documented seam, not a workaround.
+ *
+ * The instance records every call on `doStreamCalls`, which is how a spec proves
+ * the earlier turn of a conversation reached the model — deterministically, and
+ * without depending on anything the model chose to say.
+ */
+export function createMockModel(
+  chunks: string[],
+  { chunkDelayInMs = 5 }: { chunkDelayInMs?: number } = {},
+): MockLanguageModelV3 {
+  // Annotated as a whole rather than with per-property `as const`: the array
+  // contains a spread, which widens the element type before any contextual
+  // check can narrow the literals back.
+  const parts: StreamPart[] = [
+    { type: 'stream-start', warnings: [] },
+    { type: 'text-start', id: 'text-1' },
+    ...chunks.map((delta) => ({
+      type: 'text-delta' as const,
+      id: 'text-1',
+      delta,
+    })),
+    { type: 'text-end', id: 'text-1' },
+    {
+      type: 'finish',
+      // Both of these are objects in the v6 provider contract, where every
+      // older example shows a bare string and three flat numbers. Copying a v5
+      // snippet here produces a type error whose message names the property but
+      // not the reason.
+      finishReason: { unified: 'stop', raw: 'stop' },
+      usage: {
+        inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 20, text: 20, reasoning: 0 },
+      },
+    },
+  ];
+
+  return new MockLanguageModelV3({
+    provider: 'mock',
+    modelId: 'mock-travel-model',
+    // A function rather than a fixed result object: a `ReadableStream` can only
+    // be read once, and these specs run several turns against one model.
+    doStream: () =>
+      Promise.resolve({
+        // A real delay rather than `null`: the point of several chunks is to
+        // watch them arrive separately through the HTTP response, and a stream
+        // that resolves in one tick can be flushed as a single write.
+        stream: simulateReadableStream({ chunkDelayInMs, chunks: parts }),
+      }),
+  });
+}
+
+/** Flattens a recorded call's prompt so a spec can assert on what was sent. */
+export function promptText(call: { prompt: unknown }): string {
+  return JSON.stringify(call.prompt);
+}

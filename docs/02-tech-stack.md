@@ -130,13 +130,15 @@ under `/api/v1/agent` instead. Full evidence, alternatives and the condition
 that would justify revisiting this are in
 [`docs/adr/0002-first-party-agent-http-surface.md`](adr/0002-first-party-agent-http-surface.md).
 
-**Jest needs help importing Mastra.** `@mastra/core`'s CommonJS bundle requires
-four ESM-only packages. Node 24 resolves those through `require(esm)`, so the
-built application and every script run unmodified; Jest does not, and both
-suites share `backend/jest.esm-interop.js` to bridge it. That file holds the
-package list and how to re-derive it after a Mastra upgrade — do it at each
-upgrade, because a new ESM-only dependency appears as
-`SyntaxError: Unexpected token 'export'` and nothing else.
+**Jest needs a flag to import and run Mastra.** Two problems, one fix.
+`@mastra/core`'s CommonJS bundle requires ESM-only packages, and executing an
+agent makes Mastra resolve part of its model pipeline with a dynamic `import()`.
+Node 24 handles both, so the built application and every script run unmodified;
+Jest's VM handles neither. Both `npm test` and `npm run test:e2e` therefore
+invoke `node --experimental-vm-modules node_modules/jest/bin/jest.js` rather
+than the `jest` binary — running `npx jest` directly skips the flag and fails.
+The shared settings and the full reasoning are in
+`backend/jest.esm-interop.js`.
 
 ---
 
@@ -410,7 +412,11 @@ is to document what remains rather than to game the scanner:
 |---|---|---|
 | `MastraModule` registers `@All('*')`, and its `prefix` option does not mount it anywhere | Intercepts unrelated routes; identity cannot be derived from the JWT | Avoided entirely — the agent surface is first-party controllers. `docs/adr/0002` |
 | Fastify platform | Every `app.use()` in `main.ts` and the streaming response write are Express | Stay on `@nestjs/platform-express`; note it in the README |
-| `@mastra/core`'s CommonJS bundle requires ESM-only packages | Jest fails with `SyntaxError: Unexpected token 'export'`; the built application is unaffected, since Node 24 has `require(esm)` | `backend/jest.esm-interop.js`, shared by both Jest configs. Re-derive the package list at each Mastra upgrade |
+| `@mastra/core`'s CommonJS bundle requires ESM-only packages | Jest fails with `SyntaxError: Unexpected token 'export'`; the built application is unaffected, since Node 24 has `require(esm)` | Run Jest with `--experimental-vm-modules`, which the npm scripts do by invoking `node` directly. Transpiling those packages to CommonJS instead *looks* like it works and then breaks the next trap |
+| Mastra resolves part of its model pipeline with a dynamic `import()` | Under Jest's VM this throws `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG`, which Mastra reports as **"Exhausted all fallback models"** — a message that blames the model and hides the runner | The same `--experimental-vm-modules`. Do not chase the model configuration; check that Jest was started through the npm script |
+| `toAISdkStream` defaults to `version: 'v5'` | The project pins `ai@6`. The mismatch does not throw — parts silently go missing in the client | Pass `version: 'v6'` explicitly at every call site |
+| `@mastra/ai-sdk`'s `toAISdkFormat` | Renamed. It is now declared `(): never` and throws if called | Use `toAISdkStream`. Older Mastra docs and plan 02 §5 still use the old name |
+| `Memory` option `options.threads.generateTitle` | Still present in the type definitions, but **throws at runtime**: "The threads.generateTitle option has been moved" | Use the top-level `options.generateTitle` |
 | Mastra initialises its storage lazily, on the first call to any store method | Left alone that call is `close()` at teardown, so ~36 tables of DDL run during shutdown — or inside the first test, where it exceeds the timeout | `AgentModule.onApplicationBootstrap` initialises at boot, and `db:migrate` creates the tables ahead of both |
 | Express 5 wildcard syntax | Bare `*` routes throw "Missing parameter name" | Use named wildcards (`/*splat`) |
 | MCP SDK package rename | Silent major-version drift | Depend on `@modelcontextprotocol/sdk` only, pinned `^1.x` |

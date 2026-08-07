@@ -4,7 +4,11 @@ import {
 } from '@mastra/core/request-context';
 
 import type { RequestUser } from '../../common';
-import { createAgentRequestContext, resourceIdFrom } from '../request-context';
+import {
+  createAgentRequestContext,
+  resourceIdFrom,
+  type AgentRequestContextValues,
+} from '../request-context';
 
 const user: RequestUser = {
   id: '0199c0de-0000-7000-8000-000000000001',
@@ -54,7 +58,10 @@ describe('agent request context', () => {
   it('refuses to read an identity out of a context that never had one', () => {
     // The failure mode this guards is a context built by hand somewhere in a
     // later stage: it must fail loudly rather than scope a query to undefined.
-    const bare = new RequestContext();
+    // The generic is spelled out rather than cast: an empty context is a
+    // legitimate value of the type, and a cast here would hide the very
+    // mismatch this asserts on.
+    const bare = new RequestContext<AgentRequestContextValues>();
 
     expect(() => resourceIdFrom(bare)).toThrow(/no resource id/i);
   });

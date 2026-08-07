@@ -3,6 +3,7 @@ export { loadConfiguration, type AppConfiguration } from './configuration';
 export { EnvSchema, validateEnv, type Env } from './env.schema';
 export {
   THROTTLERS,
+  THROTTLE_CHAT,
   THROTTLE_CHANGE_PASSWORD,
   THROTTLE_FORGOT_PASSWORD,
   THROTTLE_LOGIN,

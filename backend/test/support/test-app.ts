@@ -1,3 +1,4 @@
+import type { MastraModelConfig } from '@mastra/core/llm';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
@@ -9,9 +10,10 @@ import { inArray } from 'drizzle-orm';
 import type { Response } from 'supertest';
 import type { App } from 'supertest/types';
 
+import { MASTRA_INSTANCE, createMastra } from '../../src/agent';
 import { AppModule } from '../../src/app.module';
 import { applyRoutingConventions } from '../../src/app.setup';
-import { THROTTLERS } from '../../src/config';
+import { THROTTLERS, loadConfiguration } from '../../src/config';
 import { DRIZZLE, schema, type DrizzleDatabase } from '../../src/database';
 
 const { users } = schema;
@@ -26,6 +28,17 @@ export interface TestAppOptions {
    * one, which is a bad property for a suite to have.
    */
   throttling?: boolean;
+
+  /**
+   * Replaces the travel agent's language model.
+   *
+   * Storage stays the real PostgreSQL — the assertions worth making are about
+   * what lands in `mastra_threads` and `mastra_messages` and about who may read
+   * it, none of which a stubbed store would prove. Only the model is faked, and
+   * only because the alternative is a networked, rate-limited, non-deterministic
+   * dependency in a suite that runs on every change.
+   */
+  agentModel?: MastraModelConfig;
 }
 
 export interface TestApp {
@@ -58,6 +71,12 @@ export async function createTestApp(
       throttlers: THROTTLERS,
       skipIf: () => true,
     } satisfies ThrottlerModuleOptions);
+  }
+
+  if (options.agentModel) {
+    builder
+      .overrideProvider(MASTRA_INSTANCE)
+      .useValue(createMastra(loadConfiguration(), options.agentModel));
   }
 
   const moduleFixture = await builder.compile();

@@ -86,3 +86,17 @@ export const THROTTLE_FORGOT_PASSWORD = {
 };
 export const THROTTLE_RESET_PASSWORD = { limit: 5, ttl: hours(1) };
 export const THROTTLE_CHANGE_PASSWORD = { limit: 5, ttl: hours(1) };
+
+/**
+ * Stricter than the catch-all, and sized against the *model provider* rather
+ * than against this server.
+ *
+ * One chat turn is not one upstream request: from stage 3 it fans out into a
+ * title generation, and from stage 6 a scope classification, before the main
+ * model runs at all. Gemini's free tier has been reported as low as 10 requests
+ * per minute for Flash (docs/plans/02-agent-core.md §5 records the conflicting
+ * figures and the decision to size against the lower bound), so a limit above
+ * this would only convert our 429 into the provider's — later, less clearly,
+ * and after spending part of a daily quota.
+ */
+export const THROTTLE_CHAT = { limit: 10, ttl: minutes(1) };

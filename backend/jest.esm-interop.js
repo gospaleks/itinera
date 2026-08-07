@@ -1,79 +1,48 @@
 /**
- * Jest settings that let the suites import Mastra.
- *
- * `@mastra/core` ships a CommonJS bundle that `require`s several ESM-only
- * packages. Node 24 resolves that through `require(esm)`, so `node dist/main`
- * and every script in `src/scripts/` run fine — this is purely a Jest
- * limitation, and the fix belongs in the test configuration rather than in the
- * application.
+ * Jest settings that let the suites import and *run* Mastra.
  *
  * Shared by `jest.config.js` and `test/jest-e2e.js` so the two cannot drift.
  *
- * ## The package list
+ * ## Why this exists
  *
- * Derived by intersecting what `node_modules/@mastra/**\/*.cjs` requires with
- * the packages declaring `"type": "module"` and offering no `require` export
- * condition, then following their dependencies. Everything else Mastra reaches
- * for — `zod`, `croner`, `xxhash-wasm`, `@a2a-js/sdk`, `@isaacs/ttlcache`,
- * `@mastra/schema-compat` — ships a dual build and resolves normally.
+ * Two separate problems, one fix.
  *
- * Two things make the list longer than a first look suggests:
+ * 1. `@mastra/core`'s CommonJS bundle requires several ESM-only packages
+ *    (`p-map`, `tokenx`, `@sindresorhus/slugify`). Node 24 resolves those
+ *    through `require(esm)`, so the built application and every script run
+ *    unmodified; Jest's own module registry does not.
+ * 2. Executing an agent makes Mastra resolve part of its model pipeline with a
+ *    dynamic `import()`. Inside Jest's VM that throws
+ *    `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG`, and Mastra reports it as
+ *    "Exhausted all fallback models" — a message that points at the model
+ *    rather than at the test runner, which is what makes it expensive to
+ *    diagnose.
  *
- * - **`main` is not evidence of a CommonJS build.** Under `"type": "module"`
- *   the file `main` points at is ESM as well, so the only reliable signal is
- *   the absence of a `require` export condition.
- * - **`escape-string-regexp` is here for its nested copies only.**
- *   `@sindresorhus/slugify` and `@sindresorhus/transliterate` each depend on
- *   v5, which is ESM, while the hoisted root copy is a CommonJS v4 that other
- *   packages use. The pattern below matches both, which is harmless.
+ * Both are fixed by running Jest with `--experimental-vm-modules`, which the
+ * `test` and `test:e2e` scripts do by invoking `node` directly rather than the
+ * `jest` binary, so the flag travels on every platform without `cross-env`.
  *
- * Re-derive the list when Mastra is upgraded. A new ESM-only dependency
- * surfaces as `SyntaxError: Unexpected token 'export'` naming the file, and the
- * stack trace names the package.
+ * ## Why there is no transform allowlist any more
+ *
+ * An earlier version of this file transpiled those ESM-only packages to
+ * CommonJS with a hand-maintained `transformIgnorePatterns` exception. That
+ * fixed problem 1 and could not fix problem 2, and the two are incompatible:
+ * with VM modules enabled Jest loads `p-map` as real ESM, so a CommonJS
+ * translation of it fails with `ReferenceError: exports is not defined`.
+ *
+ * Leaving `node_modules` untransformed is therefore both the simpler and the
+ * only workable option — and it removes a package list that had to be
+ * re-derived after every Mastra upgrade.
  */
 
-const ESM_ONLY_DEPENDENCIES = [
-  'p-map',
-  'tokenx',
-  'escape-string-regexp',
-  '@sindresorhus/(slugify|transliterate)',
-];
-
-/**
- * `.mjs` is included because `tokenx` ships `dist/index.mjs`, and an extension
- * Jest does not resolve never reaches the transform in the first place.
- */
+/** `.mjs` because some ESM-only dependencies ship only that extension. */
 const moduleFileExtensions = ['js', 'mjs', 'json', 'ts'];
 
 const transform = {
-  '^.+\\.(ts|js|mjs)$': [
-    'ts-jest',
-    {
-      // These overrides exist for the dependencies above, not for our own
-      // sources: every `.ts` file here already resolves as CommonJS under
-      // `module: nodenext`, because `package.json` declares no
-      // `"type": "module"`. `resolvePackageJsonExports` is turned off only
-      // because TypeScript rejects it alongside `moduleResolution: node`.
-      tsconfig: {
-        allowJs: true,
-        module: 'commonjs',
-        moduleResolution: 'node',
-        resolvePackageJsonExports: false,
-      },
-    },
-  ],
+  '^.+\\.ts$': 'ts-jest',
 };
-
-/**
- * Narrow by design: a blanket `node_modules` exception would transform every
- * dependency on every run, for four packages' worth of benefit.
- */
-const transformIgnorePatterns = [
-  `/node_modules/(?!(${ESM_ONLY_DEPENDENCIES.join('|')})/)`,
-];
 
 module.exports = {
   moduleFileExtensions,
   transform,
-  transformIgnorePatterns,
 };

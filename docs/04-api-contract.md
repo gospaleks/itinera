@@ -404,7 +404,8 @@ verify-then-swap flow and is not needed for the demo. `emailVerified` and
 Both return the `@nestjs/terminus` result shape, `{ status, info, error, details }`
 — **not** the standard error envelope, even on failure. A readiness probe whose
 job is to say *which* dependency is down would be useless flattened into
-`INTERNAL_ERROR`, so this is the one documented exception to §2.
+`INTERNAL_ERROR`, so this is one of the two documented exceptions to §2; the
+other is a failure part-way through the agent stream, in §6.2.
 
 ```jsonc
 // GET /health/ready — 200 OK
@@ -444,9 +445,16 @@ covered by the global guards, the error envelope and the response serialiser.
 | Method | Path | Auth | Rate limit | Purpose |
 |---|---|---|---|---|
 | `GET` | `/agent/status` | Bearer | default | Identity the agent acts under, and the registered agents |
+| `POST` | `/agent/chat` | Bearer | 10 / minute | Send a message, stream the reply |
 
-Streaming chat and thread management arrive in stages 2 and 3 of
-`docs/plans/02-agent-core.md` and will be added here as they land.
+Thread management — list, rename, delete, history — arrives in stage 3 of
+`docs/plans/02-agent-core.md`.
+
+The chat limit is stricter than the catch-all and is sized against the **model
+provider**, not this server: one turn becomes several upstream calls once titles
+(stage 3) and the scope classifier (stage 6) exist, against a free tier reported
+as low as 10 requests per minute. A looser limit would only convert our 429 into
+the provider's, later and less clearly.
 
 **The identity rule, which every route in this section obeys.** The resource id
 the agent acts under is derived from the verified access token by
@@ -479,6 +487,48 @@ the client — the same mechanism that keeps `password_hash` out of a response
 boundary observable: an e2e spec calls it with one user's token and another
 user's id planted in both the query and the body, and asserts the response is
 unchanged.
+
+### 6.2 `POST /agent/chat` — Bearer
+
+Sends one message to the travel agent and streams the reply.
+
+```jsonc
+// request
+{
+  "message": "Predloži mi tri dana u Rimu",  // 1–4000 characters, trimmed
+  "threadId": "0199c0de-…"                   // optional; omit to start a conversation
+}
+```
+
+The response is **not** JSON. It is an
+[AI SDK UI message stream](https://ai-sdk.dev) — `Content-Type:
+text/event-stream`, with `x-vercel-ai-ui-message-stream: v1` — so an
+`@ai-sdk/react` `useChat` client consumes it without a translation layer. The
+headers are set by the AI SDK itself, from its own `UI_MESSAGE_STREAM_HEADERS`.
+
+`X-Thread-Id` on the response names the conversation. When the request omitted
+`threadId` the server created one; the client must keep that value and send it
+back on the next turn. It travels as a header rather than in the body because
+the body belongs to the AI SDK's protocol and must not carry application fields.
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN` (the thread belongs
+to another user), `NOT_FOUND` (no such thread), `RATE_LIMITED`.
+
+Notes: the conversation is scoped to the caller's id, taken from the verified
+access token. A `threadId` naming someone else's thread is refused with 403
+rather than silently answered from a different conversation, and there is no
+request field through which a `resourceId` could be supplied at all
+(`docs/01-architecture.md` §3.3). Streaming is `fetch`-based, so the token stays
+in the `Authorization` header and out of URLs (§5 of that document).
+Disconnecting aborts generation — an abandoned browser tab stops costing model
+quota.
+
+**Exception to §2, the second and last one.** A failure *after* the first byte
+of the stream cannot be an error envelope: the status line and headers are
+already sent. Such a request ends with a truncated stream and no envelope, and
+the reason is logged as `request.failed.mid_stream`. Every failure reachable
+*before* generation starts — validation, auth, ownership, rate limit — is a
+normal envelope with the codes above.
 
 ---
 

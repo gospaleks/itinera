@@ -296,8 +296,17 @@ more.** Any change to `jest.config.js`, `test/jest-e2e.js` or
 `jest.esm-interop.js` invalidates ts-jest's transform cache, so the next run
 recompiles the whole project. Measured on 2026-08-06: the unit suite went from
 4.8 s to **106 s with three timeouts**, then straight back to 4.8 s and 95/95 on
-the following run, with nothing changed in between. Re-run once before
-investigating.
+the following run, with nothing changed in between.
+
+**The spec that loses this race is always `password-recovery.e2e-spec.ts`**, and
+it is the least interesting one to debug. It waits on real mail through Mailpit,
+so it is the only spec whose duration depends on something other than this
+process; when a recompile eats the budget, its polls time out and seven of its
+tests fail together while everything else passes. Observed three times on
+2026-08-07, each time green on the immediate re-run.
+
+**So: re-run once before investigating any e2e failure.** A second failure is a
+finding; the first is usually the cache.
 
 ### 4.4 Verified environment
 
@@ -331,7 +340,7 @@ Two infrastructure facts worth not rediscovering the hard way:
 |---|---|---|
 | 0 | Dependencies, env, config, Mastra instance bootstrap | **complete** |
 | 1 | Agent module, identity contract, `GET /agent/status` | **complete** |
-| 2 | Streaming "hello agent" with memory threads | pending |
+| 2 | Travel agent, memory threads, streaming `POST /agent/chat` | **complete** |
 | 3 | Thread management REST + ownership + titles | pending |
 | 4 | Preferences schema + endpoint + profile injection | pending |
 | 5 | Native tools: weather + currency | pending |
@@ -403,12 +412,16 @@ Facts stage 1 settled:
     With the tables created by the migration step (8 s, once) the same cold run
     is **14.7 s and 60/60 green**. Warm baseline before the agent module existed
     was 10.8 s, so the module itself costs ~3 s across six spec files.
-11. **Both Jest configurations share `backend/jest.esm-interop.js`.**
-    `@mastra/core`'s CommonJS bundle requires four ESM-only packages; Node 24
-    resolves that through `require(esm)` and the built application is fine, but
-    Jest is not. That file carries the exact package list, why `main` is not
-    evidence of a CommonJS build, and how to re-derive the list after a Mastra
-    upgrade.
+11. **Both Jest suites run through `node --experimental-vm-modules`**, which the
+    `test` and `test:e2e` scripts do by invoking `node_modules/jest/bin/jest.js`
+    directly. `npx jest` skips the flag and fails. Without it Jest can neither
+    import Mastra (its CommonJS bundle requires ESM-only packages) nor execute
+    an agent (Mastra resolves part of the model pipeline with a dynamic
+    `import()`), and the second failure is reported as **"Exhausted all fallback
+    models"** — blaming the model rather than the runner. `jest.esm-interop.js`
+    holds the shared settings and the reasoning, including why the earlier
+    approach of transpiling those packages to CommonJS cannot work alongside
+    the flag.
 12. **`npm run openapi:export` now needs PostgreSQL running.** It boots the
     whole `AppModule`, which includes `AgentModule`, which initialises storage.
     Unavoidable in either direction — the lazy variant would hit the database at
@@ -416,6 +429,51 @@ Facts stage 1 settled:
 13. **`itinera_test` now contains the 36 `mastra_*` tables too.** The Drizzle
     boundary spec still passes: it scans migration and schema *files*, and
     nothing in `src/database/` mentions them.
+
+Facts stage 2 settled:
+
+14. **The agent's model is a constructor parameter, not a config read.**
+    `createTravelAgent(model)` takes a `MastraModelConfig`, which is a union of
+    the Model Router's `provider/model` string *and* a language-model object.
+    Production passes `config.agent.model`; `createTestApp({ agentModel })`
+    passes a `MockLanguageModelV3` from `ai/test`, overriding `MASTRA_INSTANCE`.
+    Storage stays the real PostgreSQL — the assertions worth making are about
+    what lands in `mastra_threads`/`mastra_messages` and who may read it. **No
+    test ever calls a real model**; the real-model check is the manual `curl` in
+    `docs/plans/02-agent-core.md` stage 2.
+15. **Memory across turns is asserted on what the model was *sent*.** The mock's
+    reply is scripted, so it can prove nothing; `model.doStreamCalls[n].prompt`
+    can. That is how "the agent remembers the earlier turn" is a deterministic
+    assertion rather than a hope.
+16. **The streaming chain is three calls, and each has a trap.**
+    `agent.stream(...)` → `toAISdkStream(output, { from: 'agent', version: 'v6' })`
+    → `pipeUIMessageStreamToResponse({ response, stream })`. `format: 'aisdk'`
+    does **not** exist in 1.57; `toAISdkFormat` is a tombstone that throws;
+    `version: 'v6'` is mandatory because the default is v5 and parts silently
+    vanish otherwise. `pipeUIMessageStreamToResponse` calls `writeHead` itself,
+    so `X-Thread-Id` must be set before it.
+17. **`AllExceptionsFilter` now returns early when `response.headersSent`.** A
+    stream can fail after its status line, and writing the envelope then throws
+    `ERR_HTTP_HEADERS_SENT` on top of the original fault. It logs
+    `request.failed.mid_stream` and ends the response. This is the second
+    documented exception to the error envelope, after the health probes
+    (`docs/04-api-contract.md` §6.2).
+18. **Thread ownership is checked in `ChatService` even though Mastra already
+    enforces it** through the reserved key. The duplication is the point: it is
+    the only place the rule is visible in our own code, and it produces our
+    error envelope — 403 `FORBIDDEN` for someone else's thread, 404 for an
+    unknown one.
+19. **The suite is 98 unit + 70 e2e = 168 specs**, green on 2026-08-07, and
+    `openapi.json` is 15 paths / 16 operations. The e2e suite is ~25 s warm, up
+    from ~14 s: `agent-chat.e2e-spec.ts` calls `app.listen(0)` and reads the
+    response with `fetch`, because supertest buffers the body and cannot
+    observe chunks arriving separately.
+20. **The AI SDK v6 provider contract is not the v5 one, and the difference is
+    quiet.** In `test/support/mock-model.ts`, `finishReason` is an object
+    (`{ unified, raw }`) and `usage` is nested (`inputTokens: { total, noCache,
+    cacheRead, cacheWrite }`). Every older example shows a bare `'stop'` and
+    three flat numbers, and the resulting type error names the property without
+    explaining why.
 
 ---
 

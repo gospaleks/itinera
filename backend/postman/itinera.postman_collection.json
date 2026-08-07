@@ -680,6 +680,57 @@
             },
             "description": "Reports the identity the agent acts under and the agents registered on the runtime. `resourceId` is derived from the verified access token and from nowhere else: a resourceId or userId sent in the query or the body is ignored, not merged (CLAUDE.md hard rule 4). `agents` is empty until the travel agent is registered."
           }
+        },
+        {
+          "name": "Send a message to the travel agent and stream the reply",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"{{message}}\",\n  \"threadId\": \"{{threadId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/agent/chat",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "chat"
+              ]
+            },
+            "description": "Streams in the AI SDK UI message format (`text/event-stream`), so an `@ai-sdk/react` client consumes it directly. Omit `threadId` to start a conversation: the server creates the thread and returns its id in the `X-Thread-Id` header. Supplying a thread belonging to another user is 403 — the identity comes from the access token and never from the body (CLAUDE.md hard rule 4). Disconnecting aborts generation."
+          }
         }
       ]
     }
