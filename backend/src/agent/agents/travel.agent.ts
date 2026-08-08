@@ -27,24 +27,48 @@ availability, or to have any capability you were not given. If you do not know
 something, say so.`;
 
 /**
+ * How the lite model names a conversation.
+ *
+ * The language rule matches the one the agent itself follows: a Serbian
+ * conversation gets a Serbian title. The rest exists because a title is
+ * rendered in a fixed-width sidebar, and a model left unconstrained writes a
+ * sentence.
+ */
+const TITLE_INSTRUCTIONS = `Generate a short title for this conversation.
+
+Rules:
+- Write it in the same language the user wrote in.
+- Three to five words, at most 60 characters.
+- No quotation marks and no closing punctuation.
+- Name the subject of the conversation, not the fact that it is a conversation.
+
+Reply with the title alone.`;
+
+/**
  * The travel agent.
  *
- * The model is a parameter rather than read from configuration in here, and
- * that is load-bearing: `MastraModelConfig` is a union of the Model Router's
+ * Both models are parameters rather than configuration reads, and that is
+ * load-bearing: `MastraModelConfig` is a union of the Model Router's
  * `provider/model` string *and* a language-model object, so production passes
- * the configured string while tests pass a mock. It is the seam that keeps the
- * whole suite off the network and out of the free-tier quota.
+ * the configured strings while tests pass mocks. It is the seam that keeps the
+ * whole suite off the network and out of the free-tier quota — and `titleModel`
+ * is a separate parameter precisely so a test can keep title traffic out of the
+ * chat model's recorded calls.
  *
  * Memory takes no `storage`, on purpose — it falls back to the one the Mastra
  * instance already owns, so there is a single `PostgresStore` and a single
- * pool. `lastMessages` is the only option set: `semanticRecall` and
- * `generateTitle` already default to off, and titles arrive in stage 3.
+ * pool.
  *
- * Note for anyone adding title generation later: it goes at the top level of
- * `options`. The nested `options.threads.generateTitle` form still exists in
- * the types but throws at runtime.
+ * `generateTitle` sits at the **top level** of `options`. The nested
+ * `options.threads.generateTitle` form still type-checks and throws at runtime.
+ * Generation runs only while a thread's title is empty, so a thread renamed
+ * through `PATCH /agent/threads/:id` keeps the name the user gave it, and it is
+ * fire-and-forget: it does not delay the reply, and a test has to poll for it.
  */
-export function createTravelAgent(model: MastraModelConfig): Agent {
+export function createTravelAgent(
+  model: MastraModelConfig,
+  titleModel: MastraModelConfig,
+): Agent {
   return new Agent({
     id: TRAVEL_AGENT_ID,
     name: 'Itinera travel planner',
@@ -55,6 +79,10 @@ export function createTravelAgent(model: MastraModelConfig): Agent {
       options: {
         // How much of the conversation is replayed to the model each turn.
         lastMessages: 10,
+        generateTitle: {
+          model: titleModel,
+          instructions: TITLE_INSTRUCTIONS,
+        },
       },
     }),
   });

@@ -6,7 +6,7 @@ import {
   type ThrottlerModuleOptions,
 } from '@nestjs/throttler';
 import cookieParser from 'cookie-parser';
-import { inArray } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import type { Response } from 'supertest';
 import type { App } from 'supertest/types';
 
@@ -15,6 +15,7 @@ import { AppModule } from '../../src/app.module';
 import { applyRoutingConventions } from '../../src/app.setup';
 import { THROTTLERS, loadConfiguration } from '../../src/config';
 import { DRIZZLE, schema, type DrizzleDatabase } from '../../src/database';
+import { createMockModel } from './mock-model';
 
 const { users } = schema;
 
@@ -39,6 +40,17 @@ export interface TestAppOptions {
    * dependency in a suite that runs on every change.
    */
   agentModel?: MastraModelConfig;
+
+  /**
+   * Replaces the model that names threads. Pass one only to assert on a title.
+   *
+   * Leaving it unset does **not** fall back to `agentModel`: it gets a mock of
+   * its own, below. Title generation is unawaited, so sharing one model would
+   * append a title call to `agentModel.doStreamCalls` at an index nothing can
+   * predict — and a spec asserting on `doStreamCalls[n]` would start failing
+   * intermittently, for a reason that looks nothing like the cause.
+   */
+  titleModel?: MastraModelConfig;
 }
 
 export interface TestApp {
@@ -73,10 +85,15 @@ export async function createTestApp(
     } satisfies ThrottlerModuleOptions);
   }
 
-  if (options.agentModel) {
-    builder
-      .overrideProvider(MASTRA_INSTANCE)
-      .useValue(createMastra(loadConfiguration(), options.agentModel));
+  if (options.agentModel || options.titleModel) {
+    builder.overrideProvider(MASTRA_INSTANCE).useValue(
+      createMastra(loadConfiguration(), {
+        model: options.agentModel,
+        // A throwaway mock rather than `options.agentModel`, so title traffic
+        // never lands in the chat model's recorded calls. See `titleModel` above.
+        titleModel: options.titleModel ?? createMockModel(['Razgovor']),
+      }),
+    );
   }
 
   const moduleFixture = await builder.compile();
@@ -104,6 +121,21 @@ export async function createTestApp(
 
       if (created.length > 0) {
         // Targeted deletes, never TRUNCATE (docs/03-backend-conventions.md §10).
+        //
+        // The threads go first, and by raw SQL: `mastra_threads.resourceId`
+        // holds a user id but carries no foreign key to `users`, so deleting
+        // the user leaves the conversations behind. The Drizzle schema may
+        // never declare a `mastra_*` table (src/database/__tests__/
+        // mastra-boundary.spec.ts), and that boundary scans `src/database/` —
+        // reaching the table from `test/` with an explicit statement is the
+        // intended way, not a loophole.
+        await db.execute(
+          sql`delete from mastra_threads where "resourceId" in (${sql.join(
+            created.map((id) => sql`${id}`),
+            sql`, `,
+          )})`,
+        );
+
         await db.delete(users).where(inArray(users.id, created));
       }
 

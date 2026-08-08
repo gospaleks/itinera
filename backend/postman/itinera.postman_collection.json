@@ -731,6 +731,223 @@
             },
             "description": "Streams in the AI SDK UI message format (`text/event-stream`), so an `@ai-sdk/react` client consumes it directly. Omit `threadId` to start a conversation: the server creates the thread and returns its id in the `X-Thread-Id` header. Supplying a thread belonging to another user is 403 — the identity comes from the access token and never from the body (CLAUDE.md hard rule 4). Disconnecting aborts generation."
           }
+        },
+        {
+          "name": "List the caller's conversations",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/agent/threads",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "threads"
+              ]
+            },
+            "description": "Most recently active first. Scoped to the identity in the access token, so there is no filter parameter and no way to ask for anyone else's (CLAUDE.md hard rule 4). Unpaginated: a user's conversations do not grow the way one conversation's messages do. A `title` of null means the thread has not been titled yet."
+          }
+        },
+        {
+          "name": "Start a conversation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"{{title}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/agent/threads",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "threads"
+              ]
+            },
+            "description": "Creates an empty thread owned by the caller. `title` is optional and normally omitted — an untitled thread is titled automatically after its first turn, and supplying one here opts out of that. Sending a message with no `threadId` to `POST /agent/chat` creates a thread too, so this endpoint is only needed to open an empty conversation up front."
+          }
+        },
+        {
+          "name": "Rename a conversation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"{{title}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/agent/threads/{id}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "threads",
+                "{id}"
+              ]
+            },
+            "description": "A renamed thread is never auto-titled afterwards: generation runs only while the title is empty, so the name the user chose stands."
+          }
+        },
+        {
+          "name": "Delete a conversation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/agent/threads/{id}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "threads",
+                "{id}"
+              ]
+            },
+            "description": "Removes the thread and every message in it, in one transaction. Irreversible: the transcript is not archived anywhere else."
+          }
+        },
+        {
+          "name": "Read a conversation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/agent/threads/{id}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "threads",
+                "{id}",
+                "messages"
+              ]
+            },
+            "description": "Returns one page of messages in the AI SDK UI format — the same shape `POST /agent/chat` streams, so a client renders history and live replies through one type. **Page 0 is the newest page** and higher pages go further back, while messages within a page read chronologically: open a conversation on page 0, then fetch page 1 when the user scrolls up."
+          }
         }
       ]
     }

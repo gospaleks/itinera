@@ -11,10 +11,12 @@ import { AgentService } from './agent.service';
 import { ChatController } from './chat.controller';
 import { ChatService } from './chat.service';
 import { MASTRA_INSTANCE, mastraProvider } from './mastra.provider';
+import { ThreadsController } from './threads.controller';
+import { ThreadsService } from './threads.service';
 
 @Module({
-  controllers: [AgentController, ChatController],
-  providers: [mastraProvider, AgentService, ChatService],
+  controllers: [AgentController, ChatController, ThreadsController],
+  providers: [mastraProvider, AgentService, ChatService, ThreadsService],
   exports: [MASTRA_INSTANCE],
 })
 export class AgentModule

@@ -16,6 +16,11 @@ type StreamPart = StreamResult extends { stream: ReadableStream<infer P> }
   ? P
   : never;
 
+/** Derived the same way, and for the same reason, as `StreamPart`. */
+type GenerateResult = Awaited<
+  ReturnType<NonNullable<MockLanguageModelV3['doGenerate']>>
+>;
+
 /**
  * A language model that answers from a script.
  *
@@ -62,6 +67,27 @@ export function createMockModel(
     },
   ];
 
+  /**
+   * The same reply, not streamed.
+   *
+   * Required, not a nicety. `MockLanguageModelV3` throws `Not implemented` for
+   * any method left unset, and Mastra's **title generation** reaches for this
+   * one: `generateTitleFromUserMessage` only takes the streaming path when
+   * `isSupportedLanguageModel` recognises the model, and a bare mock is not
+   * recognised, so it falls through to a non-streaming call. The failure is
+   * quiet — Mastra catches it, logs `Error generating title`, and the thread
+   * simply stays untitled — and test logging is `silent`, so nothing surfaces.
+   */
+  const generated: GenerateResult = {
+    content: [{ type: 'text', text: chunks.join('') }],
+    finishReason: { unified: 'stop', raw: 'stop' },
+    usage: {
+      inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+      outputTokens: { total: 20, text: 20, reasoning: 0 },
+    },
+    warnings: [],
+  };
+
   return new MockLanguageModelV3({
     provider: 'mock',
     modelId: 'mock-travel-model',
@@ -74,6 +100,7 @@ export function createMockModel(
         // that resolves in one tick can be flushed as a single write.
         stream: simulateReadableStream({ chunkDelayInMs, chunks: parts }),
       }),
+    doGenerate: () => Promise.resolve(generated),
   });
 }
 

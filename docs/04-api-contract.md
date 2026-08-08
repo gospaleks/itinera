@@ -446,15 +446,25 @@ covered by the global guards, the error envelope and the response serialiser.
 |---|---|---|---|---|
 | `GET` | `/agent/status` | Bearer | default | Identity the agent acts under, and the registered agents |
 | `POST` | `/agent/chat` | Bearer | 10 / minute | Send a message, stream the reply |
-
-Thread management — list, rename, delete, history — arrives in stage 3 of
-`docs/plans/02-agent-core.md`.
+| `GET` | `/agent/threads` | Bearer | default | List the caller's conversations |
+| `POST` | `/agent/threads` | Bearer | default | Start a conversation |
+| `PATCH` | `/agent/threads/{id}` | Bearer | default | Rename a conversation |
+| `DELETE` | `/agent/threads/{id}` | Bearer | default | Delete a conversation and its messages |
+| `GET` | `/agent/threads/{id}/messages` | Bearer | default | Read one page of a conversation |
 
 The chat limit is stricter than the catch-all and is sized against the **model
-provider**, not this server: one turn becomes several upstream calls once titles
-(stage 3) and the scope classifier (stage 6) exist, against a free tier reported
-as low as 10 requests per minute. A looser limit would only convert our 429 into
-the provider's, later and less clearly.
+provider**, not this server: one turn is already two upstream calls — the reply
+and the generated title — and becomes three once the scope classifier (stage 6)
+exists, against a free tier reported as low as 10 requests per minute. A looser
+limit would only convert our 429 into the provider's, later and less clearly.
+Thread management carries no override because it costs a query, not a token.
+
+**There is no `chats` table.** Conversations are Mastra memory threads in
+`mastra_threads` / `mastra_messages`, and these five routes are thin
+authenticated wrappers over the Memory API
+([`docs/plans/02-agent-core.md`](plans/02-agent-core.md) §4.1). The transcript is
+a conversation log, not the source of truth for structured trip data — that is
+the `trips` table in phase 3 — so nothing durable depends on it.
 
 **The identity rule, which every route in this section obeys.** The resource id
 the agent acts under is derived from the verified access token by
@@ -529,6 +539,140 @@ already sent. Such a request ends with a truncated stream and no envelope, and
 the reason is logged as `request.failed.mid_stream`. Every failure reachable
 *before* generation starts — validation, auth, ownership, rate limit — is a
 normal envelope with the codes above.
+
+### 6.3 `GET /agent/threads` — Bearer
+
+Lists the caller's conversations, most recently active first.
+
+```jsonc
+// 200 OK — ThreadListResponseSchema
+{
+  "threads": [
+    {
+      "id": "61e58090-d21b-4eab-aa89-1b0df09c04b8",
+      "title": "Trodnevni itinerar za Rim",  // null until the agent names it
+      "createdAt": "2026-08-07T22:49:10.104Z",
+      "updatedAt": "2026-08-07T22:49:10.104Z"
+    }
+  ]
+}
+```
+
+Errors: `UNAUTHENTICATED`, `RATE_LIMITED`.
+
+Notes: unpaginated, deliberately. A user's conversations do not grow the way one
+conversation's messages do, and a sidebar wants the whole list; the response is
+an object rather than a bare array so that judgement can be revised without
+breaking every client. There is no filter parameter, because there is nothing to
+filter by — the list is scoped to the access token and a caller cannot ask for
+anyone else's.
+
+**`title: null` means "not named yet"**, and the distinction is real. Mastra
+stores an untitled thread as an empty string; the mapper converts it, so a
+client can render a placeholder instead of a blank row.
+
+### 6.4 `POST /agent/threads` — Bearer
+
+Starts a conversation. Only needed to open an empty one up front — sending a
+message with no `threadId` to §6.2 also creates one.
+
+```jsonc
+// request — the whole body is optional
+{
+  "title": "Zimovanje"   // 1–120 characters, trimmed; omit to let the agent name it
+}
+
+// 201 Created — ThreadResponseSchema
+{ "id": "…", "title": "Zimovanje", "createdAt": "…", "updatedAt": "…" }
+```
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `RATE_LIMITED`.
+
+Notes: supplying a `title` here **opts out of automatic naming**, because
+generation only runs while a thread's title is empty. That is a consequence
+worth stating rather than a rule this API invented.
+
+### 6.5 `PATCH /agent/threads/{id}` — Bearer
+
+Renames a conversation.
+
+```jsonc
+// request
+{ "title": "Rim, moj plan" }   // required, 1–120 characters, trimmed
+
+// 200 OK — ThreadResponseSchema
+{ "id": "…", "title": "Rim, moj plan", "createdAt": "…", "updatedAt": "…" }
+```
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
+`RATE_LIMITED`.
+
+Notes: `title` is required rather than optional, so an empty body is a validation
+error instead of a silent no-op. A renamed thread is never auto-titled
+afterwards — the name the user chose stands.
+
+### 6.6 `DELETE /agent/threads/{id}` — Bearer
+
+Deletes a conversation and every message in it. Answers **204** with an empty
+body.
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
+`RATE_LIMITED`.
+
+Notes: irreversible, and the transcript is not archived anywhere else. The
+messages go in the same transaction as the thread row — by an explicit delete
+inside `@mastra/pg`, not by a foreign-key cascade, which matters only if someone
+later inspects the schema and finds no `ON DELETE CASCADE` to explain it.
+
+### 6.7 `GET /agent/threads/{id}/messages` — Bearer
+
+Returns one page of a conversation, in the same AI SDK UI message format §6.2
+streams — so a client renders history and live replies through one type.
+
+```jsonc
+// GET /agent/threads/{id}/messages?page=0&perPage=50
+// 200 OK — ThreadMessagesResponseSchema
+{
+  "messages": [
+    {
+      "id": "…",
+      "role": "user",                                  // system | user | assistant
+      "parts": [{ "type": "text", "text": "Idem u Rim" }]
+    }
+  ],
+  "total": 2,
+  "page": 0,
+  "perPage": 1,
+  "hasMore": true
+}
+```
+
+Query: `page` (integer ≥ 0, default 0) and `perPage` (1–100, default 50). Both
+are coerced from strings, so `?perPage=10` is valid; `?perPage=1000` is
+`VALIDATION_FAILED` rather than a silently clamped value.
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
+`RATE_LIMITED`.
+
+**Page 0 is the newest page**, and higher pages go further back, while messages
+*within* a page read oldest-first. This is not an accident of the wrapper: given
+no explicit ordering, Mastra's `recall` takes the most recent `perPage` messages
+and reverses them. It is also the order a chat client wants — open a conversation
+on page 0, fetch page 1 when the user scrolls up — so it is passed through rather
+than corrected.
+
+Notes: `parts` is the one deliberately open shape in this document. The part
+union belongs to the AI SDK and grows with every tool the agent gains, so the
+response schema pins only that each part declares a `type` and lets the rest
+travel. A closed schema would not reject an unknown part, it would silently strip
+it, and the client would render a message with pieces missing and no error
+anywhere.
+
+Ownership is checked in this application's own code before any read, and that is
+load-bearing rather than defensive: Mastra's memory API does not enforce access
+control, and `listThreads`, `recall`, `updateThread` and `deleteThread` would all
+act on another user's thread if handed its id. §6.2's reserved-context-key
+guarantee constrains the *agent* path only.
 
 ---
 

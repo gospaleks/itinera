@@ -101,9 +101,11 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
 - **Active plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md).
-  Stages 0 and 1 are **complete**; progress and the facts they settled are in
+  Stages 0 through 3 are **complete**; progress and the facts they settled are in
   §4.5 below. Stage 1 departed from the written plan — see
-  [`docs/adr/0002`](docs/adr/0002-first-party-agent-http-surface.md).
+  [`docs/adr/0002`](docs/adr/0002-first-party-agent-http-surface.md) — and
+  stages 2 and 3 each recorded their own departures in the plan itself, forced
+  by the installed Mastra version rather than chosen.
 - **Focus:** backend only. The frontend directory is intentionally empty; its
   structure will be decided later and is **not** to be scaffolded proactively.
 
@@ -341,7 +343,7 @@ Two infrastructure facts worth not rediscovering the hard way:
 | 0 | Dependencies, env, config, Mastra instance bootstrap | **complete** |
 | 1 | Agent module, identity contract, `GET /agent/status` | **complete** |
 | 2 | Travel agent, memory threads, streaming `POST /agent/chat` | **complete** |
-| 3 | Thread management REST + ownership + titles | pending |
+| 3 | Thread management REST + ownership + titles | **complete** |
 | 4 | Preferences schema + endpoint + profile injection | pending |
 | 5 | Native tools: weather + currency | pending |
 | 6 | Scope guardrail | pending |
@@ -458,11 +460,15 @@ Facts stage 2 settled:
     `request.failed.mid_stream` and ends the response. This is the second
     documented exception to the error envelope, after the health probes
     (`docs/04-api-contract.md` §6.2).
-18. **Thread ownership is checked in `ChatService` even though Mastra already
-    enforces it** through the reserved key. The duplication is the point: it is
-    the only place the rule is visible in our own code, and it produces our
-    error envelope — 403 `FORBIDDEN` for someone else's thread, 404 for an
-    unknown one.
+18. **Thread ownership is checked in our own code, and that is the enforcement.**
+    ~~Mastra already enforces it through the reserved key, so this is defence in
+    depth.~~ **Corrected in stage 3** (§4.5.25): the reserved key constrains the
+    *agent* path only. Mastra's memory documentation states that "the memory
+    system doesn't enforce access control" and that the caller must authorise
+    before querying — `listThreads`, `recall`, `updateThread` and `deleteThread`
+    are direct store calls that act on any thread id handed to them. The check
+    also produces our error envelope: 403 `FORBIDDEN` for someone else's thread,
+    404 for an unknown one.
 19. **The suite is 98 unit + 70 e2e = 168 specs**, green on 2026-08-07, and
     `openapi.json` is 15 paths / 16 operations. The e2e suite is ~25 s warm, up
     from ~14 s: `agent-chat.e2e-spec.ts` calls `app.listen(0)` and reads the
@@ -474,6 +480,52 @@ Facts stage 2 settled:
     cacheRead, cacheWrite }`). Every older example shows a bare `'stop'` and
     three flat numbers, and the resulting type error names the property without
     explaining why.
+
+Facts stage 3 settled:
+
+21. **`ThreadsService` owns every thread operation, including the one
+    `ChatService` needs.** `requireOwned(context, threadId)` returns the
+    *thread*, not its id, because `rename` needs its metadata; `ChatService` no
+    longer has a private copy. All six methods take an `AgentRequestContext`,
+    never a `userId`. The two exceptions were already there from stage 2 and did
+    not change.
+22. **`Memory` and its store have different signatures for the same operations,
+    and the mismatch type-checks in one direction.**
+    `Memory.deleteThread(threadId)` takes a **positional string**; the store's
+    takes `{ threadId }`. `Memory.updateThread({ id, title, metadata })` requires
+    `metadata` and **overwrites** rather than merges — a rename that omits it
+    erases whatever Mastra wrote there, which is why an e2e spec seeds metadata
+    and asserts it survives. Nothing in `src/` calls `storage.getStore('memory')`.
+23. **`GET /agent/threads/:id/messages` pages backwards: page 0 is the *newest*
+    page**, while messages within a page read oldest-first. Not a choice this
+    project made — `recall` without an explicit `orderBy` sets
+    `shouldGetNewestAndReverse`, taking the last `perPage` messages and reversing
+    them. It is also what a chat client wants, so it is passed through. The
+    thread list is unpaginated (`perPage: false`); this is the only paginated
+    endpoint in the API.
+24. **Title generation is fire-and-forget, runs only while a thread's title is
+    empty, and had two traps.** (a) It calls **`doGenerate`**, not `doStream`:
+    `generateTitleFromUserMessage` only streams for a model
+    `isSupportedLanguageModel` recognises, and a bare mock is not one. A mock
+    without `doGenerate` throws `Not implemented`, Mastra catches it, logs
+    `Error generating title`, and the thread stays untitled — invisible, because
+    test logging is `silent`. (b) Sharing one mock between the agent and the
+    title model files title calls into `doStreamCalls` at an unpredictable index,
+    which would make `agent-chat.e2e-spec.ts`'s `doStreamCalls[1]` assertion
+    flaky. Hence `createMastra(config, { model, titleModel })` and
+    `createTestApp({ agentModel, titleModel })`, where an unset `titleModel` gets
+    a throwaway mock rather than falling back to `agentModel`.
+25. **A thread created with a title is never auto-titled**, so `POST
+    /agent/threads` with a `title` and `PATCH` both opt out permanently. Product
+    behaviour, recorded in `docs/04-api-contract.md` §6.4/§6.5, not an
+    optimisation.
+26. **`createTestApp().close()` now deletes `mastra_threads` rows too**, by raw
+    SQL keyed on `resourceId`. There is no foreign key from `mastra_threads` to
+    `users`, so deleting the user left orphan conversations — true since stage 2,
+    and stage 3 creates far more of them. Permitted because the Drizzle boundary
+    spec scans `src/database/`, not `test/`.
+27. **The suite is 99 unit + 87 e2e = 186 specs**, green on 2026-08-07, and
+    `openapi.json` is 18 paths / 21 operations. The e2e suite is ~24 s warm.
 
 ---
 

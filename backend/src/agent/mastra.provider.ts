@@ -20,6 +20,22 @@ import {
 export const MASTRA_INSTANCE = Symbol('MASTRA_INSTANCE');
 
 /**
+ * Language models substituted by the e2e suite.
+ *
+ * Two fields rather than one because the agent uses two models and a test
+ * usually wants to watch only the first. Title generation streams through
+ * whichever model it is given, so pointing both at one mock would file title
+ * calls alongside chat calls in the same `doStreamCalls` array, at an index
+ * that depends on when an unawaited background task happened to finish.
+ */
+export interface MastraModelOverrides {
+  /** The travel agent's conversational model. */
+  model?: MastraModelConfig;
+  /** The cheap model that names threads. */
+  titleModel?: MastraModelConfig;
+}
+
+/**
  * Builds the canonical Mastra instance: PostgreSQL-backed storage, persisted
  * tracing, and the registered agents.
  *
@@ -28,14 +44,13 @@ export const MASTRA_INSTANCE = Symbol('MASTRA_INSTANCE');
  * controllers under `/api/v1/agent`, never a mounted framework router
  * (docs/adr/0002-first-party-agent-http-surface.md).
  *
- * `modelOverride` exists for the e2e suite, which substitutes a mock language
- * model while keeping the real PostgreSQL storage — the persistence and
- * ownership assertions are the point, and the model is not. Nothing in `src/`
- * passes it.
+ * `overrides` exists for the e2e suite, which substitutes mock language models
+ * while keeping the real PostgreSQL storage — the persistence and ownership
+ * assertions are the point, and the models are not. Nothing in `src/` passes it.
  */
 export function createMastra(
   config: AppConfiguration,
-  modelOverride?: MastraModelConfig,
+  overrides: MastraModelOverrides = {},
 ): Mastra {
   return new Mastra({
     storage: createMastraStorage(resolveMastraStorageUrl(config)),
@@ -43,7 +58,12 @@ export function createMastra(
     agents: {
       // Key matches the agent's own id. They are allowed to differ, which only
       // makes `getAgent(key)` and `getAgentById(id)` ambiguous.
-      [TRAVEL_AGENT_ID]: createTravelAgent(modelOverride ?? config.agent.model),
+      [TRAVEL_AGENT_ID]: createTravelAgent(
+        overrides.model ?? config.agent.model,
+        // The lite model, by decision: a title is a one-line summary and does
+        // not need the model that plans the trip (docs/plans/02-agent-core.md §4.5).
+        overrides.titleModel ?? config.agent.modelLite,
+      ),
     },
   });
 }
