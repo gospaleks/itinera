@@ -245,6 +245,23 @@ describe('Agent threads (e2e)', () => {
       const session = await register();
       const threadId = await chat(session.accessToken, 'Šta da vidim u Nišu?');
 
+      // Settle the turn before deleting it, and not out of caution — deleting
+      // during it produces the wrong result.
+      //
+      // Title generation is fire-and-forget, and Mastra writes the finished
+      // title back with `memory.createThread({ threadId, title })`, whose store
+      // call is an **upsert**. A title landing after the thread was deleted
+      // therefore re-creates the row: titled, empty, and back in the list. The
+      // forensics are unambiguous — the resurrected row carried this suite's
+      // mock title and zero messages.
+      //
+      // That race belongs to Mastra and is real in production too, on the narrow
+      // path where a user deletes a conversation in the second after sending the
+      // first message of it. It is recorded in CLAUDE.md §4.5 for stage 7 rather
+      // than worked around here; what this wait fixes is the spec, which means
+      // to assert that deleting a *settled* conversation removes it.
+      await waitForTitle(threadId);
+
       const before = await context.db.execute<{ count: string }>(
         sql`select count(*)::text as count from mastra_messages where thread_id = ${threadId}`,
       );

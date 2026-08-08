@@ -175,6 +175,8 @@ backend/
 │  │  ├─ agent.service.ts         #   the entry point into the Mastra runtime
 │  │  ├─ request-context.ts       #   the identity contract — hard rule 4 lives here
 │  │  ├─ mastra.provider.ts       #   MASTRA_INSTANCE, the single Mastra object
+│  │  ├─ agents/                  #   the travel agent and its instructions
+│  │  ├─ context/                 #   what the prompt is built from — profile injection
 │  │  ├─ config/                  #   storage (PostgresStore) and observability
 │  │  └─ dto/
 │  └─ mcp/                        # phase 3+ — own MCP servers
@@ -222,10 +224,11 @@ is no HTTP request at all.
   Registration writes the account and its empty profile in one transaction. A
   transaction spanning two modules would mean handing a `DrizzleTransaction`
   across a module boundary, which is exactly the coupling this ownership rule
-  exists to prevent. In phase 1 the profile's entire behaviour is
-  `INSERT (user_id)`; phase 3 gives it real content and takes the table with it.
-  Moving one repository file then is cheap — unwinding a cross-module transaction
-  would not be.
+  exists to prevent. Phase 2 stage 4 gave the profile real content — a closed,
+  versioned preferences document and the two `/users/me/preferences` routes — and
+  it stayed here, because the argument above is about the registration
+  transaction and that has not changed. A module of its own remains cheap to
+  extract later; unwinding a cross-module transaction would not be.
 - `MailModule` is a leaf: it depends on nothing but configuration, and everything
   may depend on it.
 - `DatabaseModule` and `ConfigModule` are global.
@@ -235,7 +238,10 @@ is no HTTP request at all.
   (`src/database/__tests__/mastra-boundary.spec.ts`). The module owns the
   *lifecycle* instead: it initialises the store at boot and shuts Mastra down
   after the HTTP server closes. It reads application data through
-  `UsersService`, like any other module.
+  `UsersService`, like any other module — since stage 4 that is literal rather
+  than aspirational: `AgentModule` imports `UsersModule`, and `mastraProvider`
+  injects `UsersService` to give the agent the profile loader it renders into
+  the system prompt.
 
 ### 3.3 How identity reaches the agent
 
@@ -258,12 +264,23 @@ identity is not filtered out — it has nowhere to enter. Everything downstream,
 including the MCP tools of phase 3, reads the caller from the context rather
 than from its own arguments, which keeps the trust boundary in one function.
 
+The personalisation of the prompt hangs off the same key. `MASTRA_RESOURCE_ID_KEY`
+is what the agent's `instructions` function reads to load a travel profile, so the
+profile in the prompt and the conversation in memory are scoped by one value from
+one source. The context itself stays a **single key**: `RequestContext` values are
+written into `mastra_ai_spans` by `serializeForSpan()`, so preferences carried
+there would be persisted with every trace. They are loaded at prompt-resolution
+time and go no further.
+
 The conversation continues from there:
 
 ```
 ChatService.run(context, message, threadId?)
    → thread created, or loaded and checked against resourceIdFrom(context)   403 / 404
    → agent.stream(message, { memory: { thread, resource }, requestContext, abortSignal })
+   → instructions resolved per request from requestContext                    src/agent/agents/
+        → UsersService.findPreferences(resourceId)                            the same id, no second source
+        → withTravelProfile(INSTRUCTIONS, preferences)                        src/agent/context/
    → MastraModelOutput
    → toAISdkStream(output, { from: 'agent', version: 'v6' })                 UI message chunks
    → pipeUIMessageStreamToResponse({ response, stream })                      SSE to the client
@@ -535,7 +552,7 @@ key index rather than scattering through it, and rows sort by creation time.
 | Table | Notes |
 |---|---|
 | `users` | `email` is stored lower-cased, enforced by `CHECK (email = lower(email))` rather than by convention, so the unique index genuinely guarantees one account per address; `password_hash` is nullable so a future social-login user can exist without one; `email_verified` is a boolean, false by default and non-blocking |
-| `travel_profiles` | `user_id` is both primary key and foreign key — the 1:1 relationship and the ownership boundary are expressed in the schema itself. Created automatically at registration so no later code has to handle a missing profile. PostGIS and pgvector columns are added by hand-written SQL migration. |
+| `travel_profiles` | `user_id` is both primary key and foreign key — the 1:1 relationship and the ownership boundary are expressed in the schema itself. Created automatically at registration so no later code has to handle a missing profile. `preferences` is one `jsonb` document governed by a closed, versioned Zod schema at the service boundary rather than by columns, so a new preference costs no migration; the `home_city` column phase 1 carried was dropped in migration 0002 once `homeCity` became one of its fields. PostGIS and pgvector columns are added by hand-written SQL migration, and `home_location` will be derived from `preferences.homeCity` rather than stored beside it. |
 | `refresh_tokens` | `token_hash`, `family_id`, `expires_at`, `revoked_at`, plus context (`user_agent`, `ip`) for the future "active sessions" view |
 | `verification_tokens` | `token_hash`, `type` (enum), `expires_at`, `used_at` |
 

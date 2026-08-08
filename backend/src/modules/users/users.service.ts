@@ -7,6 +7,13 @@ import {
   type DrizzleExecutor,
 } from '../../database';
 import {
+  TravelPreferencesSchema,
+  emptyPreferences,
+  parseStoredPreferences,
+  type TravelPreferences,
+  type UpdatePreferencesRequest,
+} from './dto';
+import {
   EmailAlreadyRegisteredException,
   UserNotFoundException,
 } from './exceptions';
@@ -48,8 +55,8 @@ export class UsersService {
    *
    * Both rows or neither. `travel_profiles.user_id` is primary key and foreign
    * key at once, so a user without a profile is a state no later code is written
-   * to handle — the agent in phase 2 reads the profile without checking that it
-   * exists.
+   * to handle: `updatePreferences` treats a missing profile as a missing user,
+   * and the agent reads the document straight through `findPreferences`.
    *
    * @throws EmailAlreadyRegisteredException
    */
@@ -174,6 +181,82 @@ export class UsersService {
 
     this.logger.info({ userId: user.id }, 'user.password_changed');
     return user;
+  }
+
+  /**
+   * The caller's travel profile.
+   *
+   * @throws UserNotFoundException
+   */
+  async getPreferences(id: string): Promise<TravelPreferences> {
+    const stored = await this.travelProfiles.findPreferences(id);
+
+    if (!stored) {
+      throw new UserNotFoundException();
+    }
+
+    return parseStoredPreferences(stored);
+  }
+
+  /**
+   * The same read, answering the empty document instead of throwing.
+   *
+   * The one preferences read that does **not** throw, for the same shape of
+   * reason `findByEmail` does not: its caller is the agent, where a profile is
+   * advisory context rather than the thing being asked for. An account deleted
+   * inside an access token's window (ADR-0001) would otherwise turn a chat turn
+   * into a 404 raised from inside the model pipeline, where the error envelope
+   * cannot reach it — and "plan a trip without knowing they like museums" is a
+   * better answer than a failed request.
+   */
+  async findPreferences(id: string): Promise<TravelPreferences> {
+    const stored = await this.travelProfiles.findPreferences(id);
+
+    return stored ? parseStoredPreferences(stored) : emptyPreferences();
+  }
+
+  /**
+   * Merges a patch into the stored document and returns the result.
+   *
+   * The merge is a plain spread because the stored shape is dense: a key present
+   * in the patch wins, a key absent from it keeps its stored answer, and `null`
+   * for a scalar clears it without needing a rule of its own. The result is
+   * validated before it is written, so a document that has been in the column
+   * since an older schema version cannot survive a patch unmigrated.
+   *
+   * Inside a transaction with the row locked on the read: this is a
+   * read-modify-write of a single `jsonb` document, and two patches landing
+   * together would otherwise resolve as last-write-wins, dropping the earlier
+   * one with nothing to show for it.
+   *
+   * @throws UserNotFoundException
+   */
+  async updatePreferences(
+    id: string,
+    patch: UpdatePreferencesRequest,
+  ): Promise<TravelPreferences> {
+    const updated = await this.db.transaction(async (tx) => {
+      const stored = await this.travelProfiles.findPreferencesForUpdate(id, tx);
+
+      if (!stored) {
+        return null;
+      }
+
+      const merged = TravelPreferencesSchema.parse({
+        ...parseStoredPreferences(stored),
+        ...patch,
+      });
+
+      await this.travelProfiles.updatePreferences(id, merged, tx);
+      return merged;
+    });
+
+    if (!updated) {
+      throw new UserNotFoundException();
+    }
+
+    this.logger.info({ userId: id }, 'user.preferences_updated');
+    return updated;
   }
 
   /** @throws UserNotFoundException */

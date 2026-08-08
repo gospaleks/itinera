@@ -1,6 +1,12 @@
 import { Agent } from '@mastra/core/agent';
 import type { MastraModelConfig } from '@mastra/core/llm';
+import { MASTRA_RESOURCE_ID_KEY } from '@mastra/core/request-context';
 import { Memory } from '@mastra/memory';
+
+import {
+  withTravelProfile,
+  type TravelProfileLoader,
+} from '../context/profile-injection';
 
 /** The record key this agent is registered under, and its own id. */
 export const TRAVEL_AGENT_ID = 'travel';
@@ -64,16 +70,48 @@ Reply with the title alone.`;
  * Generation runs only while a thread's title is empty, so a thread renamed
  * through `PATCH /agent/threads/:id` keeps the name the user gave it, and it is
  * fire-and-forget: it does not delay the reply, and a test has to poll for it.
+ *
+ * `loadPreferences` is **required**, not optional. An optional dependency is one
+ * a call site can forget, and forgetting this one does not fail — it produces a
+ * working agent that has quietly stopped personalising anything. Requiring it
+ * turns that into a compile error at the two places that build a Mastra instance.
  */
 export function createTravelAgent(
   model: MastraModelConfig,
   titleModel: MastraModelConfig,
+  loadPreferences: TravelProfileLoader,
 ): Agent {
   return new Agent({
     id: TRAVEL_AGENT_ID,
     name: 'Itinera travel planner',
     description: 'Plans trips and answers questions about travelling.',
-    instructions: INSTRUCTIONS,
+    /**
+     * Resolved per request, which is Mastra's documented mechanism for exactly
+     * this — personalising a prompt from `requestContext`
+     * (@mastra/core/dist/docs/references/docs-server-request-context.md,
+     * "Dynamic instructions"). The alternative, overriding `instructions` on the
+     * `agent.stream()` call, would move half of the system prompt into
+     * `ChatService` and leave `getInstructions()` describing something the model
+     * never saw.
+     *
+     * The key read here is the same one that scopes the caller's memory, so the
+     * profile is fetched for the subject of the verified JWT and for nobody else.
+     * `get` is typed as returning a string but answers `undefined` for a key that
+     * was never set — a context built anywhere other than
+     * `createAgentRequestContext` names no user, and an agent with no user gets
+     * the base prompt rather than a guess.
+     */
+    instructions: async ({ requestContext }) => {
+      const userId: string | undefined = requestContext.get(
+        MASTRA_RESOURCE_ID_KEY,
+      );
+
+      if (!userId) {
+        return INSTRUCTIONS;
+      }
+
+      return withTravelProfile(INSTRUCTIONS, await loadPreferences(userId));
+    },
     model,
     memory: new Memory({
       options: {

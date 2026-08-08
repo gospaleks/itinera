@@ -1,4 +1,24 @@
+import {
+  MASTRA_RESOURCE_ID_KEY,
+  RequestContext,
+} from '@mastra/core/request-context';
+
+import { emptyPreferences, type TravelPreferences } from '../../modules/users';
 import { TRAVEL_AGENT_ID, createTravelAgent } from '../agents/travel.agent';
+import { createAgentRequestContext } from '../request-context';
+
+/** Counts its calls, so a spec can assert how many reads one resolution costs. */
+const loaderFor = (preferences: TravelPreferences) => {
+  const calls: string[] = [];
+
+  return {
+    calls,
+    load: (userId: string) => {
+      calls.push(userId);
+      return Promise.resolve(preferences);
+    },
+  };
+};
 
 describe('travel agent', () => {
   // Plain strings stand in for the models: this asserts the agent's shape, and
@@ -6,6 +26,7 @@ describe('travel agent', () => {
   const agent = createTravelAgent(
     'google/gemini-2.5-flash',
     'google/gemini-2.5-flash-lite',
+    () => Promise.resolve(emptyPreferences()),
   );
 
   it('is registered under the id the chat service resolves', () => {
@@ -38,6 +59,93 @@ describe('travel agent', () => {
     expect(threads?.generateTitle).toBeUndefined();
     expect(generateTitle).toMatchObject({
       model: 'google/gemini-2.5-flash-lite',
+    });
+  });
+
+  describe('instructions', () => {
+    const user = {
+      id: '0199f2f0-0000-7000-8000-000000000001',
+      email: 'traveller@example.test',
+    };
+
+    it('carries the profile of the caller the context names', async () => {
+      const loader = loaderFor({
+        ...emptyPreferences(),
+        homeCity: 'Niš',
+        budgetTier: 'budget',
+        interests: ['food', 'history'],
+      });
+      const personalised = createTravelAgent(
+        'google/gemini-2.5-flash',
+        'google/gemini-2.5-flash-lite',
+        loader.load,
+      );
+
+      const instructions = await personalised.getInstructions({
+        requestContext: createAgentRequestContext(user),
+      });
+
+      expect(instructions).toContain('Niš');
+      expect(instructions).toContain('budget-conscious');
+      expect(instructions).toContain('food, history');
+      // Keyed by the reserved resource id and by nothing else, which is what
+      // makes "the profile is the caller's" structural rather than careful.
+      expect(loader.calls).toEqual([user.id]);
+    });
+
+    it('resolves once per request, so a turn costs one profile read', async () => {
+      const loader = loaderFor(emptyPreferences());
+      const personalised = createTravelAgent(
+        'google/gemini-2.5-flash',
+        'google/gemini-2.5-flash-lite',
+        loader.load,
+      );
+
+      await personalised.getInstructions({
+        requestContext: createAgentRequestContext(user),
+      });
+
+      expect(loader.calls).toHaveLength(1);
+    });
+
+    it('falls back to the base prompt when no user is named', async () => {
+      const loader = loaderFor(emptyPreferences());
+      const personalised = createTravelAgent(
+        'google/gemini-2.5-flash',
+        'google/gemini-2.5-flash-lite',
+        loader.load,
+      );
+
+      // A context built anywhere other than `createAgentRequestContext` names
+      // nobody. The agent must then plan without a profile rather than guess at
+      // one — reading a profile for an unidentified caller is the failure this
+      // guards, and it would be invisible in a reply.
+      const instructions = await personalised.getInstructions({
+        requestContext: new RequestContext(),
+      });
+
+      expect(instructions).toContain('You are Itinera');
+      expect(instructions).not.toContain('Traveller profile');
+      expect(loader.calls).toHaveLength(0);
+    });
+
+    it('adds nothing for a user who has set no preferences', async () => {
+      const { load } = loaderFor(emptyPreferences());
+      const personalised = createTravelAgent(
+        'google/gemini-2.5-flash',
+        'google/gemini-2.5-flash-lite',
+        load,
+      );
+
+      const context = new RequestContext();
+      context.set(MASTRA_RESOURCE_ID_KEY, user.id);
+
+      // Every account starts here, so this is the common case rather than the
+      // edge one: an empty profile must cost no tokens and must not prime the
+      // model to ask about preferences it has not been given.
+      expect(
+        await personalised.getInstructions({ requestContext: context }),
+      ).not.toContain('Traveller profile');
     });
   });
 });

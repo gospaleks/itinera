@@ -2,9 +2,9 @@
 
 > **Document:** `docs/plans/02-agent-core.md`
 > **Project:** Itinera — agentic AI travel-planning web application (bachelor's thesis)
-> **Status:** In progress — stages 0, 1, 2 and 3 complete
+> **Status:** In progress — stages 0, 1, 2, 3 and 4 complete
 > **Author:** Lead engineer
-> **Last updated:** 2026-08-07
+> **Last updated:** 2026-08-09
 
 ---
 
@@ -204,11 +204,23 @@ Each stage lists goal, tasks, files, "what it settles for later stages", and a D
 **Settles for later stages:** the preferences contract that phase 3's `update_preferences` approval tool will write to.
 
 **DoD:**
-- [ ] Preferences schema defined, versioned, exported, and validated at the boundary; invalid payloads rejected with the error envelope.
-- [ ] `PATCH` endpoint persists and round-trips preferences; unknown fields rejected (closed schema).
-- [ ] Agent responses reflect the profile (e.g. budget tier, interests) — asserted via a deterministic test using a stubbed/lite model or a prompt-content assertion.
-- [ ] `userId` for profile lookup comes only from verified context, never from the model.
-- [ ] Unit tests for schema; e2e test for the endpoint.
+- [x] Preferences schema defined, versioned, exported, and validated at the boundary; invalid payloads rejected with the error envelope (`dto/preferences.schema.ts`, `dto/preferences.dto.ts`).
+- [x] `PATCH` endpoint persists and round-trips preferences; unknown fields rejected (`z.strictObject`, asserted in unit and e2e).
+- [x] Agent responses reflect the profile — asserted on `model.doStreamCalls[n].prompt` with a mock, and on `agent.getInstructions({ requestContext })` with no model at all.
+- [x] `userId` for profile lookup comes only from verified context: the loader is keyed by `MASTRA_RESOURCE_ID_KEY`, the same reserved key that scopes memory, and an e2e spec asserts one user's profile never reaches another's turn.
+- [x] Unit tests for schema; e2e tests for both endpoints (`test/users-preferences.e2e-spec.ts`, 15 specs).
+
+**Departures, and the reasons they are not the plan's text:**
+- **The schema lives in `dto/`, not at the module root.** The plan named `modules/users/preferences.schema.ts`; every existing shared schema fragment sits under `dto/` (`modules/auth/dto/email.schema.ts` and its two siblings) and `docs/03-backend-conventions.md` §1 puts them there.
+- **`travel_profiles.home_city` was dropped** (migration `0002_drop_home_city`). Phase 1 added the column and nothing ever wrote it; `homeCity` is one of the preferences fields, and an empty column shadowing a jsonb field of the same name is two places to look for one answer. Phase 3's `home_location geometry` will be *derived* from the preference by geocoding rather than stored beside a second copy of the city.
+- **Injection is Mastra's dynamic-instructions mechanism, not a per-call override.** `instructions: async ({ requestContext }) => …`, which the installed docs (`@mastra/core/dist/docs/references/docs-server-request-context.md`, "Dynamic instructions") name for exactly this: *"Personalization: tailor instructions based on user attributes, preferences, or tier."* The `options.instructions` override on `stream()` is documented only as a one-execution override. Practically it was also the smaller change: `ChatService` is untouched, the whole prompt stays in `travel.agent.ts` so stage 6 rewrites one file, and `getInstructions()` still describes what the model actually saw.
+- **`createMastra(config, deps, overrides)` gained a required dependencies parameter.** `loadPreferences` is required rather than optional on purpose: an optional dependency can be forgotten, and forgetting this one does not fail — it produces a working agent that has quietly stopped personalising. Required makes it a compile error at the two call sites. `test/support/test-app.ts` moved from `.useValue` to `.useFactory({ inject: [UsersService] })` for the same reason.
+- **One dense shape for storage, domain and response.** Every field is always present; an unset scalar is `null` and an unset list `[]`. That is what makes the patch merge a plain spread and "null clears the field" fall out of it instead of needing a rule. Lists are cleared with `[]` rather than `null`, so nothing has to map a null back into an array.
+- **Preferences got their own routes** rather than extending `PATCH /users/me`: the account shape and the agent's context are different contracts, and `/users/me` is called far more often than a profile changes.
+- **The merge runs in a transaction with `SELECT … FOR UPDATE`.** It is a read-modify-write of one jsonb document, so concurrent patches would otherwise resolve as last-write-wins with nothing to show for the lost one.
+- **No `toPreferencesResponse` mapper.** The rule requiring one exists because Drizzle rows carry `Date` objects; here the service returns a document the schema has already parsed, so the mapper would be the identity function. Recorded in `docs/03-backend-conventions.md` §3.
+
+**Found while doing this stage, and left for stage 7:** deleting a thread while its auto-title is still being generated *resurrects* it. The title write-back is `memory.createThread({ threadId, title })` and the store's `saveThread` is an upsert, so a title landing after `DELETE /agent/threads/:id` re-creates the row — titled, empty, and back in the list. It surfaced as an intermittent failure of the stage-3 delete spec once this stage's extra profile read shifted the timing; forensics on a failing run confirmed the mechanism rather than inferring it. The spec now settles the title before deleting and says why. A real fix is a stage-7 decision, not a patch: the write happens inside Mastra after our request has returned, so it needs a tombstone or an `onTitleGenerated` ownership check rather than a guard in `ThreadsService.remove`.
 
 ### Stage 5 — Native tools: weather + currency
 **Goal:** Two keyless native tools with Zod schemas, progress events, and model-vs-UI payload separation.

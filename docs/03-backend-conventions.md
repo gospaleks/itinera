@@ -128,7 +128,12 @@ Rules:
 - **Never return a database row directly.** Map to a response object explicitly,
   with a `toXResponse(domain)` function next to the schema. Explicit rather than
   a spread, because `z.iso.datetime()` rejects a `Date` instance and the mapper is
-  where `.toISOString()` belongs.
+  where `.toISOString()` belongs. The one route family without a mapper is
+  `/users/me/preferences`: `travel_profiles.preferences` is a `jsonb` document
+  parsed by `TravelPreferencesSchema` on the way out of the repository, so what
+  the service returns is already the response shape and carries no `Date`. A
+  mapper there would be the identity function, and would obscure that the stored
+  shape and the served shape are deliberately one shape.
 - Request schemas end in `RequestSchema`, response schemas in `ResponseSchema` or
   a domain noun (`AuthTokensSchema`).
 - **Zod 4 note — check ordering.** Prefer the top-level format validators
@@ -183,6 +188,7 @@ export const AuthTokensSchema = AuthSessionSchema.omit({ user: true });
 | `POST /auth/register`, `POST /auth/login` | `AuthSessionSchema` |
 | `POST /auth/refresh` | `AuthTokensSchema` |
 | `GET /users/me`, `PATCH /users/me` | `UserResponseSchema` |
+| `GET /users/me/preferences`, `PATCH /users/me/preferences` | `PreferencesResponseSchema` |
 | `POST /auth/verify-email` | `VerifyEmailResponseSchema` |
 
 The refresh token never appears in any response schema. It exists only as a

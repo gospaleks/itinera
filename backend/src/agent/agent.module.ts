@@ -6,6 +6,7 @@ import {
   type OnApplicationShutdown,
 } from '@nestjs/common';
 
+import { UsersModule } from '../modules/users';
 import { AgentController } from './agent.controller';
 import { AgentService } from './agent.service';
 import { ChatController } from './chat.controller';
@@ -15,6 +16,11 @@ import { ThreadsController } from './threads.controller';
 import { ThreadsService } from './threads.service';
 
 @Module({
+  // `AgentModule` still owns no table. It imports `UsersModule` for the same
+  // reason `AuthModule` does — to read application data through the service of
+  // the module that owns it, here the caller's travel profile
+  // (docs/01-architecture.md §3.2).
+  imports: [UsersModule],
   controllers: [AgentController, ChatController, ThreadsController],
   providers: [mastraProvider, AgentService, ChatService, ThreadsService],
   exports: [MASTRA_INSTANCE],

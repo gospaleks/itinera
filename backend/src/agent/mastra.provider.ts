@@ -4,12 +4,14 @@ import { type Provider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { loadConfiguration, type AppConfiguration } from '../config';
+import { UsersService } from '../modules/users';
 import { TRAVEL_AGENT_ID, createTravelAgent } from './agents/travel.agent';
 import { createObservability } from './config/observability.config';
 import {
   createMastraStorage,
   resolveMastraStorageUrl,
 } from './config/storage.config';
+import type { TravelProfileLoader } from './context/profile-injection';
 
 /**
  * Injection token for the application's single Mastra instance.
@@ -36,6 +38,20 @@ export interface MastraModelOverrides {
 }
 
 /**
+ * What the runtime needs from the rest of the application.
+ *
+ * Separate from `MastraModelOverrides`, and required rather than optional,
+ * because the two mean opposite things: an override is a test's choice to
+ * substitute something, while a dependency is something the instance does not
+ * work without. Collapsing them into one optional bag is how the e2e suite would
+ * end up silently running an agent that personalises nothing.
+ */
+export interface MastraDependencies {
+  /** Reads the caller's travel profile. Never throws for an unknown user. */
+  loadPreferences: TravelProfileLoader;
+}
+
+/**
  * Builds the canonical Mastra instance: PostgreSQL-backed storage, persisted
  * tracing, and the registered agents.
  *
@@ -50,6 +66,7 @@ export interface MastraModelOverrides {
  */
 export function createMastra(
   config: AppConfiguration,
+  deps: MastraDependencies,
   overrides: MastraModelOverrides = {},
 ): Mastra {
   return new Mastra({
@@ -63,16 +80,25 @@ export function createMastra(
         // The lite model, by decision: a title is a one-line summary and does
         // not need the model that plans the trip (docs/plans/02-agent-core.md §4.5).
         overrides.titleModel ?? config.agent.modelLite,
+        deps.loadPreferences,
       ),
     },
   });
 }
 
 export const mastraProvider: Provider = {
+  // ConfigService is injected for ordering only, exactly like
+  // databasePoolProvider: it cannot exist until ConfigModule has merged .env
+  // into process.env, and loadConfiguration() reads process.env. UsersService is
+  // a real dependency — it is how the agent reads a caller's travel profile,
+  // through the module that owns the table rather than by querying it
+  // (docs/01-architecture.md §3.2).
+  inject: [ConfigService, UsersService],
   provide: MASTRA_INSTANCE,
-  // Injected for ordering only, exactly like databasePoolProvider:
-  // ConfigService cannot exist until ConfigModule has merged .env into
-  // process.env, and loadConfiguration() reads process.env.
-  inject: [ConfigService],
-  useFactory: (): Mastra => createMastra(loadConfiguration()),
+  useFactory: (_config: ConfigService, users: UsersService): Mastra =>
+    createMastra(loadConfiguration(), {
+      // The non-throwing read: a chat turn for an account deleted inside its
+      // token's window plans without a profile rather than failing.
+      loadPreferences: (userId) => users.findPreferences(userId),
+    }),
 };

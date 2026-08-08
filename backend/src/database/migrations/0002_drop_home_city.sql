@@ -1,0 +1,12 @@
+-- Drop travel_profiles.home_city.
+--
+-- Phase 1 added the column and nothing ever wrote it. Phase 2 stage 4 gives
+-- `preferences` a closed, versioned schema whose fields include `homeCity`
+-- (docs/plans/02-agent-core.md §4.2), and an empty column shadowing a jsonb field
+-- of the same name is two places to look for one answer.
+--
+-- Destructive, and safe here only because the column has never held a value: it
+-- was written by no code path in phase 1, which the seeds and the e2e suite both
+-- assert. Phase 3 adds `home_location geometry(Point, 4326)` as a value *derived*
+-- from `preferences.homeCity` by geocoding, not as a second copy of it.
+ALTER TABLE "travel_profiles" DROP COLUMN "home_city";

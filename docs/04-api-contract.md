@@ -347,10 +347,12 @@ stored password no longer satisfies current policy.
 |---|---|---|---|---|
 | `GET` | `/users/me` | Bearer | default | Current user |
 | `PATCH` | `/users/me` | Bearer | default | Update `displayName`, `avatarUrl` |
+| `GET` | `/users/me/preferences` | Bearer | default | The travel profile the agent plans against |
+| `PATCH` | `/users/me/preferences` | Bearer | default | Update the travel profile |
 
 "default" means no per-route override: the catch-all throttler in §3.1 applies,
-100 per minute per client. That is a limit, not the absence of one — both routes
-can answer `RATE_LIMITED`, and both declare it.
+100 per minute per client. That is a limit, not the absence of one — every route
+here can answer `RATE_LIMITED`, and every one declares it.
 
 ```jsonc
 // GET /users/me — 200 OK
@@ -391,6 +393,71 @@ problem look like the caller's. Omitting `avatarUrl` leaves it untouched; sendin
 Changing an email address is out of scope for phase 1 — it requires a
 verify-then-swap flow and is not needed for the demo. `emailVerified` and
 `lastLoginAt` are the system's to write and are not accepted here.
+
+### 4.1 Travel preferences
+
+The travel profile is what the agent plans against: it is read on every chat turn
+and rendered into the system prompt (§6.2). It lives on its own routes rather than
+inside `/users/me` because the account shape and the agent's context are different
+contracts, and `/users/me` is called far more often than the profile changes.
+
+```jsonc
+// GET /users/me/preferences — 200 OK — PreferencesResponseSchema
+{
+  "schemaVersion": 1,          // written by the server; a client may not send it
+  "homeCity": "Niš",           // 1–80 characters, trimmed
+  "homeAirport": "INI",        // IATA, three letters, upper-cased on the way in
+  "budgetTier": "mid",         // budget | mid | comfort
+  "currency": "EUR",           // ISO 4217, three letters, upper-cased
+  "interests": ["food", "history"],   // food culture history nature nightlife art shopping sport
+  "pace": "relaxed",           // relaxed | moderate | packed
+  "mornings": "late",          // early | late
+  "dietary": ["vegetarian"],   // vegetarian vegan halal kosher gluten_free lactose_free nut_allergy
+  "accommodationType": "apartment",   // hotel | apartment | hostel
+  "mobility": "moderate",      // low | moderate | high — walking tolerance
+  "avoid": ["gužve"]           // free text, at most 10 entries of 40 characters
+}
+```
+
+Errors: `UNAUTHENTICATED`, `NOT_FOUND`, `RATE_LIMITED`.
+
+**Every field is always present.** A preference that has not been set reads as
+`null`, and an unset list as `[]`; nothing is merely absent. A freshly registered
+account therefore answers the document above with every value emptied — not a 404,
+and not `{}` — so a client can render the whole form from one response. The
+profile row is created in the same transaction as the account, so the only way to
+reach the 404 is the one §4 already describes: a token that outlived its subject.
+
+```jsonc
+// PATCH /users/me/preferences — request; every field optional, at least one required
+{
+  "pace": "relaxed",
+  "homeAirport": null,    // clears a single-value field
+  "interests": []         // clears a list
+}
+
+// 200 OK — PreferencesResponseSchema, the same shape GET returns
+```
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `NOT_FOUND`, `RATE_LIMITED`.
+
+The patch is **merged**, not substituted: a field the request does not mention
+keeps its stored answer. A single-value field is cleared by sending `null`; a list
+is cleared by sending `[]`. Lists are replaced wholesale rather than appended to,
+which is how a multi-select sends its state anyway. An empty body `{}` is
+`VALIDATION_FAILED` for the reason `PATCH /users/me` is.
+
+**The schema is closed.** An unknown field is rejected rather than stripped, so a
+caller can never believe it saved something it did not — this is the contract
+phase 3's approval-gated `update_preferences` tool is written against.
+`schemaVersion` is the server's to write: sending it is `VALIDATION_FAILED`. It is
+stamped into every stored document so that a later version of this schema can read
+an older row and know what it is looking at.
+
+Values are normalised at the boundary, so `"ini"` is stored and returned as
+`"INI"`. A code that is not three letters, or a value outside one of the closed
+vocabularies above, is `VALIDATION_FAILED` with the offending field named in
+`details`.
 
 ---
 
@@ -530,6 +597,14 @@ rather than silently answered from a different conversation, and there is no
 request field through which a `resourceId` could be supplied at all
 (`docs/01-architecture.md` §3.3). Streaming is `fetch`-based, so the token stays
 in the `Authorization` header and out of URLs (§5 of that document).
+
+**The caller's travel profile is part of every turn.** The agent's instructions
+are resolved per request: the profile stored at §4.1 is read by user id — the same
+one that scopes the conversation — and rendered into the system prompt before the
+model sees the message. There is nothing to send and nothing to switch on; setting
+a preference changes the next reply. Only fields the user actually filled in are
+rendered, so an untouched profile adds nothing to the prompt, and the agent is
+told that anything said in the conversation overrides the profile for that trip.
 Disconnecting aborts generation — an abandoned browser tab stops costing model
 quota.
 

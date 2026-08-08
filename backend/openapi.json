@@ -426,6 +426,91 @@
         ]
       }
     },
+    "/api/v1/users/me/preferences": {
+      "get": {
+        "description": "Every field is always present: a preference the user has not set reads as null, and an unset list as an empty array. A freshly registered account therefore answers the empty document rather than 404.",
+        "operationId": "UsersController_preferences_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "The travel profile the agent plans against",
+        "tags": [
+          "users"
+        ]
+      },
+      "patch": {
+        "description": "Merges the patch into the stored profile: an omitted field keeps its stored answer, null clears a single-value field, and an empty array clears a list. The schema is closed, so an unknown field is rejected rather than ignored, and schemaVersion is written by the server and cannot be supplied. At least one field must be sent.",
+        "operationId": "UsersController_updatePreferences_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePreferencesRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Update the travel profile",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/v1/auth/register": {
       "post": {
         "description": "Creates the user and an empty travel profile in one transaction, then returns an access token and sets the rotating refresh token as an httpOnly cookie scoped to /api/v1/auth. A verification email is sent, but verification is optional and no endpoint is gated on it — a mail failure does not fail registration.",
@@ -1203,6 +1288,246 @@
             "nullable": true
           }
         }
+      },
+      "PreferencesResponseDto": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "default": 1,
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "homeCity": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "default": null,
+            "nullable": true
+          },
+          "homeAirport": {
+            "type": "string",
+            "default": null,
+            "nullable": true
+          },
+          "budgetTier": {
+            "type": "string",
+            "enum": [
+              "budget",
+              "mid",
+              "comfort",
+              null
+            ],
+            "default": null,
+            "nullable": true
+          },
+          "currency": {
+            "type": "string",
+            "default": null,
+            "nullable": true
+          },
+          "interests": {
+            "default": [],
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "food",
+                "culture",
+                "history",
+                "nature",
+                "nightlife",
+                "art",
+                "shopping",
+                "sport"
+              ]
+            }
+          },
+          "pace": {
+            "type": "string",
+            "enum": [
+              "relaxed",
+              "moderate",
+              "packed",
+              null
+            ],
+            "default": null,
+            "nullable": true
+          },
+          "mornings": {
+            "type": "string",
+            "enum": [
+              "early",
+              "late",
+              null
+            ],
+            "default": null,
+            "nullable": true
+          },
+          "dietary": {
+            "default": [],
+            "maxItems": 7,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "vegetarian",
+                "vegan",
+                "halal",
+                "kosher",
+                "gluten_free",
+                "lactose_free",
+                "nut_allergy"
+              ]
+            }
+          },
+          "accommodationType": {
+            "type": "string",
+            "enum": [
+              "hotel",
+              "apartment",
+              "hostel",
+              null
+            ],
+            "default": null,
+            "nullable": true
+          },
+          "mobility": {
+            "type": "string",
+            "enum": [
+              "low",
+              "moderate",
+              "high",
+              null
+            ],
+            "default": null,
+            "nullable": true
+          },
+          "avoid": {
+            "default": [],
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdatePreferencesRequestDto": {
+        "type": "object",
+        "properties": {
+          "homeCity": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "nullable": true
+          },
+          "homeAirport": {
+            "type": "string",
+            "nullable": true
+          },
+          "budgetTier": {
+            "type": "string",
+            "enum": [
+              "budget",
+              "mid",
+              "comfort",
+              null
+            ],
+            "nullable": true
+          },
+          "currency": {
+            "type": "string",
+            "nullable": true
+          },
+          "interests": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "food",
+                "culture",
+                "history",
+                "nature",
+                "nightlife",
+                "art",
+                "shopping",
+                "sport"
+              ]
+            }
+          },
+          "pace": {
+            "type": "string",
+            "enum": [
+              "relaxed",
+              "moderate",
+              "packed",
+              null
+            ],
+            "nullable": true
+          },
+          "mornings": {
+            "type": "string",
+            "enum": [
+              "early",
+              "late",
+              null
+            ],
+            "nullable": true
+          },
+          "dietary": {
+            "maxItems": 7,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "vegetarian",
+                "vegan",
+                "halal",
+                "kosher",
+                "gluten_free",
+                "lactose_free",
+                "nut_allergy"
+              ]
+            }
+          },
+          "accommodationType": {
+            "type": "string",
+            "enum": [
+              "hotel",
+              "apartment",
+              "hostel",
+              null
+            ],
+            "nullable": true
+          },
+          "mobility": {
+            "type": "string",
+            "enum": [
+              "low",
+              "moderate",
+              "high",
+              null
+            ],
+            "nullable": true
+          },
+          "avoid": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "RegisterRequestDto": {
         "type": "object",

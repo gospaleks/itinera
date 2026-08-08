@@ -101,11 +101,12 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
 - **Active plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md).
-  Stages 0 through 3 are **complete**; progress and the facts they settled are in
+  Stages 0 through 4 are **complete**; progress and the facts they settled are in
   §4.5 below. Stage 1 departed from the written plan — see
   [`docs/adr/0002`](docs/adr/0002-first-party-agent-http-surface.md) — and
-  stages 2 and 3 each recorded their own departures in the plan itself, forced
-  by the installed Mastra version rather than chosen.
+  stages 2, 3 and 4 each recorded their own departures in the plan itself. For
+  2 and 3 the installed Mastra version forced them; stage 4's were chosen, and
+  the plan says which and why.
 - **Focus:** backend only. The frontend directory is intentionally empty; its
   structure will be decided later and is **not** to be scaffolded proactively.
 
@@ -344,7 +345,7 @@ Two infrastructure facts worth not rediscovering the hard way:
 | 1 | Agent module, identity contract, `GET /agent/status` | **complete** |
 | 2 | Travel agent, memory threads, streaming `POST /agent/chat` | **complete** |
 | 3 | Thread management REST + ownership + titles | **complete** |
-| 4 | Preferences schema + endpoint + profile injection | pending |
+| 4 | Preferences schema + endpoint + profile injection | **complete** |
 | 5 | Native tools: weather + currency | pending |
 | 6 | Scope guardrail | pending |
 | 7 | Hardening, tracing, docs, exports | pending |
@@ -526,6 +527,80 @@ Facts stage 3 settled:
     spec scans `src/database/`, not `test/`.
 27. **The suite is 99 unit + 87 e2e = 186 specs**, green on 2026-08-07, and
     `openapi.json` is 18 paths / 21 operations. The e2e suite is ~24 s warm.
+
+Facts stage 4 settled:
+
+28. **`travel_profiles.preferences` has one dense shape everywhere** — stored
+    document, domain object and HTTP response are the same object, with every
+    field always present: an unset scalar is `null`, an unset list `[]`. That is
+    what makes the patch merge a plain spread (`{ ...stored, ...patch }`) and
+    "sending `null` clears the field" fall out of it rather than needing a rule.
+    Lists are cleared with `[]`, never `null`, so nothing maps a null back into
+    an array. `TravelPreferencesSchema` is `z.strictObject` with a `.default()`
+    on every field, which is what completes the `{}` that phase 1 registration
+    wrote — **no data migration over existing rows**. `parseStoredPreferences`
+    is deliberately lenient (falls back to the empty document); the write path
+    is not, because it validates the *merged* document before storing it.
+29. **`schemaVersion` is the server's and is rejected in a request.** Nothing
+    branches on it yet — that is the point of writing it now, so a later version
+    adds a branch to `parseStoredPreferences` instead of a migration that has to
+    guess what unversioned rows meant.
+30. **The column keeps `$type<Record<string, unknown>>()`.** Honest about what
+    PostgreSQL guarantees; the Zod schema at the service boundary is the type.
+    `travel_profiles.home_city` was **dropped** in migration
+    `0002_drop_home_city` — nothing ever wrote it, `homeCity` is now a
+    preferences field, and phase 3's `home_location geometry` is to be derived
+    from that preference by geocoding rather than stored beside a second copy.
+31. **Profile injection is Mastra's dynamic-instructions mechanism.**
+    `instructions: async ({ requestContext }) => …` on the agent, reading
+    `MASTRA_RESOURCE_ID_KEY` — the same reserved key that scopes memory, so the
+    profile and the conversation are scoped by one value from one source. The
+    installed docs name this pattern for exactly this use
+    (`@mastra/core/dist/docs/references/docs-server-request-context.md`,
+    "Dynamic instructions"); `options.instructions` on `stream()` is documented
+    only as a one-execution override. **`ChatService` is untouched by stage 4**,
+    and `agent.getInstructions({ requestContext })` still describes what the
+    model actually saw — which is also how the prompt is unit-tested with no
+    model and no HTTP. Preferences are **not** put in the `RequestContext`:
+    `serializeForSpan()` would persist them into every `mastra_ai_spans` row.
+32. **`createMastra(config, deps, overrides)` takes a required `deps`.**
+    `loadPreferences` is required rather than optional because an optional
+    dependency can be forgotten, and forgetting this one does not fail — it
+    produces a working agent that has silently stopped personalising. Required
+    makes it a compile error at both call sites. Consequently
+    `test/support/test-app.ts` overrides `MASTRA_INSTANCE` with
+    **`.useFactory({ inject: [UsersService] })`, not `.useValue`** — a value
+    built outside the container has no way to reach `UsersService`.
+33. **`AgentModule` now imports `UsersModule`** and `mastraProvider` injects
+    `UsersService` (alongside the ordering-only `ConfigService`). It still owns
+    no table. The loader is `findPreferences`, the **non-throwing** read — a chat
+    turn for an account deleted inside its token's window plans without a profile
+    rather than raising a 404 from inside the model pipeline, where the error
+    envelope cannot reach it. `getPreferences` throws and serves the HTTP route.
+34. **`UsersService.updatePreferences` merges inside a transaction with
+    `SELECT … FOR UPDATE`.** It is a read-modify-write of one jsonb document;
+    without the lock two concurrent patches resolve as last-write-wins and the
+    earlier one vanishes with nothing to show for it.
+35. **An empty profile renders nothing at all.** `renderTravelProfile` returns
+    `null` when the user has set nothing, so a fresh account costs zero extra
+    tokens *and* the model is not primed to ask about preferences it has not been
+    given — "the user has not set a budget" is an invitation to ask about budgets.
+36. **Deleting a thread while its auto-title is still generating resurrects it.**
+    Found in stage 4, but it is stage 3 behaviour and Mastra's, not ours: the
+    title write-back is `memory.createThread({ threadId, title })`, and the
+    store's `saveThread` is an **upsert**. A title landing after
+    `DELETE /agent/threads/:id` therefore re-creates the row — titled, with zero
+    messages, and back in the list. Confirmed by forensics on a failing run, not
+    inferred. The window is the second or two between the first message of a
+    conversation and its title, so it is narrow but real in production.
+    `agent-threads.e2e-spec.ts` waits for the title before deleting, and says
+    why; **a fix belongs to stage 7**, and it needs a decision rather than a
+    patch — the title is written from inside Mastra after our request has
+    returned, so defending against it means a tombstone or an `onTitleGenerated`
+    ownership check, not a guard in `ThreadsService.remove`.
+37. **The suite is 130 unit + 103 e2e = 233 specs**, green on 2026-08-09, and
+    `openapi.json` is 19 paths / 23 operations. The e2e suite is ~27 s warm, up
+    from ~24 s: `users-preferences.e2e-spec.ts` builds a tenth application.
 
 ---
 

@@ -164,6 +164,65 @@ describe('Agent chat (e2e)', () => {
     expect(promptText(secondCall!)).toContain('Idem u Rim');
   });
 
+  describe('travel profile', () => {
+    it('sends the caller’s saved profile to the model', async () => {
+      const session = await register();
+
+      const saved = await request(server)
+        .patch('/api/v1/users/me/preferences')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({
+          homeCity: 'Niš',
+          budgetTier: 'budget',
+          interests: ['food', 'history'],
+        });
+
+      expect(saved.status).toBe(200);
+
+      const callsBefore = model.doStreamCalls.length;
+      await chat(session.accessToken, 'Predloži mi vikend putovanje');
+
+      // The DoD item, asserted on what the model was *sent*. The mock's reply is
+      // scripted, so a personalised answer could only ever be staged; the prompt
+      // is the only place the injection is observable.
+      const call = model.doStreamCalls[callsBefore];
+      expect(call).toBeDefined();
+      expect(promptText(call!)).toContain('Niš');
+      expect(promptText(call!)).toContain('budget-conscious');
+      expect(promptText(call!)).toContain('food, history');
+    });
+
+    it('sends no profile block for a user who has saved nothing', async () => {
+      const session = await register();
+
+      const callsBefore = model.doStreamCalls.length;
+      await chat(session.accessToken, 'Zdravo');
+
+      const call = model.doStreamCalls[callsBefore];
+      expect(call).toBeDefined();
+      expect(promptText(call!)).not.toContain('Traveller profile');
+    });
+
+    it('does not leak one user’s profile into another’s turn', async () => {
+      const mine = await register();
+      const theirs = await register();
+
+      await request(server)
+        .patch('/api/v1/users/me/preferences')
+        .set('Authorization', `Bearer ${theirs.accessToken}`)
+        .send({ homeCity: 'Kopenhagen' });
+
+      const callsBefore = model.doStreamCalls.length;
+      await chat(mine.accessToken, 'Gde da idem?');
+
+      // The profile is keyed by MASTRA_RESOURCE_ID_KEY, the same reserved key
+      // that scopes memory, so this fails the moment the loader is keyed by
+      // anything a caller can influence.
+      const call = model.doStreamCalls[callsBefore];
+      expect(promptText(call!)).not.toContain('Kopenhagen');
+    });
+  });
+
   describe('thread ownership', () => {
     it('refuses a thread belonging to another user', async () => {
       const mine = await register();

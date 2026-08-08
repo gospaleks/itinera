@@ -638,6 +638,96 @@
             },
             "description": "Patches the display name and avatar. The email cannot be changed in phase 1. At least one field must be supplied."
           }
+        },
+        {
+          "name": "The travel profile the agent plans against",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/me/preferences",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "me",
+                "preferences"
+              ]
+            },
+            "description": "Every field is always present: a preference the user has not set reads as null, and an unset list as an empty array. A freshly registered account therefore answers the empty document rather than 404."
+          }
+        },
+        {
+          "name": "Update the travel profile",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"homeCity\": \"{{homeCity}}\",\n  \"homeAirport\": \"{{homeAirport}}\",\n  \"budgetTier\": \"{{budgetTier}}\",\n  \"currency\": \"{{currency}}\",\n  \"interests\": \"{{interests}}\",\n  \"pace\": \"{{pace}}\",\n  \"mornings\": \"{{mornings}}\",\n  \"dietary\": \"{{dietary}}\",\n  \"accommodationType\": \"{{accommodationType}}\",\n  \"mobility\": \"{{mobility}}\",\n  \"avoid\": \"{{avoid}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/me/preferences",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "me",
+                "preferences"
+              ]
+            },
+            "description": "Merges the patch into the stored profile: an omitted field keeps its stored answer, null clears a single-value field, and an empty array clears a list. The schema is closed, so an unknown field is rejected rather than ignored, and schemaVersion is written by the server and cannot be supplied. At least one field must be sent."
+          }
         }
       ]
     },

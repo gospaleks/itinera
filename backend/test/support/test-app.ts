@@ -15,6 +15,7 @@ import { AppModule } from '../../src/app.module';
 import { applyRoutingConventions } from '../../src/app.setup';
 import { THROTTLERS, loadConfiguration } from '../../src/config';
 import { DRIZZLE, schema, type DrizzleDatabase } from '../../src/database';
+import { UsersService } from '../../src/modules/users';
 import { createMockModel } from './mock-model';
 
 const { users } = schema;
@@ -86,14 +87,25 @@ export async function createTestApp(
   }
 
   if (options.agentModel || options.titleModel) {
-    builder.overrideProvider(MASTRA_INSTANCE).useValue(
-      createMastra(loadConfiguration(), {
-        model: options.agentModel,
-        // A throwaway mock rather than `options.agentModel`, so title traffic
-        // never lands in the chat model's recorded calls. See `titleModel` above.
-        titleModel: options.titleModel ?? createMockModel(['Razgovor']),
-      }),
-    );
+    // `useFactory`, not `useValue`: the instance needs `UsersService` to read the
+    // caller's travel profile, and only the container can supply it. A `useValue`
+    // built outside the container could not, and the agent would answer every
+    // spec with an unpersonalised prompt — a substitution no assertion about
+    // threads or streaming would notice.
+    builder.overrideProvider(MASTRA_INSTANCE).useFactory({
+      inject: [UsersService],
+      factory: (users: UsersService) =>
+        createMastra(
+          loadConfiguration(),
+          { loadPreferences: (userId) => users.findPreferences(userId) },
+          {
+            model: options.agentModel,
+            // A throwaway mock rather than `options.agentModel`, so title traffic
+            // never lands in the chat model's recorded calls. See `titleModel` above.
+            titleModel: options.titleModel ?? createMockModel(['Razgovor']),
+          },
+        ),
+    });
   }
 
   const moduleFixture = await builder.compile();

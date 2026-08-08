@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 
 import { schema } from '../../../database';
+import { emptyPreferences } from '../dto';
 import {
   EmailAlreadyRegisteredException,
   UserNotFoundException,
@@ -50,9 +51,10 @@ describe('UsersService', () => {
 
       const profile = await profileFor(user.id);
       expect(profile).not.toBeNull();
-      // The agent in phase 2 reads preferences without checking they exist.
+      // Stored empty and completed on read by `TravelPreferencesSchema`'s
+      // defaults, which is what lets stage 4 add a schema without a data
+      // migration over every row phase 1 created.
       expect(profile?.preferences).toEqual({});
-      expect(profile?.homeCity).toBeNull();
     });
 
     it('never returns the password hash', async () => {
@@ -165,6 +167,79 @@ describe('UsersService', () => {
       // outlives the row it names (docs/adr/0001).
       await expect(service.getById(user.id)).rejects.toThrow(
         UserNotFoundException,
+      );
+    });
+  });
+
+  describe('preferences', () => {
+    it('reads a fresh account as the empty document, not as absent', async () => {
+      const user = await create();
+
+      expect(await service.getPreferences(user.id)).toEqual(emptyPreferences());
+    });
+
+    it('keeps fields the patch did not mention', async () => {
+      const user = await create();
+      await service.updatePreferences(user.id, {
+        homeCity: 'Niš',
+        budgetTier: 'budget',
+      });
+
+      const updated = await service.updatePreferences(user.id, {
+        pace: 'relaxed',
+      });
+
+      expect(updated.homeCity).toBe('Niš');
+      expect(updated.budgetTier).toBe('budget');
+      expect(updated.pace).toBe('relaxed');
+    });
+
+    it('clears a single-value field with null and a list with an empty array', async () => {
+      const user = await create();
+      await service.updatePreferences(user.id, {
+        homeCity: 'Niš',
+        interests: ['food', 'history'],
+      });
+
+      const cleared = await service.updatePreferences(user.id, {
+        homeCity: null,
+        interests: [],
+      });
+
+      expect(cleared.homeCity).toBeNull();
+      expect(cleared.interests).toEqual([]);
+    });
+
+    it('stores what it returns, so a read after a write agrees', async () => {
+      const user = await create();
+      const written = await service.updatePreferences(user.id, {
+        // Normalisation happens in the schema, so this asserts the *stored*
+        // document is the normalised one rather than the submitted one.
+        homeAirport: 'ini',
+        dietary: ['vegetarian'],
+      });
+
+      expect(written.homeAirport).toBe('INI');
+      expect(await service.getPreferences(user.id)).toEqual(written);
+      expect((await profileFor(user.id))?.preferences).toEqual(written);
+    });
+
+    it('throws when the profile is gone, and findPreferences does not', async () => {
+      const user = await create();
+      await context.db.delete(users).where(eq(users.id, user.id));
+
+      await expect(service.getPreferences(user.id)).rejects.toThrow(
+        UserNotFoundException,
+      );
+      await expect(
+        service.updatePreferences(user.id, { pace: 'packed' }),
+      ).rejects.toThrow(UserNotFoundException);
+
+      // The agent's read is the one that must not throw: a chat turn for an
+      // account deleted inside its token's window plans without a profile
+      // rather than failing from inside the model pipeline.
+      await expect(service.findPreferences(user.id)).resolves.toEqual(
+        emptyPreferences(),
       );
     });
   });
