@@ -7,12 +7,13 @@ import {
   withTravelProfile,
   type TravelProfileLoader,
 } from '../context/profile-injection';
+import { createTravelTools } from '../tools';
 
 /** The record key this agent is registered under, and its own id. */
 export const TRAVEL_AGENT_ID = 'travel';
 
 /**
- * Placeholder instructions.
+ * Interim instructions.
  *
  * Stage 6 replaces this with the scope-guarded system prompt: it enumerates the
  * agent's real capabilities, forbids inventing others, and works together with
@@ -20,6 +21,11 @@ export const TRAVEL_AGENT_ID = 'travel';
  * (docs/plans/02-agent-core.md §4.3). Until then this stays deliberately thin —
  * a prompt written now would be rewritten then, and a rich one would make the
  * guardrail's contribution impossible to measure.
+ *
+ * The tools paragraph is the one part that is not provisional. Mastra's guidance
+ * is that naming the available tools and their general purpose in the system
+ * prompt improves the model's decision about when to call one, and the schemas
+ * alone do not convey when *not* to.
  */
 const INSTRUCTIONS = `You are Itinera, a travel planning assistant.
 
@@ -28,9 +34,15 @@ travelling there.
 
 Reply in the language the user wrote in — Serbian to Serbian, English to English.
 
-Never claim to have booked anything, to have consulted live prices or
-availability, or to have any capability you were not given. If you do not know
-something, say so.`;
+You have two tools. Use get_weather_forecast when the weather bears on a plan —
+what to pack, whether a day outdoors will work. Use convert_currency for budgets
+and price comparisons. Both call live services, so prefer them over recalling
+figures from memory. When a forecast resolved to a different place than the user
+named, or a rate is from an earlier date than they asked about, say so.
+
+Never claim to have booked anything, to have checked prices or availability, or
+to have any capability you were not given. Weather forecasts and exchange rates
+are the only live data you can see. If you do not know something, say so.`;
 
 /**
  * How the lite model names a conversation.
@@ -113,6 +125,15 @@ export function createTravelAgent(
       return withTravelProfile(INSTRUCTIONS, await loadPreferences(userId));
     },
     model,
+    /**
+     * Built here rather than taken as a parameter, unlike the models and the
+     * profile loader. Those three are substituted by the e2e suite — the tools
+     * are not: they are keyless, and a spec that wants to drive them injects a
+     * `fetch` into the factory directly. Keeping them out of the signature is
+     * what leaves `mastra.provider.ts` and `test/support/test-app.ts` untouched
+     * by this stage.
+     */
+    tools: createTravelTools(),
     memory: new Memory({
       options: {
         // How much of the conversation is replayed to the model each turn.

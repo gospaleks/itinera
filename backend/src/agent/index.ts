@@ -19,3 +19,14 @@ export {
   type AgentRequestContextValues,
 } from './request-context';
 export { ThreadsService } from './threads.service';
+export {
+  CONVERT_CURRENCY_TOOL_ID,
+  FORECAST_HORIZON_DAYS,
+  GET_WEATHER_FORECAST_TOOL_ID,
+  UpstreamError,
+  createConvertCurrencyTool,
+  createTravelTools,
+  createWeatherForecastTool,
+  type ToolFetch,
+  type ToolHttpDeps,
+} from './tools';

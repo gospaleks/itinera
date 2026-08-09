@@ -346,6 +346,70 @@ only if the image is ever deployed for real.
 The image is not used for development. `npm run start:dev` on the host against
 the compose containers stays the workflow (`docs/01-architecture.md` §7).
 
+### 3.8 Outbound HTTP: the runtime's `fetch`, not an HTTP client
+
+Phase 2 stage 5 added the first outbound HTTP in `src/` — the two native agent
+tools call Open-Meteo and Frankfurter. **axios was proposed and declined**, and
+no HTTP client was added; `backend/src/agent/tools/http.ts` is the whole
+transport layer, built on Node 24's built-in `fetch`.
+
+The surface being served is three GET requests with a query string and a JSON
+body: no auth, no retries, no interceptors, no uploads, no cookies. Against
+that, four arguments:
+
+1. **It removes no code.** `fetch` + `URLSearchParams` + `AbortSignal.timeout()`
+   already covers the requirement inside the `requestJson()` helper, and that
+   helper exists regardless because these responses must be **Zod-parsed** —
+   they are parallel arrays and optional fields from services we do not control,
+   under `noUncheckedIndexedAccess`. axios would sit *under* `requestJson`, not
+   replace it.
+2. **Dependency surface.** This repository keeps a supply-chain assertion in its
+   test suite (`src/__tests__/supply-chain.spec.ts`, §4.1) because of the June
+   2026 `@mastra` incident. axios pulls `follow-redirects`, `form-data` and
+   `proxy-from-env`, and carries its own advisory history. The built-in adds
+   nothing to the tree.
+3. **Testing.** An injected `fetch` is a smaller seam than `jest.mock('axios')`
+   or an injected axios instance. The repository contains **zero** `jest.mock`
+   calls, and §5 below records how fragile the Jest/ESM setup already is — one
+   fewer package inside it is a concrete gain. `nock` and `msw` were rejected on
+   the same ground.
+4. **Idiom.** Every `createTool` example in the installed Mastra docs uses
+   `fetch` with `{ signal: abortSignal }`, and `test/support/mailpit.ts` already
+   uses the global `fetch`.
+
+Revisit only if a later phase needs retries, interceptors, or a growing number
+of HTTP integrations. Phase 3's Mapbox integration is **MCP**, a different
+transport entirely, so it does not count toward that.
+
+### 3.9 External services used by the agent tools
+
+Both are keyless and free for non-commercial use, which is why neither base URL
+is an environment variable (`docs/03-backend-conventions.md` §7.1).
+
+| Service | Endpoint | Notes |
+|---|---|---|
+| Open-Meteo geocoding | `geocoding-api.open-meteo.com/v1/search` | Resolves a place name to coordinates **and its IANA timezone** |
+| Open-Meteo forecast | `api.open-meteo.com/v1/forecast` | Daily variables; **16-day** horizon, enforced before the call |
+| Frankfurter | `api.frankfurter.dev/**v2**/rates` | Exchange rates — see below |
+
+**Frankfurter is pinned to v2, and v1 must not be restored.** v1 still responds
+and most examples still show it, but it is disqualified for this project on two
+counts. It serves only the ~31-currency ECB reference set, which does **not**
+include **RSD** — the single most likely currency question from a user planning
+travel out of Serbia — and it omits an unsupported code from the response
+*silently*: `/v1/2026-08-08?base=EUR&symbols=USD,RSD` answers `200` with
+`{"date":"2026-08-07","rates":{"USD":1.1535}}`, half the question quietly
+dropped. v2 covers 180 currencies, returns **422** for an unknown code, and
+answers with a flat array of `{date, base, quote, rate}` rather than v1's `rates`
+map. A unit spec rejects a v1-shaped payload so the older shape cannot creep
+back.
+
+The cost of v2 is that it aggregates providers beyond the ECB, so its figures are
+not strictly ECB reference rates and it publishes on weekends. That is recorded
+rather than hidden: the effective date always travels with the rate, and
+`providers=ECB` is available if a later phase wants ECB-only determinism.
+Verified against `api.frankfurter.dev/v2/openapi.json` on 2026-08-09.
+
 ---
 
 ## 4. Version pinning policy

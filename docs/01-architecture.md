@@ -178,6 +178,12 @@ backend/
 │  │  ├─ agents/                  #   the travel agent and its instructions
 │  │  ├─ context/                 #   what the prompt is built from — profile injection
 │  │  ├─ config/                  #   storage (PostgresStore) and observability
+│  │  ├─ tools/                   #   native tools — the only outbound HTTP in src/
+│  │  │  ├─ http.ts               #     the transport seam: injected fetch, timeout, Zod
+│  │  │  ├─ open-meteo.ts         #     geocoding + forecast clients
+│  │  │  ├─ frankfurter.ts        #     exchange-rate client (API v2)
+│  │  │  ├─ progress.ts           #     transient data-agent-step chunks
+│  │  │  └─ *.tool.ts             #     get_weather_forecast, convert_currency
 │  │  └─ dto/
 │  └─ mcp/                        # phase 3+ — own MCP servers
 │     └─ travel-profile/
@@ -242,6 +248,23 @@ is no HTTP request at all.
   than aspirational: `AgentModule` imports `UsersModule`, and `mastraProvider`
   injects `UsersService` to give the agent the profile loader it renders into
   the system prompt.
+- **`agent/tools/` is the backend's only outbound HTTP**, added in stage 5. It
+  calls two keyless third-party services (Open-Meteo, Frankfurter) and no
+  internal one; a tool that needs application data goes through the owning
+  module's service exactly as a controller would. The transport lives in one
+  file, `tools/http.ts`, which uses the runtime's own `fetch` and takes it as a
+  **parameter** so specs run with no network. Two rules bind anything added
+  here:
+  - **A tool never throws.** It returns a result carrying `ok: false` and a
+    reason the agent can say. A tool runs inside a response that has already
+    begun streaming, and `AllExceptionsFilter` returns early once
+    `response.headersSent` (§6 and `docs/04-api-contract.md` §6.2), so an
+    exception would truncate the reply rather than produce the error envelope.
+    This is the one place where the "services throw domain exceptions" rule of
+    §3.1 does **not** extend outward: the tool boundary converts, it does not
+    propagate.
+  - **A tool is not a module.** It owns no table, holds no state, and is
+    constructed by `createTravelTools()` inside `createTravelAgent`.
 
 ### 3.3 How identity reaches the agent
 

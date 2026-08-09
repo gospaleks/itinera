@@ -72,6 +72,24 @@ Controller  →  Service  →  Repository  →  Drizzle
 - Every method takes an optional trailing `executor: DrizzleExecutor = this.db`,
   so a caller already inside a transaction can enlist the write in it.
 
+**Agent tool** (`src/agent/tools/`, from phase 2 stage 5)
+- Sits beside a controller in the diagram, not below it: it is an *entry point*
+  into the application, driven by the model rather than by HTTP.
+- **Never throws.** It returns a result carrying `ok: false` and a `reason`
+  written for the agent to say aloud. This is the one deliberate exception to
+  the Service rule above, and it is not stylistic: a tool executes inside a
+  response that has already begun streaming, and `AllExceptionsFilter` returns
+  early once `response.headersSent`, so an escaping exception truncates the
+  user's reply and never reaches the error envelope. Mastra's own built-in tools
+  behave identically.
+- Outbound HTTP goes through `tools/http.ts`, which throws a typed
+  `UpstreamError`. Catching it and converting is the tool's job, and the tool
+  boundary is the only place that conversion happens.
+- Takes its `fetch` (and, where it needs one, its clock) as a **parameter**
+  defaulting to the real thing — see §10.
+- Reads application data through the owning module's service, exactly as a
+  controller would. It owns no table and holds no state.
+
 **Guards** run **before** pipes. A guard therefore sees the *raw* request body,
 not the validated and normalised one, so **no guard in this codebase reads a
 body**. This is not a style preference: `users.email` is lower-case by CHECK
@@ -493,6 +511,31 @@ Four facts about the e2e suite specifically:
   confines `process.env` to `src/config/`: the Mailpit *UI* port is not an
   application setting — nothing in `src/` knows the UI exists — so it belongs in
   neither `env.schema.ts` nor `.env.example`.
+- **Third-party HTTP *is* faked, and the seam is an injected `fetch`.** The
+  database and the mail server are real because the SQL and the emailed link are
+  part of what is under test. Neither reason carries over to Open-Meteo and
+  Frankfurter: they are rate-limited, non-deterministic day to day, and
+  unreachable offline — the same grounds on which the e2e suite substitutes the
+  language model.
+
+  The fake is a **parameter**, never a module mock. Tool factories take
+  `ToolHttpDeps { fetch?, timeoutMs?, now? }` defaulting to the real thing, and
+  `src/agent/__tests__/stub-fetch.ts` supplies a queue-backed `fetch` returning
+  genuine `Response` objects, a recording progress writer, and a frozen clock.
+  There are **no `jest.mock` calls anywhere in this repository** and none should
+  be added: `nock` and `msw` both risk re-opening the ESM interop problem
+  `jest.esm-interop.js` documents, and `jest.spyOn(globalThis, 'fetch')` mutates
+  a global. A parameter is the same shape as `createTravelAgent`'s
+  `loadPreferences`.
+
+  A stubbed request past the end of the queue **throws** rather than returning
+  something plausible, so "made an unexpected extra call" is a failure rather
+  than a silent pass — several specs assert exactly that by queueing fewer
+  responses than a naive implementation would consume.
+
+  What a stub cannot prove is that the upstream contract still matches the
+  schema. That is checked by running the tools against the live services when the
+  stage is done, not by a scheduled test.
 
 ---
 

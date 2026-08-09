@@ -6,6 +6,11 @@ import {
 import { emptyPreferences, type TravelPreferences } from '../../modules/users';
 import { TRAVEL_AGENT_ID, createTravelAgent } from '../agents/travel.agent';
 import { createAgentRequestContext } from '../request-context';
+import {
+  CONVERT_CURRENCY_TOOL_ID,
+  GET_WEATHER_FORECAST_TOOL_ID,
+  createTravelTools,
+} from '../tools';
 
 /** Counts its calls, so a spec can assert how many reads one resolution costs. */
 const loaderFor = (preferences: TravelPreferences) => {
@@ -45,6 +50,39 @@ describe('travel agent', () => {
     const memory = await agent.getMemory();
 
     expect(memory?.getMergedThreadConfig().lastMessages).toBe(10);
+  });
+
+  it('carries both native tools, keyed by their own ids', async () => {
+    const tools = await agent.listTools();
+
+    // Keyed by id rather than by variable name, and that is the assertion.
+    // Mastra derives the `toolName` that appears in the stream and the
+    // transcript from the *record key*, so a key of `weatherTool` would put one
+    // name on the wire while the tool's id said another, and every client and
+    // trace would have to know both.
+    expect(Object.keys(tools).sort()).toEqual([
+      CONVERT_CURRENCY_TOOL_ID,
+      GET_WEATHER_FORECAST_TOOL_ID,
+    ]);
+  });
+
+  it('describes each tool, since the description is what the model chooses on', () => {
+    const tools = createTravelTools();
+
+    for (const tool of Object.values(tools)) {
+      expect(tool.description.length).toBeGreaterThan(40);
+    }
+  });
+
+  it('names its tools in the prompt', async () => {
+    // The schemas say what a tool takes; only the prompt says when not to reach
+    // for one. Mastra's own guidance is to name them in the instructions.
+    const instructions = await agent.getInstructions({
+      requestContext: new RequestContext(),
+    });
+
+    expect(instructions).toContain(GET_WEATHER_FORECAST_TOOL_ID);
+    expect(instructions).toContain(CONVERT_CURRENCY_TOOL_ID);
   });
 
   it('names threads with the lite model, from the top-level option', async () => {

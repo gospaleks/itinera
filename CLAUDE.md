@@ -101,12 +101,14 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
 - **Active plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md).
-  Stages 0 through 4 are **complete**; progress and the facts they settled are in
+  Stages 0 through 5 are **complete**; progress and the facts they settled are in
   §4.5 below. Stage 1 departed from the written plan — see
   [`docs/adr/0002`](docs/adr/0002-first-party-agent-http-surface.md) — and
-  stages 2, 3 and 4 each recorded their own departures in the plan itself. For
+  stages 2, 3, 4 and 5 each recorded their own departures in the plan itself. For
   2 and 3 the installed Mastra version forced them; stage 4's were chosen, and
-  the plan says which and why.
+  the plan says which and why. Stage 5's came from the *upstream services* rather
+  than from Mastra: the plan's Frankfurter v1 call is disqualified for this
+  project because v1 has no RSD and hides the fact (§4.5.43).
 - **Focus:** backend only. The frontend directory is intentionally empty; its
   structure will be decided later and is **not** to be scaffolded proactively.
 
@@ -346,7 +348,7 @@ Two infrastructure facts worth not rediscovering the hard way:
 | 2 | Travel agent, memory threads, streaming `POST /agent/chat` | **complete** |
 | 3 | Thread management REST + ownership + titles | **complete** |
 | 4 | Preferences schema + endpoint + profile injection | **complete** |
-| 5 | Native tools: weather + currency | pending |
+| 5 | Native tools: weather + currency | **complete** |
 | 6 | Scope guardrail | pending |
 | 7 | Hardening, tracing, docs, exports | pending |
 
@@ -602,6 +604,95 @@ Facts stage 4 settled:
     `openapi.json` is 19 paths / 23 operations. The e2e suite is ~27 s warm, up
     from ~24 s: `users-preferences.e2e-spec.ts` builds a tenth application.
 
+Facts stage 5 settled:
+
+38. **`src/agent/tools/` is the first outbound HTTP in the backend**, and
+    `tools/http.ts` is the only file that touches the transport. It uses the
+    runtime's own `fetch` — **axios was proposed and declined**, reasoning and
+    rejected alternative in `docs/02-tech-stack.md` §5. `fetch` is a **parameter**
+    (`ToolHttpDeps`), never a global reference, which is what lets the unit specs
+    run with no network; the repository still contains **zero** `jest.mock` calls
+    and no `nock`/`msw` (either would re-open the ESM interop problem
+    `jest.esm-interop.js` documents). Base URLs and the 8 s timeout are typed
+    constants, not environment variables — a tool reading `process.env` would
+    fail `process-env-boundary.spec.ts` anyway.
+39. **A tool never throws.** An upstream failure returns `ok: false` with a
+    `reason` the agent can say. Not a style choice: a tool runs inside a response
+    that has already begun streaming, where `AllExceptionsFilter` returns early on
+    `headersSent` (§4.5.17), so a throw truncates the reply and can never produce
+    the error envelope. Clients throw `UpstreamError`; the two `execute` functions
+    are the only place it is caught. Mastra's own built-in tools behave the same
+    way.
+40. **Tools are registered keyed by their `id`, and that is load-bearing.**
+    Mastra derives the `toolName` that appears in the stream and the transcript
+    from the **record key**, not from `tool.id` — `tools: { weatherTool }` puts
+    `weatherTool` on the wire. `createTravelTools()` keys by id, as
+    `mastra.provider.ts` already does for the agent.
+41. **`createTravelAgent`'s signature did not change.** Tools are constructed
+    inside it, because unlike the models and `loadPreferences` they are never
+    substituted by the e2e suite — a spec injects a `fetch` into the tool factory
+    directly. So `mastra.provider.ts` and `test/support/test-app.ts` are untouched
+    by this stage.
+42. **Progress events carry `transient: true`.** Mastra 1.57 persists `data-*`
+    chunks into message history **by default**, so omitting the flag would write
+    "Locating Niš…" into the transcript to be replayed on every history read. The
+    plan had assumed non-persistence came free from upstream issues
+    #9874/#12985; declaring it does not depend on a defect staying unfixed. The
+    write must be `await`ed (otherwise `WritableStream is locked`) and `writer` is
+    optional on the execution context, so the call is `writer?.custom(...)`.
+43. **Frankfurter is pinned to API v2, and the reason is RSD.** v1 serves only
+    the ~31-currency ECB set, has no Serbian dinar, and drops an unsupported code
+    **silently** — a 200 with the currency simply missing. v2 covers 180
+    currencies, answers **422** for an unknown code, and returns a flat *array* of
+    `{date, base, quote, rate}` rather than v1's `rates` map. It has no `amount`
+    parameter, so the arithmetic is ours. A unit spec asserts a v1-shaped payload
+    is rejected, so the older shape cannot creep back in.
+44. **No nearest-business-day search exists, by design.** The service rolls back
+    to the last published figure itself and reports which date it used, so the
+    tool surfaces `date` against `requestedDate` instead of repeating the search.
+    That is also why only the weather tool takes a `now`: its 16-day horizon check
+    is the one piece of date logic that is ours.
+45. **The weather tool takes a place name and geocodes it.** Coordinates from the
+    model are a guess that degrades with the size of the town, and a wrong one
+    produces a confident forecast for the wrong valley rather than an error.
+    Geocoding also yields the location's **timezone**, which the forecast needs to
+    slice days locally — `timezone=auto` resolves against *this server's*
+    location. The resolved place travels back in the output because the geocoder
+    is genuinely ambiguous ("Nis" matches two Serbian settlements and an Iranian
+    one).
+46. **The suite is 173 unit + 103 e2e = 276 specs**, green on 2026-08-09.
+    `openapi.json` is unchanged at 19 paths / 23 operations — stage 5 adds no
+    route, so neither export script was run. Both tools were additionally
+    exercised against the **live** APIs, which is the only check that proves the
+    upstream contracts still match the schemas.
+47. **The stream path for progress events is not covered by an automated test,
+    but it has been verified by hand and it works.** Unit specs assert the
+    chunks against a recording writer; observing them in the HTTP response needs
+    a tool-calling mock model and an e2e, which was scoped out of stage 5. A
+    manual Postman run against real Gemini on 2026-08-09 settled the open
+    question: all three `data-agent-step` chunks arrive in the stream with their
+    `type` intact, so **`toAISdkStream` does not swallow custom data parts in
+    1.57** and issue #9874 does not apply to this chain. The same run confirmed
+    three more things no test covers, because every test uses a mock model:
+    `toolName` on the wire is `get_weather_forecast` (the record key, §4.5.40);
+    `toModelOutput` is genuinely applied — the model answered "19°C do 34°C"
+    from the rounded compact table, not the raw `18.7`/`33.5` in the payload;
+    and stage 4 composes with stage 5, since "u mom gradu" resolved through the
+    injected profile into `{"location":"Niš"}`.
+
+    **`transient: true` is confirmed to work, by querying the store directly.**
+    The stream cannot show it — `transient` is a persistence directive and is
+    stripped before the chunk goes on the wire — so it was settled in SQL
+    instead: across `mastra_messages`, `data-agent-step` appears in **0** rows
+    while `get_weather_forecast` appears in the row that carries the tool call.
+    The only persisted part types are `step-start`, `text` and
+    **`tool-invocation`**; no `data-*` part is stored at all. So progress events
+    reach the client and vanish, while the tool call and its result survive into
+    history where the model needs them on the next turn — which is also what
+    made `UiMessageSchema.parts` permissive in stage 3 the right call.
+    Automating the pair of checks is still worth doing in stage 6 or 7; the
+    behaviour itself is no longer in question.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -761,6 +852,7 @@ itinera/
 ├─ backend/               # NestJS 11 API — see docs/01-architecture.md §3
 │  ├─ src/                #   config, common, database, agent, modules, scripts
 │  │  ├─ agent/           #     Mastra instance, identity contract, /api/v1/agent
+│  │  │  └─ tools/        #       native tools + the only outbound HTTP in src/
 │  │  └─ modules/         #     auth/, users/, mail/, health/
 │  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file
 │  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin
