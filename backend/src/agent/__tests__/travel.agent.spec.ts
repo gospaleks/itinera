@@ -5,6 +5,7 @@ import {
 
 import { emptyPreferences, type TravelPreferences } from '../../modules/users';
 import { TRAVEL_AGENT_ID, createTravelAgent } from '../agents/travel.agent';
+import { SCOPE_CLASSIFIER_ID } from '../guardrails';
 import { createAgentRequestContext } from '../request-context';
 import {
   CONVERT_CURRENCY_TOOL_ID,
@@ -25,13 +26,20 @@ const loaderFor = (preferences: TravelPreferences) => {
   };
 };
 
+/**
+ * Plain strings stand in for the models: this file asserts the agent's shape,
+ * and nothing in it reaches a provider — not even the classifier, whose
+ * `processInput` is never invoked because no turn is ever run.
+ */
+const MODELS = {
+  chat: 'google/gemini-2.5-flash',
+  title: 'google/gemini-2.5-flash-lite',
+  classifier: 'google/gemini-2.5-flash-lite',
+};
+
 describe('travel agent', () => {
-  // Plain strings stand in for the models: this asserts the agent's shape, and
-  // nothing here reaches a provider.
-  const agent = createTravelAgent(
-    'google/gemini-2.5-flash',
-    'google/gemini-2.5-flash-lite',
-    () => Promise.resolve(emptyPreferences()),
+  const agent = createTravelAgent(MODELS, () =>
+    Promise.resolve(emptyPreferences()),
   );
 
   it('is registered under the id the chat service resolves', () => {
@@ -100,6 +108,53 @@ describe('travel agent', () => {
     });
   });
 
+  it('runs the scope classifier before the model, and nothing else', async () => {
+    // The registration is the whole of layer (b) being switched on. Getting it
+    // wrong fails open in the most expensive possible way: every out-of-scope
+    // message would reach the main model and be answered, and the only symptom
+    // would be a bill.
+    //
+    // `listConfiguredInputProcessors` rather than `listInputProcessors`: the
+    // latter also returns the ones Memory installs for itself, which are
+    // Mastra's business and would make this assertion a list of names that
+    // changes on upgrade.
+    const processors = await agent.listConfiguredInputProcessors();
+
+    expect(processors.map((processor) => processor.id)).toEqual([
+      SCOPE_CLASSIFIER_ID,
+    ]);
+  });
+
+  describe('the system prompt', () => {
+    let prompt: string;
+
+    beforeAll(async () => {
+      prompt = await agent.getInstructions({
+        requestContext: new RequestContext(),
+      });
+    });
+
+    it('enumerates what the agent can actually do', () => {
+      // Layer (a). The classifier lets `ambiguous` through by design, so the
+      // prompt is what handles a borderline turn — and it is also the only
+      // answer to "what can you do?", which the classifier is told to pass.
+      expect(prompt).toContain('itineraries');
+      expect(prompt).toContain('What you do');
+      expect(prompt).toContain('What you are not');
+    });
+
+    it('claims no capability the agent does not have', () => {
+      // The DoD's "without inventing features", as an assertion rather than a
+      // reading. Saved trips are the live risk: they are phase 3, they are the
+      // obvious next thing to promise, and a prompt that offers them produces
+      // an agent that cheerfully remembers plans it drops on the floor.
+      expect(prompt).toContain('Never claim to have booked anything');
+      expect(prompt).toContain('to have saved or remembered a trip for later');
+      expect(prompt).toContain('cannot browse the web');
+      expect(prompt).not.toMatch(/\bbook (a |the )?(flight|hotel)/i);
+    });
+  });
+
   describe('instructions', () => {
     const user = {
       id: '0199f2f0-0000-7000-8000-000000000001',
@@ -113,11 +168,7 @@ describe('travel agent', () => {
         budgetTier: 'budget',
         interests: ['food', 'history'],
       });
-      const personalised = createTravelAgent(
-        'google/gemini-2.5-flash',
-        'google/gemini-2.5-flash-lite',
-        loader.load,
-      );
+      const personalised = createTravelAgent(MODELS, loader.load);
 
       const instructions = await personalised.getInstructions({
         requestContext: createAgentRequestContext(user),
@@ -133,11 +184,7 @@ describe('travel agent', () => {
 
     it('resolves once per request, so a turn costs one profile read', async () => {
       const loader = loaderFor(emptyPreferences());
-      const personalised = createTravelAgent(
-        'google/gemini-2.5-flash',
-        'google/gemini-2.5-flash-lite',
-        loader.load,
-      );
+      const personalised = createTravelAgent(MODELS, loader.load);
 
       await personalised.getInstructions({
         requestContext: createAgentRequestContext(user),
@@ -148,11 +195,7 @@ describe('travel agent', () => {
 
     it('falls back to the base prompt when no user is named', async () => {
       const loader = loaderFor(emptyPreferences());
-      const personalised = createTravelAgent(
-        'google/gemini-2.5-flash',
-        'google/gemini-2.5-flash-lite',
-        loader.load,
-      );
+      const personalised = createTravelAgent(MODELS, loader.load);
 
       // A context built anywhere other than `createAgentRequestContext` names
       // nobody. The agent must then plan without a profile rather than guess at
@@ -169,11 +212,7 @@ describe('travel agent', () => {
 
     it('adds nothing for a user who has set no preferences', async () => {
       const { load } = loaderFor(emptyPreferences());
-      const personalised = createTravelAgent(
-        'google/gemini-2.5-flash',
-        'google/gemini-2.5-flash-lite',
-        load,
-      );
+      const personalised = createTravelAgent(MODELS, load);
 
       const context = new RequestContext();
       context.set(MASTRA_RESOURCE_ID_KEY, user.id);

@@ -101,14 +101,17 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
 - **Active plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md).
-  Stages 0 through 5 are **complete**; progress and the facts they settled are in
+  Stages 0 through 6 are **complete**; progress and the facts they settled are in
   §4.5 below. Stage 1 departed from the written plan — see
   [`docs/adr/0002`](docs/adr/0002-first-party-agent-http-surface.md) — and
-  stages 2, 3, 4 and 5 each recorded their own departures in the plan itself. For
-  2 and 3 the installed Mastra version forced them; stage 4's were chosen, and
+  stages 2, 3, 4, 5 and 6 each recorded their own departures in the plan itself.
+  For 2 and 3 the installed Mastra version forced them; stage 4's were chosen, and
   the plan says which and why. Stage 5's came from the *upstream services* rather
   than from Mastra: the plan's Frankfurter v1 call is disqualified for this
-  project because v1 has no RSD and hides the fact (§4.5.43).
+  project because v1 has no RSD and hides the fact (§4.5.43). Stage 6's central
+  one is Mastra again, and it is invisible in the types: an input processor is
+  passed no `writer`, so the fixed refusal cannot be streamed from where it is
+  decided (§4.5.48).
 - **Focus:** backend only. The frontend directory is intentionally empty; its
   structure will be decided later and is **not** to be scaffolded proactively.
 
@@ -349,7 +352,7 @@ Two infrastructure facts worth not rediscovering the hard way:
 | 3 | Thread management REST + ownership + titles | **complete** |
 | 4 | Preferences schema + endpoint + profile injection | **complete** |
 | 5 | Native tools: weather + currency | **complete** |
-| 6 | Scope guardrail | pending |
+| 6 | Scope guardrail | **complete** |
 | 7 | Hardening, tracing, docs, exports | pending |
 
 Facts stage 0 settled — the same "not re-derivable from one file" category as
@@ -693,6 +696,71 @@ Facts stage 5 settled:
     Automating the pair of checks is still worth doing in stage 6 or 7; the
     behaviour itself is no longer in question.
 
+Facts stage 6 settled:
+
+48. **An input processor is passed no `writer`, so the refusal is written at the
+    other end of the chain.** `ProcessorContext` declares `writer` as optional
+    and `runInputProcessors` never supplies one — verified in the bundle
+    (`@mastra/core/dist/trip-wire-csEv7lz7.js:1078`; `processInputStep` at
+    `:1436` *does* get one). Combined with the fact that a tripwire produces a
+    `data-tripwire` part, a synthetic `finish` and **no text at all**
+    (`@mastra/ai-sdk/dist/index.js:9113`, `:9587`), a client would render an
+    empty assistant message. So `ScopeClassifierProcessor` chooses the refusal
+    and attaches it to the tripwire metadata, and `withFixedRefusal` — a
+    `TransformStream` wrapped around `toAISdkStream` in `chat.controller.ts` —
+    turns it into `text-start`/`text-delta`/`text-end`. The tripwire part is
+    forwarded too, so a phase-4 client can tell a decline from an answer.
+49. **The guardrail fails open, deliberately, and that shape has a second
+    edge.** Any model error lets the turn through — matching both Mastra
+    built-ins and plan §4.3, since refusing a real traveller over a provider
+    hiccup is the worse failure. The `catch` **must** re-throw `TripWire`
+    untouched (`abort()` signals by throwing), or the processor swallows its own
+    refusal and the guardrail runs, decides, and passes everything. There is a
+    unit spec for exactly that. The same fail-open silently corrupted the first
+    eval run: 30 unpaced requests exhausted the 15 RPM free tier at request 17,
+    every later fail-open scored as "passed", and the report read a clean 70%
+    that was measuring the rate limiter. `eval-scope-classifier.ts` now paces at
+    4.5 s and excludes errored cases from the denominator.
+50. **The classifier answers two plain words, `<verdict> <language>`.** Not
+    `structuredOutput`: a JSON round-trip for a three-way enum costs more than
+    the answer and drops into `generateLegacy` for a model
+    `isSupportedLanguageModel` does not recognise — which is every mock this
+    suite owns, the same trap as §4.5.24a. The language token is what lets the
+    refusal be both fixed and in the user's language; it was correct **11/11**
+    in the eval.
+51. **`createTravelAgent` now takes a models object**, `{ chat, title,
+    classifier }`. Three consecutive `MastraModelConfig` positionals are
+    mutually assignable, so transposing two type-checks and produces an agent
+    that plans with the lite model. `MastraModelOverrides` and `TestAppOptions`
+    gained matching `classifierModel` fields.
+52. **`createTestApp` defaults `classifierModel` to a mock answering
+    `in_scope en`, and that default is load-bearing.** The classifier runs ahead
+    of the chat model on *every* turn, so leaving it unset would fall through to
+    `config.agent.modelLite` and put a real, quota-metered Gemini call in front
+    of every chat turn in the suite. The override block also had to start
+    triggering on `classifierModel`, not just `agentModel || titleModel`.
+53. **A refused turn persists nothing.** Mastra bails in `prepare-memory-step`
+    before the save, so neither the question nor the refusal reaches
+    `mastra_messages` — asserted in `agent-guardrail.e2e-spec.ts`, not assumed.
+    Kept rather than fixed: off-topic text would otherwise sit in the
+    `lastMessages: 10` window forever. The *thread* is still created, because
+    `ChatService` creates it before the agent runs, so the conversation
+    continues normally.
+54. **Guardrail accuracy is measured by a script, not by the suite.**
+    `npm run eval:scope` runs 30 labelled queries
+    (`src/agent/guardrails/eval/scope-eval-set.ts`) through the **real** lite
+    model: **29/30 = 96.7%** on 2026-08-10 — in scope 15/15, out of scope 10/10,
+    borderline 4/5, **0** false passes and **1** false refusal. Deliberately
+    outside `npm test`, which would otherwise be non-deterministic and
+    quota-metered. The plan's stated unit-spec path
+    (`backend/test/guardrails/…`) is wrong and must not be used — `test/`
+    collects only `.e2e-spec.ts` and `jest.config.js` has `rootDir: 'src'`, so a
+    spec there runs under neither config.
+55. **The suite is 207 unit + 109 e2e = 316 specs**, green on 2026-08-10.
+    `openapi.json` is unchanged at 19 paths / 23 operations — stage 6 changes
+    what `POST /agent/chat` streams, not its signature, so neither export script
+    was run.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -794,6 +862,11 @@ npm run db:studio                 # browse data
 # email
 npm run mail:preview -- you@example.com   # render every template into Mailpit
 
+# agent
+npm run eval:scope                # scope-classifier accuracy over the labelled
+                                  # set, against the REAL lite model (~2.3 min,
+                                  # paced for the free tier). Not part of `npm test`.
+
 # API documentation
 npm run openapi:export            # write openapi.json
 npm run postman:export            # regenerate postman/ from openapi.json
@@ -852,6 +925,7 @@ itinera/
 ├─ backend/               # NestJS 11 API — see docs/01-architecture.md §3
 │  ├─ src/                #   config, common, database, agent, modules, scripts
 │  │  ├─ agent/           #     Mastra instance, identity contract, /api/v1/agent
+│  │  │  ├─ guardrails/   #       scope classifier, fixed refusals, eval set
 │  │  │  └─ tools/        #       native tools + the only outbound HTTP in src/
 │  │  └─ modules/         #     auth/, users/, mail/, health/
 │  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file

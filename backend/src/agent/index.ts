@@ -7,6 +7,24 @@ export {
   type TravelProfileLoader,
 } from './context/profile-injection';
 export {
+  CLASSIFIER_CONTEXT_MESSAGES,
+  DEFAULT_REFUSAL_LANGUAGE,
+  FALLBACK_REFUSAL,
+  OUT_OF_SCOPE_REASON,
+  SCOPE_CLASSIFIER_ID,
+  ScopeClassifierProcessor,
+  TRIPWIRE_CHUNK_TYPE,
+  buildTranscript,
+  parseScopeDecision,
+  pickRefusal,
+  toRefusalLanguage,
+  withFixedRefusal,
+  type RefusalLanguage,
+  type ScopeDecision,
+  type ScopeTripwireMetadata,
+  type ScopeVerdict,
+} from './guardrails';
+export {
   MASTRA_INSTANCE,
   createMastra,
   type MastraDependencies,

@@ -178,6 +178,11 @@ backend/
 │  │  ├─ agents/                  #   the travel agent and its instructions
 │  │  ├─ context/                 #   what the prompt is built from — profile injection
 │  │  ├─ config/                  #   storage (PostgresStore) and observability
+│  │  ├─ guardrails/              #   the scope guardrail — runs before the main model
+│  │  │  ├─ scope-classifier.processor.ts  # Mastra input processor; aborts via tripwire
+│  │  │  ├─ refusals.ts           #     the fixed redirects, per language
+│  │  │  ├─ tripwire-stream.ts    #     writes the refusal into the UI message stream
+│  │  │  └─ eval/                 #     the labelled set behind npm run eval:scope
 │  │  ├─ tools/                   #   native tools — the only outbound HTTP in src/
 │  │  │  ├─ http.ts               #     the transport seam: injected fetch, timeout, Zod
 │  │  │  ├─ open-meteo.ts         #     geocoding + forecast clients
@@ -301,13 +306,33 @@ The conversation continues from there:
 ChatService.run(context, message, threadId?)
    → thread created, or loaded and checked against resourceIdFrom(context)   403 / 404
    → agent.stream(message, { memory: { thread, resource }, requestContext, abortSignal })
+   → ScopeClassifierProcessor.processInput()                                  src/agent/guardrails/
+        → lite model on the last 3 messages → "<verdict> <language>"
+        → out_of_scope? abort() → TripWire, and the main model never runs
    → instructions resolved per request from requestContext                    src/agent/agents/
         → UsersService.findPreferences(resourceId)                            the same id, no second source
         → withTravelProfile(INSTRUCTIONS, preferences)                        src/agent/context/
    → MastraModelOutput
    → toAISdkStream(output, { from: 'agent', version: 'v6' })                 UI message chunks
+   → withFixedRefusal(stream)                                                 src/agent/guardrails/
+        → a data-tripwire chunk becomes text-start/text-delta/text-end
    → pipeUIMessageStreamToResponse({ response, stream })                      SSE to the client
 ```
+
+**Why the refusal is written at the very end of that chain and not where it is
+decided.** An input processor cannot emit into the stream: Mastra passes it no
+`writer` (`processInputStep` gets one, `processInput` does not), and an abort
+produces a stream carrying a `data-tripwire` part, a synthetic `finish` and no
+text whatsoever. The classifier therefore chooses the refusal, attaches it to the
+tripwire's metadata, and `withFixedRefusal` — a `TransformStream` around the UI
+stream — turns it back into assistant text several layers later. For every turn
+that is not refused the wrapper is a pass-through.
+
+The guardrail is a **product** boundary, not a security one, and the two are
+separated on purpose: identity (hard rule 4, above) and phase 3's approval gate
+are the security boundaries, and the classifier deliberately **fails open** —
+any model error lets the turn through, because refusing a real traveller because
+of a provider hiccup is the more expensive failure.
 
 The ownership check duplicates what the reserved context key already enforces
 inside Mastra. That is deliberate: it is the only place the rule is visible in

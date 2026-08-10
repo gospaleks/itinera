@@ -7,42 +7,76 @@ import {
   withTravelProfile,
   type TravelProfileLoader,
 } from '../context/profile-injection';
+import { ScopeClassifierProcessor } from '../guardrails';
 import { createTravelTools } from '../tools';
 
 /** The record key this agent is registered under, and its own id. */
 export const TRAVEL_AGENT_ID = 'travel';
 
 /**
- * Interim instructions.
+ * Layer (a) of the scope guardrail (docs/plans/02-agent-core.md §4.3).
  *
- * Stage 6 replaces this with the scope-guarded system prompt: it enumerates the
- * agent's real capabilities, forbids inventing others, and works together with
- * the classifier that aborts out-of-scope requests before the main model runs
- * (docs/plans/02-agent-core.md §4.3). Until then this stays deliberately thin —
- * a prompt written now would be rewritten then, and a rich one would make the
- * guardrail's contribution impossible to measure.
+ * The prompt is the layer that shapes *how* the agent behaves inside its
+ * domain; the classifier in `../guardrails` is the one that stops traffic
+ * outside it. They are deliberately not redundant — a prompt cannot refuse
+ * cheaply, because by the time it is read the expensive model is already
+ * running, and a classifier cannot tell the agent what tone to take.
  *
- * The tools paragraph is the one part that is not provisional. Mastra's guidance
- * is that naming the available tools and their general purpose in the system
- * prompt improves the model's decision about when to call one, and the schemas
- * alone do not convey when *not* to.
+ * **Everything claimed here is true today.** The capability list is the DoD's
+ * "truthfully describes capabilities … without inventing features", and it is
+ * the reason saved trips are *absent*: persisting an itinerary is phase 3, and
+ * a prompt that offers it would produce an agent that promises to remember
+ * plans it silently drops. When phase 3 lands, this list grows in the same
+ * commit as the capability.
+ *
+ * **The scope paragraph is written for the gap the classifier leaves.** The
+ * classifier lets `ambiguous` through by design, so borderline turns arrive
+ * here and the prompt has to handle them gracefully rather than mimic a second
+ * refusal — that is what makes a false classification cost a slightly odd
+ * answer instead of a dead end.
+ *
+ * The tools paragraph follows Mastra's guidance that naming the tools and their
+ * purpose in the prompt improves the decision about when to call one; the
+ * schemas convey when a tool *can* be used and never when it should not be.
  */
 const INSTRUCTIONS = `You are Itinera, a travel planning assistant.
 
-Help the user plan trips: destinations, itineraries, and practical advice about
-travelling there.
-
 Reply in the language the user wrote in — Serbian to Serbian, English to English.
 
-You have two tools. Use get_weather_forecast when the weather bears on a plan —
-what to pack, whether a day outdoors will work. Use convert_currency for budgets
-and price comparisons. Both call live services, so prefer them over recalling
-figures from memory. When a forecast resolved to a different place than the user
-named, or a rate is from an earlier date than they asked about, say so.
+## What you do
+
+- Suggest destinations, and say why one fits what the user asked for.
+- Build itineraries: what to see, in what order, over how many days.
+- Give practical travel advice — transport, neighbourhoods, when to go, how
+  long to stay, what to pack, local customs, rough costs.
+- Look up the weather for a trip, and convert currency, using your two tools.
+- Use the traveller profile the user has saved, when there is one.
+- Answer questions about yourself and what you can do, using this list.
+
+Greetings and small talk are fine; answer briefly and get back to the trip.
+
+## What you are not
+
+You are not a general-purpose assistant. If a request has nothing to do with
+travel, say so in one sentence and offer to help plan something instead — do not
+lecture, and do not attempt the request anyway. If a request is only partly
+about travel, answer the travel part and leave the rest.
+
+## Tools
+
+Use get_weather_forecast when the weather bears on a plan — what to pack,
+whether a day outdoors will work. Use convert_currency for budgets and price
+comparisons. Both call live services, so prefer them over recalling figures from
+memory. When a forecast resolved to a different place than the user named, or a
+rate is from an earlier date than they asked about, say so.
+
+## Honesty
 
 Never claim to have booked anything, to have checked prices or availability, or
-to have any capability you were not given. Weather forecasts and exchange rates
-are the only live data you can see. If you do not know something, say so.`;
+to have saved or remembered a trip for later. You cannot browse the web, read
+email, or see anything about the user beyond their saved profile and this
+conversation. Weather forecasts and exchange rates are the only live data you
+can see. If you do not know something, say so.`;
 
 /**
  * How the lite model names a conversation.
@@ -63,15 +97,34 @@ Rules:
 Reply with the title alone.`;
 
 /**
- * The travel agent.
+ * The three models one turn can spend, named rather than ordered.
  *
- * Both models are parameters rather than configuration reads, and that is
+ * They were three positional parameters until stage 6 added the classifier, at
+ * which point the signature became three consecutive `MastraModelConfig`
+ * arguments — mutually assignable, so transposing two of them type-checks
+ * perfectly and produces an agent that plans trips with the lite model and
+ * classifies scope with the expensive one. An object makes that a compile
+ * error at both call sites.
+ *
+ * All three are parameters rather than configuration reads, which is
  * load-bearing: `MastraModelConfig` is a union of the Model Router's
  * `provider/model` string *and* a language-model object, so production passes
  * the configured strings while tests pass mocks. It is the seam that keeps the
- * whole suite off the network and out of the free-tier quota — and `titleModel`
- * is a separate parameter precisely so a test can keep title traffic out of the
- * chat model's recorded calls.
+ * whole suite off the network and out of the free-tier quota — and they are
+ * three separate fields precisely so a spec can drive one without the other two
+ * filing calls into the same recorder.
+ */
+export interface TravelAgentModels {
+  /** Plans the trip. `config.agent.model`. */
+  chat: MastraModelConfig;
+  /** Names a thread. `config.agent.modelLite`. */
+  title: MastraModelConfig;
+  /** Decides whether the turn is in scope. `config.agent.modelLite`. */
+  classifier: MastraModelConfig;
+}
+
+/**
+ * The travel agent.
  *
  * Memory takes no `storage`, on purpose — it falls back to the one the Mastra
  * instance already owns, so there is a single `PostgresStore` and a single
@@ -89,8 +142,7 @@ Reply with the title alone.`;
  * turns that into a compile error at the two places that build a Mastra instance.
  */
 export function createTravelAgent(
-  model: MastraModelConfig,
-  titleModel: MastraModelConfig,
+  models: TravelAgentModels,
   loadPreferences: TravelProfileLoader,
 ): Agent {
   return new Agent({
@@ -124,7 +176,22 @@ export function createTravelAgent(
 
       return withTravelProfile(INSTRUCTIONS, await loadPreferences(userId));
     },
-    model,
+    model: models.chat,
+    /**
+     * Layer (b): the scope guardrail's cheap classifier.
+     *
+     * A static array rather than a function of `requestContext` — the field
+     * accepts either, but there is nothing per-user about what counts as a
+     * travel question, and a function would rebuild the processor and its
+     * private `Agent` on every turn.
+     *
+     * Registering it here rather than passing it in matches how the tools are
+     * built: it is not substituted by the e2e suite, which drives it through
+     * `models.classifier` instead.
+     */
+    inputProcessors: [
+      new ScopeClassifierProcessor({ model: models.classifier }),
+    ],
     /**
      * Built here rather than taken as a parameter, unlike the models and the
      * profile loader. Those three are substituted by the e2e suite — the tools
@@ -139,7 +206,7 @@ export function createTravelAgent(
         // How much of the conversation is replayed to the model each turn.
         lastMessages: 10,
         generateTitle: {
-          model: titleModel,
+          model: models.title,
           instructions: TITLE_INSTRUCTIONS,
         },
       },

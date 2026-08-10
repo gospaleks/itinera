@@ -17,6 +17,7 @@
     "db:migrate:test": "nest build && node dist/scripts/migrate.js --test",
     "db:seed": "nest build && node dist/scripts/seed.js",
     "db:studio": "drizzle-kit studio",
+    "eval:scope": "nest build && node dist/scripts/eval-scope-classifier.js",
     "mail:preview": "nest build && node dist/scripts/send-preview-emails.js",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

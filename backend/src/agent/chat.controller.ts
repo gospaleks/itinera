@@ -28,6 +28,7 @@ import { THROTTLE_CHAT } from '../config';
 import { ACCESS_TOKEN_SECURITY } from '../swagger';
 import { ChatService } from './chat.service';
 import { ChatRequestDto } from './dto';
+import { withFixedRefusal } from './guardrails';
 import { createAgentRequestContext } from './request-context';
 
 /** Carries the thread of a newly started conversation back to the client. */
@@ -91,9 +92,17 @@ export class ChatController {
     // `version: 'v6'` is not optional. toAISdkStream defaults to the v5 chunk
     // shape while this project pins `ai@6`, and the mismatch does not throw —
     // parts just go missing in the client (docs/02-tech-stack.md §5).
+    //
+    // `withFixedRefusal` is what makes a turn the scope guardrail aborted
+    // readable. An abort produces a stream carrying a `data-tripwire` part and
+    // no text at all, so without this the client renders an empty assistant
+    // message; the wrapper writes the pre-written redirect the processor chose.
+    // It is a pass-through for every other turn.
     await pipeUIMessageStreamToResponse({
       response,
-      stream: toAISdkStream(output, { from: 'agent', version: 'v6' }),
+      stream: withFixedRefusal(
+        toAISdkStream(output, { from: 'agent', version: 'v6' }),
+      ),
     });
   }
 }

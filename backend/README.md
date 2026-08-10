@@ -41,8 +41,16 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 | `npm run db:seed` | Two development accounts, one verified and one not |
 | `npm run db:studio` | Browse the data |
 | `npm run mail:preview -- you@example.com` | Render every email template into Mailpit |
+| `npm run eval:scope` | Score the scope classifier against the labelled set |
 | `npm run openapi:export` | Rebuild and write `openapi.json` |
 | `npm run postman:export` | Regenerate the Postman collection from `openapi.json` |
+
+`eval:scope` is the one script here that calls a **real** language model. It runs
+30 labelled queries through `AGENT_MODEL_LITE` and reports accuracy, the two
+error kinds separately, and whether the detected language was right. It is
+deliberately not part of `npm test`: thirty live calls per suite run would be
+non-deterministic and would exhaust the free tier. It paces itself at one request
+every 4.5 seconds for that reason and takes about two and a half minutes.
 
 Regenerating `openapi.json` is part of the definition of done for any endpoint
 change — it is committed, so a contract change shows up as a diff in review. The

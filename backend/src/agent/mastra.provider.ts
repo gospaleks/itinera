@@ -35,6 +35,15 @@ export interface MastraModelOverrides {
   model?: MastraModelConfig;
   /** The cheap model that names threads. */
   titleModel?: MastraModelConfig;
+  /**
+   * The cheap model the scope guardrail classifies with.
+   *
+   * A third field for the same reason `titleModel` is a second one: it runs on
+   * **every** turn, before the chat model, so pointing it at the chat model's
+   * mock would put a classification in front of every recorded chat call and
+   * feed the classifier a reply scripted to be a travel answer.
+   */
+  classifierModel?: MastraModelConfig;
 }
 
 /**
@@ -76,10 +85,18 @@ export function createMastra(
       // Key matches the agent's own id. They are allowed to differ, which only
       // makes `getAgent(key)` and `getAgentById(id)` ambiguous.
       [TRAVEL_AGENT_ID]: createTravelAgent(
-        overrides.model ?? config.agent.model,
-        // The lite model, by decision: a title is a one-line summary and does
-        // not need the model that plans the trip (docs/plans/02-agent-core.md §4.5).
-        overrides.titleModel ?? config.agent.modelLite,
+        {
+          chat: overrides.model ?? config.agent.model,
+          // The lite model, by decision: a title is a one-line summary and does
+          // not need the model that plans the trip
+          // (docs/plans/02-agent-core.md §4.5).
+          title: overrides.titleModel ?? config.agent.modelLite,
+          // The lite model again, and here it is a quota decision as much as a
+          // cost one: the classifier runs on every turn, so putting it on the
+          // main model would double the requests against the tighter of the two
+          // free-tier limits (plan §5, §7).
+          classifier: overrides.classifierModel ?? config.agent.modelLite,
+        },
         deps.loadPreferences,
       ),
     },

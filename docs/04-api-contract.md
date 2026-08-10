@@ -520,11 +520,13 @@ covered by the global guards, the error envelope and the response serialiser.
 | `GET` | `/agent/threads/{id}/messages` | Bearer | default | Read one page of a conversation |
 
 The chat limit is stricter than the catch-all and is sized against the **model
-provider**, not this server: one turn is already two upstream calls — the reply
-and the generated title — and becomes three once the scope classifier (stage 6)
-exists, against a free tier reported as low as 10 requests per minute. A looser
+provider**, not this server: one turn is up to three upstream calls — the scope
+classification, the reply, and on a conversation's first message the generated
+title — against a free tier reported as low as 10 requests per minute. A looser
 limit would only convert our 429 into the provider's, later and less clearly.
 Thread management carries no override because it costs a query, not a token.
+Note that the classifier is the *cheap* one of the three and it is what stops an
+out-of-scope turn from spending the other two.
 
 **There is no `chats` table.** Conversations are Mastra memory threads in
 `mastra_threads` / `mastra_messages`, and these five routes are thin
@@ -614,6 +616,30 @@ already sent. Such a request ends with a truncated stream and no envelope, and
 the reason is logged as `request.failed.mid_stream`. Every failure reachable
 *before* generation starts — validation, auth, ownership, rate limit — is a
 normal envelope with the codes above.
+
+**A message that is not about travel is answered with a fixed redirect, and
+that is still a 200.** Before the main model runs, a cheap classifier decides
+whether the turn belongs to a travel planner; an out-of-scope one is aborted and
+the server streams one of a few pre-written redirects, in the language the user
+wrote in. It is *not* an error: the request was well-formed and the product
+declined to answer it, and it could not be an envelope anyway for the reason
+just above. Borderline messages are deliberately let through — a false refusal
+costs a real traveller more than an off-topic answer costs anyone
+(`docs/plans/02-agent-core.md` §4.3).
+
+Two consequences a client has to know about:
+
+- The redirect arrives as ordinary `text-*` parts, so `useChat` renders it as a
+  normal assistant message with no special handling. Alongside it the stream
+  carries a **`data-tripwire`** part (`{ reason, metadata: { category,
+  language, refusal }, processorId }`) and finishes with `finishReason: "other"`.
+  A client that wants to render a decline differently can key on that part; one
+  that does not can ignore it.
+- **A refused turn is not persisted.** Neither the question nor the redirect
+  reaches the transcript, so it is absent from `GET /agent/threads/{id}/messages`
+  and disappears on reload. That is deliberate — off-topic text would otherwise
+  sit in the window the model replays on every later turn. The thread itself is
+  still created, so the conversation continues normally from the next message.
 
 ### 6.3 `GET /agent/threads` — Bearer
 

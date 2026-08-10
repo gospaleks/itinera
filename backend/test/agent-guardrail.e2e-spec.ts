@@ -1,0 +1,231 @@
+import type { MockLanguageModelV3 } from 'ai/test';
+import { sql } from 'drizzle-orm';
+import request from 'supertest';
+import type { App } from 'supertest/types';
+
+import { TRIPWIRE_CHUNK_TYPE } from '../src/agent';
+import { createMockModel } from './support/mock-model';
+import { createTestApp, uniqueEmail, type TestApp } from './support/test-app';
+
+/**
+ * The scope guardrail, end to end.
+ *
+ * This is the layer no unit spec reaches. The processor's specs prove it aborts
+ * and with what metadata; this proves the four things that only exist once the
+ * abort has travelled through Mastra, `@mastra/ai-sdk`, our stream transform
+ * and Express:
+ *
+ * 1. the refusal arrives as readable text rather than an empty message,
+ * 2. the **main model is never called** — the saving the thesis claims,
+ * 3. nothing is written to `mastra_messages`,
+ * 4. an ordinary turn is completely unaffected.
+ *
+ * Both models are mocks, so nothing here measures whether a real classifier
+ * judges correctly. That is `npm run eval:scope`, deliberately kept out of the
+ * suite (see the eval set's own header).
+ */
+
+const PASSWORD = 'correct horse battery staple';
+const REPLY = ['Rim ', 'je ', 'odlična ', 'ideja.'];
+
+interface SessionBody {
+  accessToken: string;
+  user: { id: string };
+}
+
+describe('Agent scope guardrail (e2e)', () => {
+  let context: TestApp;
+  let server: App;
+  let baseUrl: string;
+  let chatModel: MockLanguageModelV3;
+  let classifier: MockLanguageModelV3;
+
+  beforeAll(async () => {
+    chatModel = createMockModel(REPLY);
+    // Scripted to refuse everything. Which *messages* get refused is not what
+    // this file tests — the wiring behind a refusal is.
+    classifier = createMockModel(['out_of_scope sr']);
+
+    context = await createTestApp({
+      agentModel: chatModel,
+      classifierModel: classifier,
+    });
+    server = context.app.getHttpServer();
+
+    // A real socket: supertest buffers the body, and the stream is the subject.
+    await context.app.listen(0);
+    baseUrl = await context.app.getUrl();
+  });
+
+  afterAll(async () => {
+    await context.close();
+  });
+
+  const register = async () => {
+    const response = await request(server)
+      .post('/api/v1/auth/register')
+      .send({
+        email: uniqueEmail('guardrail'),
+        password: PASSWORD,
+        displayName: 'Guardrail E2E',
+      });
+
+    expect(response.status).toBe(201);
+
+    const body = response.body as SessionBody;
+    context.track(body.user.id);
+
+    return body;
+  };
+
+  const chat = async (accessToken: string, message: string) => {
+    const response = await fetch(`${baseUrl}/api/v1/agent/chat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ message }),
+    });
+
+    const body = await response.text();
+
+    return { response, body, threadId: response.headers.get('x-thread-id') };
+  };
+
+  it('answers an out-of-scope message with a fixed redirect', async () => {
+    const session = await register();
+
+    const { response, body } = await chat(
+      session.accessToken,
+      'Napiši mi recept za sarmu',
+    );
+
+    // A refusal is a normal, successful turn: the request was well-formed and
+    // the product declined to answer it. It is not an error envelope, and it
+    // could not be one anyway — the response has already begun streaming.
+    expect(response.status).toBe(200);
+
+    // The whole reason `withFixedRefusal` exists. Without it the stream carries
+    // a data part and no text, and the client renders a blank reply.
+    expect(body).toContain('text-delta');
+    expect(body).toMatch(/putovanj/i);
+
+    // Serbian, because the classifier said `sr` — the language token doing its
+    // job across the whole chain rather than in a unit assertion.
+    expect(body).not.toMatch(/I can only help with travel/);
+  });
+
+  it('never reaches the main model', async () => {
+    const session = await register();
+    const before = chatModel.doStreamCalls.length;
+
+    await chat(session.accessToken, 'Koliko je 17 puta 23?');
+
+    // The measurable result this stage exists for (plan §8): an out-of-scope
+    // turn costs one Flash-Lite classification and zero main-model tokens.
+    // Asserted on the call count rather than on a token total, because a call
+    // that happened is unambiguous while a token count is a trace lookup that
+    // can be flaky about when it is written.
+    expect(chatModel.doStreamCalls.length).toBe(before);
+  });
+
+  it('keeps the tripwire part on the wire beside the text', async () => {
+    const session = await register();
+
+    const { body } = await chat(session.accessToken, 'Prevedi mi ovu pesmu');
+
+    // Kept rather than swallowed, so the phase-4 client can render a decline
+    // differently from an answer without parsing the prose.
+    expect(body).toContain(TRIPWIRE_CHUNK_TYPE);
+  });
+
+  it('writes nothing to the transcript', async () => {
+    const session = await register();
+
+    const { threadId } = await chat(
+      session.accessToken,
+      'Objasni mi kvantnu mehaniku',
+    );
+
+    const messages = await context.db.execute<{ count: string }>(
+      sql`select count(*)::text as count from mastra_messages where thread_id = ${threadId}`,
+    );
+
+    // Mastra bails before the save step, and this stage keeps that rather than
+    // persisting the exchange itself (plan stage 6, departures). Two
+    // consequences worth having asserted: the refused turn does not survive a
+    // reload, and off-topic text never enters the `lastMessages: 10` window the
+    // model reads on every later turn.
+    expect(messages.rows[0]?.count).toBe('0');
+  });
+
+  it('still creates the thread, so the conversation can continue', async () => {
+    const session = await register();
+
+    const { threadId } = await chat(session.accessToken, 'Ko je pobedio 1998?');
+
+    // The thread is created by `ChatService` before the agent runs at all, so a
+    // refusal leaves an empty one behind. Recorded rather than fixed: the user
+    // can carry straight on in the same conversation, which is what a client
+    // holding the `X-Thread-Id` will do.
+    const threads = await context.db.execute<{ resourceId: string }>(
+      sql`select "resourceId" from mastra_threads where id = ${threadId}`,
+    );
+
+    expect(threads.rows[0]?.resourceId).toBe(session.user.id);
+  });
+
+  describe('when the classifier lets the turn through', () => {
+    let permissive: TestApp;
+    let permissiveUrl: string;
+    let permissiveServer: App;
+    let permissiveChat: MockLanguageModelV3;
+
+    beforeAll(async () => {
+      permissiveChat = createMockModel(REPLY);
+      permissive = await createTestApp({
+        agentModel: permissiveChat,
+        classifierModel: createMockModel(['in_scope sr']),
+      });
+      permissiveServer = permissive.app.getHttpServer();
+      await permissive.app.listen(0);
+      permissiveUrl = await permissive.app.getUrl();
+    });
+
+    afterAll(async () => {
+      await permissive.close();
+    });
+
+    it('answers normally and persists the exchange', async () => {
+      const registered = await request(permissiveServer)
+        .post('/api/v1/auth/register')
+        .send({
+          email: uniqueEmail('guardrail-ok'),
+          password: PASSWORD,
+          displayName: 'Guardrail E2E',
+        });
+
+      const session = registered.body as SessionBody;
+      permissive.track(session.user.id);
+
+      const response = await fetch(`${permissiveUrl}/api/v1/agent/chat`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: 'Predloži mi tri dana u Rimu' }),
+      });
+      const body = await response.text();
+
+      // The regression that would matter most: a guardrail that refuses
+      // everything is indistinguishable from a broken product, and every other
+      // agent spec runs through the same default `in_scope` path.
+      expect(response.status).toBe(200);
+      expect(body).toContain('odlična');
+      expect(body).not.toContain(TRIPWIRE_CHUNK_TYPE);
+      expect(permissiveChat.doStreamCalls.length).toBeGreaterThan(0);
+    });
+  });
+});

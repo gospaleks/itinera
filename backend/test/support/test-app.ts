@@ -52,6 +52,18 @@ export interface TestAppOptions {
    * intermittently, for a reason that looks nothing like the cause.
    */
   titleModel?: MastraModelConfig;
+
+  /**
+   * Replaces the model the scope guardrail classifies with.
+   *
+   * Unlike the other two, this one has a **default that every agent spec
+   * depends on**: leaving it unset still substitutes a mock answering
+   * `in_scope en`, because the classifier runs ahead of the chat model on every
+   * turn and the alternative is a real network call per turn of the whole
+   * suite. Pass one only when the spec is *about* the guardrail — a mock
+   * scripted with `out_of_scope sr` makes the agent refuse.
+   */
+  classifierModel?: MastraModelConfig;
 }
 
 export interface TestApp {
@@ -86,7 +98,7 @@ export async function createTestApp(
     } satisfies ThrottlerModuleOptions);
   }
 
-  if (options.agentModel || options.titleModel) {
+  if (options.agentModel || options.titleModel || options.classifierModel) {
     // `useFactory`, not `useValue`: the instance needs `UsersService` to read the
     // caller's travel profile, and only the container can supply it. A `useValue`
     // built outside the container could not, and the agent would answer every
@@ -103,6 +115,14 @@ export async function createTestApp(
             // A throwaway mock rather than `options.agentModel`, so title traffic
             // never lands in the chat model's recorded calls. See `titleModel` above.
             titleModel: options.titleModel ?? createMockModel(['Razgovor']),
+            // The default matters more than the other two. The scope classifier
+            // runs before the chat model on **every** turn, so leaving it unset
+            // would not merely skip a substitution — it would fall through to
+            // `config.agent.modelLite` and put a real, quota-metered Gemini call
+            // in front of every chat turn in the suite. `in_scope en` is the
+            // verdict that lets the turn through unchanged.
+            classifierModel:
+              options.classifierModel ?? createMockModel(['in_scope en']),
           },
         ),
     });
