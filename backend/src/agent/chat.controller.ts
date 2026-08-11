@@ -15,6 +15,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -28,8 +29,11 @@ import { THROTTLE_CHAT } from '../config';
 import { ACCESS_TOKEN_SECURITY } from '../swagger';
 import { ChatService } from './chat.service';
 import { ChatRequestDto } from './dto';
+import { ModelUnavailableException } from './exceptions';
 import { withFixedRefusal } from './guardrails';
+import { peekUpstreamFailure, upstreamStatusOf } from './model-failure';
 import { createAgentRequestContext } from './request-context';
+import { TitlesService } from './titles.service';
 
 /** Carries the thread of a newly started conversation back to the client. */
 export const THREAD_ID_HEADER = 'X-Thread-Id';
@@ -40,7 +44,10 @@ export const THREAD_ID_HEADER = 'X-Thread-Id';
 @ApiTooManyRequestsResponse({ description: 'RATE_LIMITED' })
 @Controller('agent')
 export class ChatController {
-  constructor(private readonly chat: ChatService) {}
+  constructor(
+    private readonly chat: ChatService,
+    private readonly titles: TitlesService,
+  ) {}
 
   @Post('chat')
   @Throttle({ default: THROTTLE_CHAT })
@@ -63,6 +70,13 @@ export class ChatController {
   @ApiBadRequestResponse({ description: 'VALIDATION_FAILED' })
   @ApiForbiddenResponse({ description: 'FORBIDDEN' })
   @ApiNotFoundResponse({ description: 'NOT_FOUND' })
+  @ApiServiceUnavailableResponse({
+    description:
+      'MODEL_UNAVAILABLE — the language-model provider refused or failed the ' +
+      'turn, usually its own quota. Distinct from RATE_LIMITED, which is this ' +
+      "server's own limit. Only reported when the failure happened before the " +
+      'stream began; after that it arrives as an `error` part in the stream.',
+  })
   async chatStream(
     @CurrentUser() user: RequestUser,
     @Body() dto: ChatRequestDto,
@@ -78,16 +92,14 @@ export class ChatController {
       }
     });
 
+    const context = createAgentRequestContext(user);
+
     const { threadId, output } = await this.chat.run(
-      createAgentRequestContext(user),
+      context,
       dto.message,
       dto.threadId,
       abort.signal,
     );
-
-    // Must precede the pipe: pipeUIMessageStreamToResponse calls writeHead
-    // itself, and a header set afterwards would throw.
-    response.setHeader(THREAD_ID_HEADER, threadId);
 
     // `version: 'v6'` is not optional. toAISdkStream defaults to the v5 chunk
     // shape while this project pins `ai@6`, and the mismatch does not throw —
@@ -98,11 +110,36 @@ export class ChatController {
     // no text at all, so without this the client renders an empty assistant
     // message; the wrapper writes the pre-written redirect the processor chose.
     // It is a pass-through for every other turn.
-    await pipeUIMessageStreamToResponse({
-      response,
-      stream: withFixedRefusal(
-        toAISdkStream(output, { from: 'agent', version: 'v6' }),
-      ),
-    });
+    const { failed, stream } = await peekUpstreamFailure(
+      withFixedRefusal(toAISdkStream(output, { from: 'agent', version: 'v6' })),
+    );
+
+    // Deliberately before `setHeader` and before the pipe, because that is the
+    // last moment an error envelope is still possible: once
+    // pipeUIMessageStreamToResponse writes the status line, AllExceptionsFilter
+    // returns early on `headersSent` and the client gets a truncated stream
+    // with no explanation. A provider rejection arrives before any content, so
+    // this is where it belongs.
+    if (failed) {
+      throw new ModelUnavailableException(upstreamStatusOf(output.error));
+    }
+
+    // Must precede the pipe: pipeUIMessageStreamToResponse calls writeHead
+    // itself, and a header set afterwards would throw.
+    response.setHeader(THREAD_ID_HEADER, threadId);
+
+    await pipeUIMessageStreamToResponse({ response, stream });
+
+    // Deliberately unawaited: the reply is already delivered, and a title is a
+    // nicety that must not hold the request open. `ensureTitle` catches
+    // everything internally, which is what keeps an unawaited call from
+    // becoming an unhandled rejection (CLAUDE.md §4.2.3).
+    //
+    // Skipped for a refused turn: the guardrail aborted before anything was
+    // persisted, so there is no conversation to name — and naming it would put
+    // the user's off-topic message in the sidebar.
+    if (!output.tripwire) {
+      void this.titles.ensureTitle(context, threadId, dto.message);
+    }
   }
 }

@@ -2,9 +2,9 @@
 
 > **Document:** `docs/plans/02-agent-core.md`
 > **Project:** Itinera — agentic AI travel-planning web application (bachelor's thesis)
-> **Status:** In progress — stages 0, 1, 2, 3, 4, 5 and 6 complete
+> **Status:** **Complete** — all eight stages
 > **Author:** Lead engineer
-> **Last updated:** 2026-08-10
+> **Last updated:** 2026-08-11
 
 ---
 
@@ -316,12 +316,26 @@ False refusals: **1**. False passes: **0**. Language token correct on **11/11** 
 
 **Settles for later stages:** the observability baseline the thesis uses for the native-vs-MCP comparison, and the quota-safety posture.
 
+**Files as built:** `backend/src/agent/{model-failure,titles.service}.ts`, `backend/src/agent/exceptions/model-unavailable.exception.ts`; modified `agent.module.ts`, `chat.controller.ts`, `chat.service.ts`, `agents/travel.agent.ts`, `mastra.provider.ts`, `src/common/exceptions/error-codes.ts`. Specs: `src/agent/__tests__/model-failure.spec.ts`, `test/agent-tracing.e2e-spec.ts`, `test/agent-tool-turn.e2e-spec.ts`, plus additions to `test/rate-limit.e2e-spec.ts` and `test/agent-threads.e2e-spec.ts`.
+
 **DoD:**
-- [ ] Chat endpoint rate limit is stricter than global and returns the error envelope on breach.
-- [ ] Provider quota errors surface as a clean, typed error (not a 500).
-- [ ] Traces for agent/LLM/tool/tripwire persist to Postgres and are queryable.
-- [ ] `openapi.json` regenerated and committed; Postman collection exported; `04-api-contract.md`, `02-tech-stack.md`, `CLAUDE.md §4` updated.
-- [ ] Full suite green (existing 131 + new agent tests).
+- [x] Chat endpoint rate limit is stricter than global and returns the error envelope on breach. The limit and its `@Throttle` landed with stage 2; stage 7 added the missing e2e — eleven turns on one account, then a 429 with `RATE_LIMITED` and a bare `Retry-After`.
+- [x] Provider quota errors surface as a clean, typed error (not a 500) — `MODEL_UNAVAILABLE` / 503, raised before any header is written.
+- [x] Traces for agent/LLM/tool/tripwire persist to Postgres and are queryable. All four asserted in SQL: `agent_run` root scoped to the caller, `model_generation` beneath it, `tool_call` from a real tool turn, and `attributes.tripwireAbort` naming `scope-classifier`. **A defect had to be fixed first** — see the departures.
+- [x] `openapi.json` regenerated and committed (19 paths / 23 operations, +1 response); Postman collection exported (unchanged — no new operation); `04-api-contract.md`, `01-architecture.md`, `CLAUDE.md §4` updated. `02-tech-stack.md` needed no change: no new dependency.
+- [x] Full suite green: **218 unit + 121 e2e = 339**, on 2026-08-11.
+
+**Departures, and the reasons they are not the plan's text:**
+- **Three of the five written tasks were already done**, having landed early with stages 1–3: `THROTTLE_CHAT` and its `@Throttle`, client-disconnect abort with its spec, and observability wired to PostgreSQL. What was missing in each case was not the mechanism but the evidence, so stage 7 spent its effort on tests rather than on features.
+- **The observability exporter was silently losing spans at shutdown, and the fix is an ordering one.** `Mastra.shutdown()` calls `storage.close()` *before* `observability.shutdown()` (`@mastra/core/dist/mastra-Qdk2LI3v.js:4379`), so the exporter's final flush wrote into an ended pool. The failed batch is re-buffered and a retry timer armed — which `shutdown()` then clears, so everything still buffered was lost with one `warn` to show for it. The batch window is 5 s, so the spans destroyed were reliably the most recent ones. `AgentModule.onApplicationShutdown` now calls `observability.flush()` first. This **corrects** the claim recorded for stage 1 that calling `mastra.shutdown()` alone is sufficient (CLAUDE.md §4.5.9): it does close both, in an order that does not work.
+- **The provider failure is caught by peeking the stream, not by a try/catch.** `agent.stream()` returns before the provider is called, so a 429 never reaches the `await` — it arrives during the pipe, past `writeHead`, where `AllExceptionsFilter` returns early. `peekUpstreamFailure` reads up to the first decisive chunk and moves the common case back to where an envelope is still possible. A rejection is always the common case, because the request never reached a model.
+- **`upstreamStatusOf` walks `.cause`, and that is required rather than defensive.** A single failing model yields an `APICallError` carrying `statusCode`; an exhausted fallback chain yields a plain `Error('Exhausted all fallback models…')` whose only link to the provider is `cause`. Reading the top level alone would report no status for the failure most likely to be a quota exhaustion.
+- **`MODEL_UNAVAILABLE` is a new code rather than a reuse of `RATE_LIMITED`.** Reasoning in `docs/04-api-contract.md` §2.
+- **Thread titles moved out of Mastra**, which the written stage does not mention at all: it is the fix for the resurrection defect stage 4 found and deferred here (§4.5.36). Mastra's write-back is `createThread`, an upsert, performed after the request returned; `TitlesService` writes with `updateThread`, which throws for a missing row. The regression spec was **verified to fail against the old behaviour** before being kept — with `generateTitle` re-enabled the deleted thread came back, `count = 1`.
+- **`createTravelAgent` gained an optional `toolHttp`**, reversing stage 5's "the tools are never substituted by the e2e suite". Automating §4.5.47 needs a tool that really runs inside an HTTP request, and putting Open-Meteo on the critical path of `npm run test:e2e` would make the suite non-deterministic and offline-hostile.
+- **`AGENT_MODEL_FALLBACK` is still not wired, and the risk table below was corrected to stop claiming it.** It is validated in `env.schema.ts` and mapped in `configuration.ts` but consumed nowhere; Mastra's fallback chain is `model: [{ model, maxRetries }, …]` and adding it was scoped out. Recorded rather than quietly left, because a mitigation listed in a risk table is a claim.
+- **A refused turn still leaves an empty thread**, by decision. `ChatService` creates the thread before the agent runs, so the guardrail aborts after it exists; the client holds `X-Thread-Id` and continues in the same conversation.
+- **One pre-existing flake was fixed on the way through.** `auth.service.spec.ts`'s "retires an outstanding reset token" waited on `waitForResetToken`, which is satisfied by *any* outstanding token — already true in that test before `forgotPassword` was called. The assertion after it was a three-way race and failed in one of the three states. Confirmed pre-existing by stashing all of stage 7 and reproducing it on `main`, where it failed two tests rather than one.
 
 ---
 
@@ -329,7 +343,7 @@ False refusals: **1**. False passes: **0**. Language token correct on **11/11** 
 
 | Risk | Impact | Likelihood | Mitigation |
 |---|---|---|---|
-| Free-tier quota exhaustion (Gemini) — as low as 10 RPM / 250 RPD for Flash; a single turn = classifier + main + title calls | Chat fails under light load | High | Cheap Flash-Lite (15–30 RPM) for classifier/titles; stricter chat rate limit sized to the lower bound; abort out-of-scope before main model; fallback chain via `AGENT_MODEL_FALLBACK` + OpenRouter; map 429/`RESOURCE_EXHAUSTED` to a clean error. |
+| Free-tier quota exhaustion (Gemini) — as low as 10 RPM / 250 RPD for Flash; a single turn = classifier + main + title calls | Chat fails under light load | High | **As built:** cheap Flash-Lite for classifier and titles; `THROTTLE_CHAT` at 10/min sized to the lower bound; out-of-scope turns aborted before the main model; a provider 429 mapped to `MODEL_UNAVAILABLE`/503 rather than a 500. **Not built:** the fallback chain. `AGENT_MODEL_FALLBACK` is validated and mapped into config but consumed nowhere — Mastra's `model: [{ model, maxRetries }, …]` is unused. Wiring it is phase-3 work, and until then this row overstates the mitigation by one item. |
 | Mastra API drift (fast-moving 1.x) | Compile/runtime breakage on upgrade | High | Pin exact versions + lockfile; isolate Mastra behind our own `agent/` service layer; verify method names against installed types, not blog posts. |
 | ~~Catch-all controller intercepts REST routes~~ | ~~`/api/v1` routes 404~~ | **Eliminated** | No catch-all is mounted: the agent surface is first-party controllers (`docs/adr/0002`). The regression e2e test was written anyway, since the risk was real for as long as the mount was planned. |
 | AI SDK version mismatch (v5/v6/v7) | Stream format/type errors | Medium | Pin `ai@^6` (Mastra tracks the v6 contract); set `chatRoute` `version` explicitly; conversion via `@mastra/ai-sdk/ui`. |
@@ -363,9 +377,15 @@ False refusals: **1**. False passes: **0**. Language token correct on **11/11** 
 
 ## 10. Definition of Done (phase-level)
 
-- [ ] All stage DoDs met.
-- [ ] Authenticated multi-session streaming chat works end-to-end with memory, tools, preferences, and the scope guardrail.
-- [ ] No application `chats` table; Drizzle never touches `mastra_*` tables.
-- [ ] `userId` is only ever derived from the verified JWT.
-- [ ] Docs, `openapi.json`, and Postman collection reconciled and committed.
-- [ ] Full test suite green.
+- [x] All stage DoDs met — stages 0 through 7.
+- [x] Authenticated multi-session streaming chat works end-to-end with memory, tools, preferences, and the scope guardrail.
+- [x] No application `chats` table; Drizzle never touches `mastra_*` tables (`src/database/__tests__/mastra-boundary.spec.ts`).
+- [x] `userId` is only ever derived from the verified JWT — `createAgentRequestContext` takes a `RequestUser` and has no other parameter, and the trace now shows the same id on `mastra_ai_spans."resourceId"`.
+- [x] Docs, `openapi.json` (19 paths / 23 operations) and the Postman collection reconciled and committed.
+- [x] Full test suite green: **218 unit + 121 e2e = 339**, 2026-08-11.
+
+**Phase 2 is complete.** What phase 3 inherits, beyond the code: a working
+stream→tool-call→result loop with persisted spans to measure it, a guardrail with
+a published accuracy figure (96.7%), and the three seams a comparison needs —
+`toolHttp` for the transport, `MastraModelOverrides` for the models, and
+`mastra_ai_spans` for the numbers.

@@ -37,7 +37,7 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/03-backend-conventions.md`](docs/03-backend-conventions.md) | Before writing any backend code. Coding rules, file naming, error handling, validation, Swagger. |
 | [`docs/04-api-contract.md`](docs/04-api-contract.md) | When adding, changing, or consuming an HTTP endpoint. Canonical route catalogue. |
 | [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
-| [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Active.** Before writing any phase 2 code. Mastra runtime, streaming chat, memory threads, native tools, scope guardrail. |
+| [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Complete.** Read it for how the agent was built and why — Mastra runtime, streaming chat, memory threads, native tools, scope guardrail, tracing. Every stage records its departures from the written plan, and several correct it. |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Before adding an agent skill, and before trusting one. How they are installed and committed, and the table of where their generic advice is wrong for this repository. |
 
 **The `mastra` skill is installed** and is the right way to look up Mastra APIs —
@@ -51,7 +51,8 @@ version shipped this week. The rest of its caveats are in
 [`docs/07-agent-skills.md`](docs/07-agent-skills.md) §4.
 
 Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named in
-section 4 below. **The active plan is `docs/plans/02-agent-core.md`.**
+section 4 below. **No plan is active** — 01 and 02 are both complete, and the
+plan for phase 3 is written when phase 3 begins, not before (§5.2).
 
 ---
 
@@ -96,12 +97,13 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > a session that trusts a stale checklist will redo or skip work. Tick a box in
 > the same commit that earns it.
 
-- **Phase:** 2 of 6 — *Agent core* — is **in progress**
+- **Phase:** 2 of 6 — *Agent core* — is **complete**. Phase 3 (*MCP*) has not
+  started and has no plan yet; write `docs/plans/03-*.md` when it does
   (phases are defined in [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
-- **Active plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md).
-  Stages 0 through 6 are **complete**; progress and the facts they settled are in
+- **Completed plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md),
+  all eight stages. **No plan is active.** The facts each stage settled are in
   §4.5 below. Stage 1 departed from the written plan — see
   [`docs/adr/0002`](docs/adr/0002-first-party-agent-http-surface.md) — and
   stages 2, 3, 4, 5 and 6 each recorded their own departures in the plan itself.
@@ -353,7 +355,7 @@ Two infrastructure facts worth not rediscovering the hard way:
 | 4 | Preferences schema + endpoint + profile injection | **complete** |
 | 5 | Native tools: weather + currency | **complete** |
 | 6 | Scope guardrail | **complete** |
-| 7 | Hardening, tracing, docs, exports | pending |
+| 7 | Hardening, tracing, docs, exports | **complete** |
 
 Facts stage 0 settled — the same "not re-derivable from one file" category as
 §4.2:
@@ -410,9 +412,11 @@ Facts stage 1 settled:
    first method call — left alone, that call is `close()` during teardown, so a
    schema bootstrap would run at shutdown. `onApplicationShutdown` (not
    `onModuleDestroy`) so the HTTP server closes first and a stream in flight
-   keeps its storage. Call **only** `mastra.shutdown()`: it closes the store and
-   the observability exporters itself, and closing the store first would leave
-   the init proxy initialising against an ended pool.
+   keeps its storage. ~~Call **only** `mastra.shutdown()`: it closes the store
+   and the observability exporters itself.~~ **Corrected in stage 7** (§4.5.56):
+   it does close both, in an order that does not work. `flush()` the
+   observability first, *then* `shutdown()`. Never close the store yourself —
+   that part still holds, or the init proxy initialises against an ended pool.
 10. **`npm run db:migrate` and `db:migrate:test` now also create the `mastra_*`
     tables**, by calling `storage.init()` after the Drizzle migrations. This is
     not cosmetic. With a fresh `itinera_test` the lazy path put ~36 tables of
@@ -761,6 +765,79 @@ Facts stage 6 settled:
     what `POST /agent/chat` streams, not its signature, so neither export script
     was run.
 
+Facts stage 7 settled:
+
+56. **`Mastra.shutdown()` closes storage *before* flushing observability, so
+    spans were being lost silently.** `storage.close()` runs at
+    `@mastra/core/dist/mastra-Qdk2LI3v.js:4379` and
+    `observability.shutdown()` at `:4380`, so the exporter's final flush wrote
+    into an ended `pg.Pool`. The failed batch is re-buffered and a retry timer
+    armed — which `shutdown()` then clears — so everything buffered at teardown
+    was gone, with one `warn` (`Failed to persist observability events`) as the
+    only trace. The batch window is 5 s, so the spans destroyed were reliably
+    the newest. `AgentModule.onApplicationShutdown` now calls
+    `this.mastra.observability.flush()` first. **This corrects §4.5.9.**
+57. **`agent.stream()` returns before the provider is called, so a quota error
+    cannot be caught by a `try/catch` around it.** It surfaces during the pipe,
+    past `writeHead`, where `AllExceptionsFilter` returns early (§4.5.17). The
+    answer is `peekUpstreamFailure` in `src/agent/model-failure.ts`: read the UI
+    stream to its first decisive chunk, then either throw
+    `ModelUnavailableException` (headers not yet sent → a real 503 envelope) or
+    pipe a stream that replays what was read. A provider rejection is always on
+    that side of the line, because the request never reached a model. Costs
+    nothing on a healthy turn — it waits for the first chunk the client wanted
+    anyway.
+58. **`upstreamStatusOf` walks `.cause`, and must.** A single failing model
+    gives an `APICallError` with `statusCode`; an exhausted fallback chain gives
+    a plain `Error('Exhausted all fallback models…')` whose only link to the
+    provider is `cause`. `APICallError.isInstance` matches on a global symbol,
+    so the copy bundled in `@mastra/core` and the class exported by `ai` do
+    recognise each other.
+59. **`MODEL_UNAVAILABLE` (503) is a new error code and is deliberately not
+    `RATE_LIMITED`.** That one means *our* throttler and carries `Retry-After`;
+    telling a client it exceeded a limit it never approached would send it into
+    a backoff for a fault it cannot influence.
+60. **Thread titles are written by `TitlesService`, not by Mastra, and that is
+    the fix for §4.5.36.** `ChatService` passes `memory.options.generateTitle:
+    false`; the controller fires `ensureTitle` unawaited after the pipe, skipping
+    a refused turn. Generation still uses Mastra's public
+    `agent.generateTitleFromUserMessage`; only the **write** moved, from
+    `createThread` (an unconditional upsert, hence the resurrection) to
+    `updateThread` (throws `Thread ${id} not found`). Model and instructions are
+    still declared on the agent's memory config and read back from it, so there
+    is one declaration and `createTestApp({ titleModel })` was untouched. The
+    regression spec was **proven to fail against the old behaviour** before being
+    kept.
+61. **`createTravelAgent` takes an optional `toolHttp`, reversing §4.5.41.**
+    Stage 5 built the tools with no seam because nothing substituted them;
+    automating §4.5.47 needs a tool that runs inside a real HTTP request, and
+    Open-Meteo on the critical path of `npm run test:e2e` would make the suite
+    non-deterministic and offline-hostile. `MastraModelOverrides.toolHttp` and
+    `createTestApp({ toolHttp })` carry it.
+62. **§4.5.47 is now automated.** `test/agent-tool-turn.e2e-spec.ts` drives a
+    real tool turn with `createToolCallingMockModel` and a stubbed `fetch`, and
+    asserts all four things that were previously only known from a manual
+    Postman run: `toolName` on the wire is the record key, progress events reach
+    the client, **no** `data-agent-step` is in `mastra_messages`, and the tool
+    call itself **is**.
+63. **Spans are queryable and now asserted.** `test/agent-tracing.e2e-spec.ts`
+    reads `mastra_ai_spans` after `mastra.observability.flush()` — without that
+    call the 5 s batch window outlives the test. Column names are camel-cased and
+    quoted (`"spanType"`, `"threadId"`, `"resourceId"`, `"parentSpanId"`). A
+    tripwire has **no span type**: it is `attributes.tripwireAbort` on the
+    `agent_run` and `processor_run` spans.
+64. **`AGENT_MODEL_FALLBACK` is dead configuration**, validated in
+    `env.schema.ts` and mapped in `configuration.ts` but consumed nowhere.
+    Mastra's fallback chain is `model: [{ model, maxRetries }, …]`; wiring it was
+    scoped out of stage 7 and the plan's risk table was corrected to stop
+    claiming it as a live mitigation.
+65. **The suite is 218 unit + 121 e2e = 339 specs**, green on 2026-08-11;
+    `openapi.json` is 19 paths / 23 operations (one response added, so both
+    export scripts ran). One **pre-existing** flake was fixed on the way:
+    `auth.service.spec.ts`'s `waitForResetToken` is satisfied by any outstanding
+    token, which was already true in the test that mints one itself — confirmed
+    by stashing all of stage 7 and reproducing it on `main`.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -795,7 +872,7 @@ Documents already anticipated — create them when their phase begins, not befor
 |---|---|---|
 | `docs/05-security-model.md` | Phase 3, with the first MCP server | Threat model for the agentic surface: prompt injection, tool poisoning, the `userId` trust boundary, approval gating. Phase 1's auth security stays in `01`/`03` |
 | `docs/06-frontend-conventions.md` | Phase 4, with the first frontend code | Frontend structure, state, the generated API client |
-| `docs/plans/02-agent-core.md` | **Now** — plan 01 is complete and nothing is active | Mastra, streaming chat, memory, native tools |
+| `docs/plans/03-<slug>.md` | **Now** — plan 02 is complete and nothing is active | MCP servers and clients, the approval-gated `update_preferences` tool, the `trips` table, the native-vs-MCP measurement |
 
 Creating a document is not finished until it is **registered**: add it to §2
 above, add it to the repository map in §8, and link to it from whichever document

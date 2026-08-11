@@ -53,7 +53,21 @@ export class ChatService {
       // outranks this field. Passing it anyway keeps the call site honest about
       // what the turn is scoped to, instead of leaving the project's central
       // security property implicit in a third-party precedence rule.
-      memory: { thread, resource: resourceId },
+      memory: {
+        thread,
+        resource: resourceId,
+        /**
+         * Mastra's own titling is off, and `TitlesService` does it instead.
+         *
+         * Not a preference: Mastra writes the finished title with
+         * `createThread`, whose store call is an upsert, so a title landing
+         * after the user deleted the thread re-creates it. Ours writes with
+         * `updateThread`, which throws for a missing row. The model and the
+         * instructions are still declared on the agent's memory config — this
+         * only stops Mastra from acting on them (CLAUDE.md §4.5.36).
+         */
+        options: { generateTitle: false },
+      },
       requestContext: context,
       abortSignal,
     });

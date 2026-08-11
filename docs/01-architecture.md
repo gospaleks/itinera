@@ -170,11 +170,13 @@ backend/
 │  │  └─ send-preview-emails.ts   # renders every template into Mailpit
 │  │
 │  ├─ agent/                      # phase 2 — not a module under modules/, a sibling
-│  │  ├─ agent.module.ts          #   lifecycle: init at boot, shutdown last
+│  │  ├─ agent.module.ts          #   lifecycle: init at boot, flush then shutdown last
 │  │  ├─ agent.controller.ts      #   /api/v1/agent — first-party, see adr/0002
 │  │  ├─ agent.service.ts         #   the entry point into the Mastra runtime
 │  │  ├─ request-context.ts       #   the identity contract — hard rule 4 lives here
 │  │  ├─ mastra.provider.ts       #   MASTRA_INSTANCE, the single Mastra object
+│  │  ├─ model-failure.ts         #   provider 429/outage → a typed 503, before the pipe
+│  │  ├─ titles.service.ts        #   names a thread with a write that cannot resurrect it
 │  │  ├─ agents/                  #   the travel agent and its instructions
 │  │  ├─ context/                 #   what the prompt is built from — profile injection
 │  │  ├─ config/                  #   storage (PostgresStore) and observability
@@ -316,8 +318,30 @@ ChatService.run(context, message, threadId?)
    → toAISdkStream(output, { from: 'agent', version: 'v6' })                 UI message chunks
    → withFixedRefusal(stream)                                                 src/agent/guardrails/
         → a data-tripwire chunk becomes text-start/text-delta/text-end
+   → peekUpstreamFailure(stream)                                              src/agent/model-failure.ts
+        → provider rejected? ModelUnavailableException → 503 envelope
    → pipeUIMessageStreamToResponse({ response, stream })                      SSE to the client
+   → TitlesService.ensureTitle(...)  (unawaited, skipped when refused)        src/agent/titles.service.ts
 ```
+
+**The peek is where the last error envelope is still possible.** `agent.stream()`
+returns before the provider has been called, so a quota rejection does not
+surface from the `await` — it surfaces while the stream is being piped, by which
+point `AllExceptionsFilter` returns early on `headersSent` and the only thing
+left to do is truncate. Reading the stream up to its first decisive chunk moves
+that failure back to the near side of `writeHead`, where it can be a 503 with a
+code a client can branch on. On a healthy turn it waits for the first chunk the
+client was waiting for anyway.
+
+**Titles are written by us, with an update rather than an upsert.** Mastra's own
+title generation is disabled per call. It performed its write-back with
+`createThread`, whose store call is an unconditional upsert, and it runs after
+the request has returned — so a title landing after the user deleted the thread
+re-created it. `TitlesService` writes with `updateThread`, which throws for a row
+that no longer exists, so the race stops having a bad outcome instead of merely
+becoming less likely. The model and instructions stay declared on the agent's
+memory config, so there is still exactly one place that says which model names a
+thread.
 
 **Why the refusal is written at the very end of that chain and not where it is
 decided.** An input processor cannot emit into the stream: Mastra passes it no

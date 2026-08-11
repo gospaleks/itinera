@@ -15,6 +15,18 @@ export const ERROR_CODES = {
   EMAIL_ALREADY_REGISTERED: 'EMAIL_ALREADY_REGISTERED',
   INVALID_TOKEN: 'INVALID_TOKEN',
   RATE_LIMITED: 'RATE_LIMITED',
+  /**
+   * The language-model provider could not serve the turn — most often its own
+   * quota, sometimes an outage.
+   *
+   * Deliberately **not** `RATE_LIMITED`. That code means *this* server's
+   * throttler and comes with a `Retry-After` the client can obey; telling a
+   * client it exceeded a limit it never approached would send it into a backoff
+   * for a fault it cannot influence. The two failures look identical in a status
+   * code and are completely different to act on, which is exactly what the
+   * `code` field exists to distinguish.
+   */
+  MODEL_UNAVAILABLE: 'MODEL_UNAVAILABLE',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 

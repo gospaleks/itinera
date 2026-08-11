@@ -33,7 +33,8 @@ import { FALLBACK_REFUSAL } from './refusals';
 /** The UI message stream `toAISdkStream(output, { version: 'v6' })` returns. */
 export type UiMessageStream = ReturnType<typeof toAISdkStream>;
 
-type UiMessageChunk =
+/** One chunk of that stream. Exported so `../model-failure` can buffer them. */
+export type UiMessageChunk =
   UiMessageStream extends ReadableStream<infer TChunk> ? TChunk : never;
 
 /** What `@mastra/ai-sdk` renames the Mastra `tripwire` chunk to. */

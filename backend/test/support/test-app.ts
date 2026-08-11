@@ -10,7 +10,11 @@ import { inArray, sql } from 'drizzle-orm';
 import type { Response } from 'supertest';
 import type { App } from 'supertest/types';
 
-import { MASTRA_INSTANCE, createMastra } from '../../src/agent';
+import {
+  MASTRA_INSTANCE,
+  createMastra,
+  type ToolHttpDeps,
+} from '../../src/agent';
 import { AppModule } from '../../src/app.module';
 import { applyRoutingConventions } from '../../src/app.setup';
 import { THROTTLERS, loadConfiguration } from '../../src/config';
@@ -64,6 +68,16 @@ export interface TestAppOptions {
    * scripted with `out_of_scope sr` makes the agent refuse.
    */
   classifierModel?: MastraModelConfig;
+
+  /**
+   * Replaces the native tools' `fetch` (and clock).
+   *
+   * Only for a spec that drives a real tool turn end to end. Open-Meteo and
+   * Frankfurter are keyless but they are also third-party, rate-limited and
+   * different every day, so no spec may reach them; `src/agent/__tests__/
+   * stub-fetch.ts` builds the stub.
+   */
+  toolHttp?: ToolHttpDeps;
 }
 
 export interface TestApp {
@@ -98,7 +112,12 @@ export async function createTestApp(
     } satisfies ThrottlerModuleOptions);
   }
 
-  if (options.agentModel || options.titleModel || options.classifierModel) {
+  if (
+    options.agentModel ||
+    options.titleModel ||
+    options.classifierModel ||
+    options.toolHttp
+  ) {
     // `useFactory`, not `useValue`: the instance needs `UsersService` to read the
     // caller's travel profile, and only the container can supply it. A `useValue`
     // built outside the container could not, and the agent would answer every
@@ -123,6 +142,7 @@ export async function createTestApp(
             // verdict that lets the turn through unchanged.
             classifierModel:
               options.classifierModel ?? createMockModel(['in_scope en']),
+            toolHttp: options.toolHttp,
           },
         ),
     });

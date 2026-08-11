@@ -22,5 +22,6 @@ export {
 export {
   TRIPWIRE_CHUNK_TYPE,
   withFixedRefusal,
+  type UiMessageChunk,
   type UiMessageStream,
 } from './tripwire-stream';

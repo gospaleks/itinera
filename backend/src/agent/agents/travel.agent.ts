@@ -8,7 +8,7 @@ import {
   type TravelProfileLoader,
 } from '../context/profile-injection';
 import { ScopeClassifierProcessor } from '../guardrails';
-import { createTravelTools } from '../tools';
+import { createTravelTools, type ToolHttpDeps } from '../tools';
 
 /** The record key this agent is registered under, and its own id. */
 export const TRAVEL_AGENT_ID = 'travel';
@@ -144,6 +144,7 @@ export interface TravelAgentModels {
 export function createTravelAgent(
   models: TravelAgentModels,
   loadPreferences: TravelProfileLoader,
+  toolHttp: ToolHttpDeps = {},
 ): Agent {
   return new Agent({
     id: TRAVEL_AGENT_ID,
@@ -193,14 +194,19 @@ export function createTravelAgent(
       new ScopeClassifierProcessor({ model: models.classifier }),
     ],
     /**
-     * Built here rather than taken as a parameter, unlike the models and the
-     * profile loader. Those three are substituted by the e2e suite — the tools
-     * are not: they are keyless, and a spec that wants to drive them injects a
-     * `fetch` into the factory directly. Keeping them out of the signature is
-     * what leaves `mastra.provider.ts` and `test/support/test-app.ts` untouched
-     * by this stage.
+     * `toolHttp` is empty in production: the defaults *are* the production
+     * configuration, and nothing in `src/` passes anything here.
+     *
+     * Stage 5 built the tools with no seam at all, on the reasoning that unlike
+     * the models they are never substituted by the e2e suite. Stage 7 is where
+     * that stopped being true: proving that a tool's progress events reach the
+     * client and stay out of the transcript (CLAUDE.md §4.5.47) needs a tool
+     * that actually runs inside an HTTP request, and putting Open-Meteo on the
+     * critical path of `npm run test:e2e` would make the suite non-deterministic
+     * and offline-hostile — the exact reasons `__tests__/stub-fetch.ts` gives
+     * for faking the network there and nowhere else.
      */
-    tools: createTravelTools(),
+    tools: createTravelTools(toolHttp),
     memory: new Memory({
       options: {
         // How much of the conversation is replayed to the model each turn.

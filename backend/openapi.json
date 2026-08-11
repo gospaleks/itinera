@@ -924,6 +924,9 @@
           },
           "429": {
             "description": "RATE_LIMITED"
+          },
+          "503": {
+            "description": "MODEL_UNAVAILABLE — the language-model provider refused or failed the turn, usually its own quota. Distinct from RATE_LIMITED, which is this server's own limit. Only reported when the failure happened before the stream began; after that it arrives as an `error` part in the stream."
           }
         },
         "security": [

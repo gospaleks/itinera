@@ -98,6 +98,53 @@ describe('AuthService', () => {
     }
   };
 
+  /**
+   * Waits for the *replacement* token, not merely for a token.
+   *
+   * `waitForResetToken` is satisfied by any outstanding reset token, which is
+   * already true before `forgotPassword` is even called in the test that mints
+   * one itself. It therefore returned immediately and left the assertion after
+   * it in a three-way race: the old token still outstanding (1), the old one
+   * retired and the new one not yet written (0), or the new one written (1).
+   * Only the middle state fails, so it failed rarely and looked like an
+   * unrelated flake — it was reproducible on `main` before stage 7 touched
+   * anything.
+   *
+   * Counting every row of the type, used or not, waits for the insert, which is
+   * genuinely the last thing `VerificationTokenService.issue` does.
+   */
+  const waitForResetTokenTotal = async (
+    userId: string,
+    expected: number,
+    timeoutMs = 5000,
+  ): Promise<void> => {
+    const deadline = Date.now() + timeoutMs;
+
+    for (;;) {
+      const rows = await context.db
+        .select({ id: verificationTokens.id })
+        .from(verificationTokens)
+        .where(
+          and(
+            eq(verificationTokens.userId, userId),
+            eq(verificationTokens.type, 'password_reset'),
+          ),
+        );
+
+      if (rows.length >= expected) {
+        return;
+      }
+
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `Only ${rows.length} of ${expected} reset tokens for ${userId} within ${timeoutMs}ms`,
+        );
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+
   const storedHash = async (userId: string): Promise<string | null> => {
     const [row] = await context.db
       .select({ passwordHash: users.passwordHash })
@@ -388,7 +435,9 @@ describe('AuthService', () => {
       const first = await issueResetToken(user.id);
 
       await service.forgotPassword(user.email);
-      await waitForResetToken(user.id);
+      // Two rows: the one minted above and the replacement. Waiting on
+      // "a token exists" would be satisfied by the first one and prove nothing.
+      await waitForResetTokenTotal(user.id, 2);
 
       // Two working links in two inboxes is the failure mode this prevents.
       await expect(

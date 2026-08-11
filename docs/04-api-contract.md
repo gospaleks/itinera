@@ -47,7 +47,17 @@ the change is `app.set('trust proxy', <exact hop count>)`, never `true`.
 | `EMAIL_ALREADY_REGISTERED` | 409 | Registration with an existing email |
 | `INVALID_TOKEN` | 400 | Verification or reset token invalid, expired, or already used |
 | `RATE_LIMITED` | 429 | Throttle exceeded; `Retry-After` header present |
+| `MODEL_UNAVAILABLE` | 503 | The language-model provider refused or failed the turn, usually its own quota |
 | `INTERNAL_ERROR` | 500 | Unexpected failure; details logged, not returned |
+
+**`MODEL_UNAVAILABLE` is deliberately not `RATE_LIMITED`.** They are the same
+shape of problem seen from opposite sides: one is this server declining to send
+another request upstream, the other is upstream declining to serve it. A client
+should back off differently — `RATE_LIMITED` comes with a `Retry-After` it can
+obey and is entirely within the caller's control, while `MODEL_UNAVAILABLE` is
+not influenced by anything the caller does. Reporting both as 429 would tell a
+client it exceeded a limit it never approached, which is exactly the confusion
+the `code` field exists to prevent.
 
 ---
 
@@ -591,7 +601,8 @@ back on the next turn. It travels as a header rather than in the body because
 the body belongs to the AI SDK's protocol and must not carry application fields.
 
 Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN` (the thread belongs
-to another user), `NOT_FOUND` (no such thread), `RATE_LIMITED`.
+to another user), `NOT_FOUND` (no such thread), `RATE_LIMITED`,
+`MODEL_UNAVAILABLE`.
 
 Notes: the conversation is scoped to the caller's id, taken from the verified
 access token. A `threadId` naming someone else's thread is refused with 403
@@ -616,6 +627,16 @@ already sent. Such a request ends with a truncated stream and no envelope, and
 the reason is logged as `request.failed.mid_stream`. Every failure reachable
 *before* generation starts — validation, auth, ownership, rate limit — is a
 normal envelope with the codes above.
+
+**When the model provider is out of quota, the answer is `MODEL_UNAVAILABLE`
+(503), not a 500.** The server reads the stream up to its first decisive chunk
+before writing any headers, which is what keeps a provider rejection on the near
+side of the line just described — and a rejection is always on that side, because
+the request never reached a model at all. A failure genuinely *mid-generation*
+cannot be an envelope, so it arrives as an `error` part inside the stream; a
+client should treat that the same way it treats a truncated one. The cost of the
+peek on a healthy turn is nil: it waits for the first chunk the client was
+waiting for anyway.
 
 **A message that is not about travel is answered with a fixed redirect, and
 that is still a 200.** Before the main model runs, a cheap classifier decides
@@ -724,6 +745,14 @@ Notes: irreversible, and the transcript is not archived anywhere else. The
 messages go in the same transaction as the thread row — by an explicit delete
 inside `@mastra/pg`, not by a foreign-key cascade, which matters only if someone
 later inspects the schema and finds no `ON DELETE CASCADE` to explain it.
+
+**Deleting a brand-new conversation is safe, and did not used to be.** A thread
+is named a second or two after its first message, in the background. While the
+framework owned that write it performed it as an upsert, so a title landing
+after a delete *re-created* the thread — titled, empty, and back at the top of
+the list. Since stage 7 the title is written with an update instead, which fails
+harmlessly on a row that is gone, so a delete is final from the moment it
+returns 204.
 
 ### 6.7 `GET /agent/threads/{id}/messages` — Bearer
 

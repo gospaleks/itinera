@@ -126,7 +126,10 @@ describe('travel agent', () => {
   });
 
   describe('the system prompt', () => {
-    let prompt: string;
+    // Not annotated `string`: `getInstructions` is typed `SystemMessage`, a
+    // union that includes `string[]`. Every assertion below is a `toContain`,
+    // which is happy either way.
+    let prompt: unknown;
 
     beforeAll(async () => {
       prompt = await agent.getInstructions({

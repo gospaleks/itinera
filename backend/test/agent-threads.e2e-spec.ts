@@ -10,6 +10,9 @@ const PASSWORD = 'correct horse battery staple';
 const REPLY = ['Rim ', 'je ', 'odlična ', 'ideja.'];
 const TITLE = 'Tri dana u Rimu';
 
+/** How long the title model takes to answer. See the note in `beforeAll`. */
+const TITLE_DELAY_MS = 1000;
+
 /** A thread id that parses as a UUID but names nothing. */
 const ABSENT_THREAD_ID = '0199c0de-0000-7000-8000-00000000dead';
 
@@ -48,9 +51,16 @@ describe('Agent threads (e2e)', () => {
     // Two mocks, deliberately. The title model is the one this suite asserts
     // on, and keeping it separate is also what stops title calls from landing
     // in `model.doStreamCalls` (test/support/test-app.ts).
+    //
+    // It answers slowly on purpose. `'stays deleted when the title arrives
+    // after the delete'` needs the title to land *after* the delete every time,
+    // not merely usually — an instant mock makes that a coin toss and the test
+    // would pass against the very bug it exists to catch. Everything else here
+    // reaches the title through `waitForTitle`, which polls, so the delay costs
+    // those specs nothing but the wait itself.
     context = await createTestApp({
       agentModel: model,
-      titleModel: createMockModel([TITLE]),
+      titleModel: createMockModel([TITLE], { generateDelayMs: TITLE_DELAY_MS }),
     });
 
     server = context.app.getHttpServer();
@@ -245,21 +255,9 @@ describe('Agent threads (e2e)', () => {
       const session = await register();
       const threadId = await chat(session.accessToken, 'Šta da vidim u Nišu?');
 
-      // Settle the turn before deleting it, and not out of caution — deleting
-      // during it produces the wrong result.
-      //
-      // Title generation is fire-and-forget, and Mastra writes the finished
-      // title back with `memory.createThread({ threadId, title })`, whose store
-      // call is an **upsert**. A title landing after the thread was deleted
-      // therefore re-creates the row: titled, empty, and back in the list. The
-      // forensics are unambiguous — the resurrected row carried this suite's
-      // mock title and zero messages.
-      //
-      // That race belongs to Mastra and is real in production too, on the narrow
-      // path where a user deletes a conversation in the second after sending the
-      // first message of it. It is recorded in CLAUDE.md §4.5 for stage 7 rather
-      // than worked around here; what this wait fixes is the spec, which means
-      // to assert that deleting a *settled* conversation removes it.
+      // Settling the turn first, because this test is about deleting a
+      // *finished* conversation. Deleting an unfinished one is the next test,
+      // and until stage 7 it produced a resurrected thread.
       await waitForTitle(threadId);
 
       const before = await context.db.execute<{ count: string }>(
@@ -281,6 +279,42 @@ describe('Agent threads (e2e)', () => {
 
       const ids = (await listThreads(session.accessToken)).map((t) => t.id);
       expect(ids).not.toContain(threadId);
+    });
+
+    it('stays deleted when the title arrives after the delete', async () => {
+      const session = await register();
+
+      // Deleted immediately after the reply, without waiting for the title —
+      // the exact window that used to resurrect the thread. Mastra wrote the
+      // finished title with `memory.createThread`, whose store call is an
+      // unconditional upsert, so the row came back: titled, empty, and at the
+      // top of the list. `TitlesService` writes with `updateThread` instead,
+      // which throws for a row that is gone (CLAUDE.md §4.5.36).
+      const threadId = await chat(
+        session.accessToken,
+        'Idem u Rim na tri dana',
+      );
+
+      await request(server)
+        .delete(`/api/v1/agent/threads/${threadId}`)
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .expect(204);
+
+      // The title model is deliberately slow (`TITLE_DELAY_MS`), so the delete
+      // above is guaranteed to win the race and the write that used to
+      // resurrect the row is guaranteed to be attempted afterwards. Waiting
+      // past that is the only honest shape here: there is no event to await for
+      // something that must never happen.
+      await new Promise((resolve) => setTimeout(resolve, TITLE_DELAY_MS * 3));
+
+      const rows = await context.db.execute<{ count: string }>(
+        sql`select count(*)::text as count from mastra_threads where id = ${threadId}`,
+      );
+
+      expect(rows.rows[0]?.count).toBe('0');
+      expect(
+        (await listThreads(session.accessToken)).map((t) => t.id),
+      ).not.toContain(threadId);
     });
   });
 

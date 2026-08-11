@@ -14,6 +14,7 @@ import { ChatService } from './chat.service';
 import { MASTRA_INSTANCE, mastraProvider } from './mastra.provider';
 import { ThreadsController } from './threads.controller';
 import { ThreadsService } from './threads.service';
+import { TitlesService } from './titles.service';
 
 @Module({
   // `AgentModule` still owns no table. It imports `UsersModule` for the same
@@ -22,7 +23,13 @@ import { ThreadsService } from './threads.service';
   // (docs/01-architecture.md §3.2).
   imports: [UsersModule],
   controllers: [AgentController, ChatController, ThreadsController],
-  providers: [mastraProvider, AgentService, ChatService, ThreadsService],
+  providers: [
+    mastraProvider,
+    AgentService,
+    ChatService,
+    ThreadsService,
+    TitlesService,
+  ],
   exports: [MASTRA_INSTANCE],
 })
 export class AgentModule
@@ -51,13 +58,28 @@ export class AgentModule
    * `onModuleDestroy`: NestJS closes the HTTP server between the two, so a
    * streaming response in flight keeps its storage until it has finished.
    *
-   * One call, not two. `Mastra.shutdown()` closes the store and the
-   * observability exporters itself (verified in `@mastra/core`), and closing
-   * the store first would be worse than redundant — the init proxy would then
-   * try to initialise against an ended pool. Nothing is caught here either: a
-   * failure to release the pool is exactly what this hook exists to surface.
+   * **Flush before shutdown, and the order is the whole point.** An earlier
+   * version of this hook called `mastra.shutdown()` alone, on the reasoning
+   * that it closes the store and the observability exporters itself. It does —
+   * but it closes them in the wrong order: `storage.close()` runs *before*
+   * `observability.shutdown()` (`@mastra/core/dist/mastra-Qdk2LI3v.js:4379`),
+   * so the exporter's final flush writes into a `pg.Pool` that has already
+   * ended.
+   *
+   * What that costs is not obvious from the symptom. The failed batch is
+   * re-buffered and a retry timer is armed — and then `shutdown()` clears that
+   * timer and the process exits, so every span still buffered is lost. The
+   * exporter reports it as a single `warn` and nothing else. The batch window
+   * is 5 s, which means the spans most reliably destroyed are the most recent
+   * ones: exactly the ones a trace is being read for.
+   *
+   * `observability.flush()` is public and drains the exporters while the pool
+   * is still alive, so `shutdown()` afterwards finds an empty buffer and the
+   * two-step teardown is idempotent. Nothing is caught here: a failure to
+   * release the pool is what this hook exists to surface.
    */
   async onApplicationShutdown(): Promise<void> {
+    await this.mastra.observability.flush();
     await this.mastra.shutdown();
   }
 }

@@ -18,7 +18,9 @@ const streamOf = (chunks: unknown[]): UiMessageStream =>
   new ReadableStream({
     start(controller) {
       for (const chunk of chunks) {
-        controller.enqueue(chunk);
+        // Cast here rather than typing the literals: several cases are *about*
+        // chunks that are not valid `UIMessageChunk`s.
+        controller.enqueue(chunk as never);
       }
       controller.close();
     },

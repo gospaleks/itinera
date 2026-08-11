@@ -1,7 +1,12 @@
 import request from 'supertest';
 import type { App } from 'supertest/types';
 
-import { THROTTLE_FORGOT_PASSWORD, THROTTLE_LOGIN } from '../src/config';
+import {
+  THROTTLE_CHAT,
+  THROTTLE_FORGOT_PASSWORD,
+  THROTTLE_LOGIN,
+} from '../src/config';
+import { createMockModel } from './support/mock-model';
 import { createTestApp, uniqueEmail, type TestApp } from './support/test-app';
 
 /**
@@ -93,6 +98,71 @@ describe('Rate limiting (e2e)', () => {
       await expect(
         forget(uniqueEmail('forgot')).then((r) => r.status),
       ).resolves.toBe(204);
+    });
+  });
+
+  describe('the chat limit, sized against the model provider', () => {
+    let chatContext: TestApp;
+    let chatServer: App;
+    let accessToken: string;
+
+    beforeAll(async () => {
+      // Its own application, because the throttler's counters are per app and
+      // this one is about to spend a whole bucket. The models are mocked as
+      // everywhere else — the point is our limiter, not a real turn.
+      chatContext = await createTestApp({
+        throttling: true,
+        agentModel: createMockModel(['ok']),
+      });
+      chatServer = chatContext.app.getHttpServer();
+
+      // Exactly one account. Registration is itself capped at 5/hour per IP,
+      // and this file already spends part of that bucket above, so a spec that
+      // registered per turn would 429 on the wrong endpoint and look like a
+      // chat-limit failure.
+      const registered = await request(chatServer)
+        .post('/api/v1/auth/register')
+        .send({
+          email: uniqueEmail('throttle-chat'),
+          password: 'correct horse battery staple',
+          displayName: 'Throttle E2E',
+        });
+
+      expect(registered.status).toBe(201);
+
+      const body = registered.body as {
+        accessToken: string;
+        user: { id: string };
+      };
+
+      chatContext.track(body.user.id);
+      accessToken = body.accessToken;
+    });
+
+    afterAll(async () => {
+      await chatContext.close();
+    });
+
+    it('answers 429 with the envelope once the chat limit is spent', async () => {
+      const turn = () =>
+        request(chatServer)
+          .post('/api/v1/agent/chat')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .send({ message: 'Predloži mi nešto' });
+
+      for (let i = 0; i < THROTTLE_CHAT.limit; i += 1) {
+        await expect(turn().then((r) => r.status)).resolves.toBe(200);
+      }
+
+      const blocked = await turn();
+
+      // The limit exists to protect the *provider's* quota, not this server:
+      // one turn fans out into a scope classification, the reply, and on a
+      // first message a title. Converting our 429 into Gemini's would be
+      // later, less clear, and would already have spent part of a daily cap.
+      expect(blocked.status).toBe(429);
+      expect(blocked.body).toMatchObject({ code: 'RATE_LIMITED' });
+      expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
     });
   });
 

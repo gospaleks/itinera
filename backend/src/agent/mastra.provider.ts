@@ -12,6 +12,7 @@ import {
   resolveMastraStorageUrl,
 } from './config/storage.config';
 import type { TravelProfileLoader } from './context/profile-injection';
+import type { ToolHttpDeps } from './tools';
 
 /**
  * Injection token for the application's single Mastra instance.
@@ -44,6 +45,17 @@ export interface MastraModelOverrides {
    * feed the classifier a reply scripted to be a travel answer.
    */
   classifierModel?: MastraModelConfig;
+
+  /**
+   * The native tools' transport, for a spec that drives a real tool turn.
+   *
+   * The only non-model field here, and it earns its place for the same reason
+   * the others are here: it is a substitution the e2e suite needs and `src/`
+   * never makes. Stage 5 left the tools with no seam because nothing was
+   * expected to substitute them; automating the progress-event checks
+   * (CLAUDE.md §4.5.47) is what changed that.
+   */
+  toolHttp?: ToolHttpDeps;
 }
 
 /**
@@ -98,6 +110,7 @@ export function createMastra(
           classifier: overrides.classifierModel ?? config.agent.modelLite,
         },
         deps.loadPreferences,
+        overrides.toolHttp,
       ),
     },
   });

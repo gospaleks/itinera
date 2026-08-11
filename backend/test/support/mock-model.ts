@@ -39,7 +39,22 @@ type GenerateResult = Awaited<
  */
 export function createMockModel(
   chunks: string[],
-  { chunkDelayInMs = 5 }: { chunkDelayInMs?: number } = {},
+  {
+    chunkDelayInMs = 5,
+    generateDelayMs = 0,
+  }: {
+    chunkDelayInMs?: number;
+    /**
+     * How long `doGenerate` takes to answer.
+     *
+     * Exists for one spec, and it is the spec that matters most: proving a
+     * thread stays deleted when its title arrives afterwards needs the title to
+     * *reliably* arrive afterwards. With an instant mock the two race, so the
+     * test would pass sometimes even against the bug it exists to catch —
+     * which is the one property a regression test may not have.
+     */
+    generateDelayMs?: number;
+  } = {},
 ): MockLanguageModelV3 {
   // Annotated as a whole rather than with per-property `as const`: the array
   // contains a spread, which widens the element type before any contextual
@@ -100,7 +115,99 @@ export function createMockModel(
         // that resolves in one tick can be flushed as a single write.
         stream: simulateReadableStream({ chunkDelayInMs, chunks: parts }),
       }),
-    doGenerate: () => Promise.resolve(generated),
+    doGenerate: () =>
+      generateDelayMs > 0
+        ? new Promise((resolve) =>
+            setTimeout(() => resolve(generated), generateDelayMs),
+          )
+        : Promise.resolve(generated),
+  });
+}
+
+const FINISH_USAGE = {
+  inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 20, text: 20, reasoning: 0 },
+};
+
+/**
+ * A model that calls a tool once, then answers.
+ *
+ * **What it is for.** Every other mock in this suite only produces text, so
+ * nothing automated has ever exercised the tool path: no `tool_call` span is
+ * created, and the progress events the tools emit have never been observed
+ * arriving over HTTP. Both were verified by hand against real Gemini in stage 5
+ * and recorded as owed work (CLAUDE.md §4.5.47). This is what pays that off.
+ *
+ * The mock answers differently on each call because a tool-calling turn is two
+ * model round-trips, and Mastra drives them through the same model instance:
+ * the first returns a tool call, the second sees the tool's result in its
+ * prompt and writes the reply. A mock that returned the tool call both times
+ * would loop until Mastra's step limit.
+ *
+ * `input` is a JSON string because that is the wire format — the provider
+ * contract streams tool arguments as text deltas, not as an object.
+ */
+export function createToolCallingMockModel(
+  toolName: string,
+  input: string,
+  reply: string[],
+): MockLanguageModelV3 {
+  let call = 0;
+
+  const toolCall: StreamPart[] = [
+    { type: 'stream-start', warnings: [] },
+    { type: 'tool-input-start', id: 'call-1', toolName },
+    { type: 'tool-input-delta', id: 'call-1', delta: input },
+    { type: 'tool-input-end', id: 'call-1' },
+    {
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName,
+      input,
+    },
+    {
+      type: 'finish',
+      finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
+      usage: FINISH_USAGE,
+    },
+  ];
+
+  const answer: StreamPart[] = [
+    { type: 'stream-start', warnings: [] },
+    { type: 'text-start', id: 'text-1' },
+    ...reply.map((delta) => ({
+      type: 'text-delta' as const,
+      id: 'text-1',
+      delta,
+    })),
+    { type: 'text-end', id: 'text-1' },
+    {
+      type: 'finish',
+      finishReason: { unified: 'stop', raw: 'stop' },
+      usage: FINISH_USAGE,
+    },
+  ];
+
+  return new MockLanguageModelV3({
+    provider: 'mock',
+    modelId: 'mock-tool-calling-model',
+    doStream: () => {
+      call += 1;
+
+      return Promise.resolve({
+        stream: simulateReadableStream({
+          chunkDelayInMs: 5,
+          chunks: call === 1 ? toolCall : answer,
+        }),
+      });
+    },
+    doGenerate: () =>
+      Promise.resolve({
+        content: [{ type: 'text', text: reply.join('') }],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: FINISH_USAGE,
+        warnings: [],
+      }),
   });
 }
 
