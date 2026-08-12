@@ -1,4 +1,4 @@
-import { Agent } from '@mastra/core/agent';
+import { Agent, type ModelWithRetries } from '@mastra/core/agent';
 import type { MastraModelConfig } from '@mastra/core/llm';
 import { MASTRA_RESOURCE_ID_KEY } from '@mastra/core/request-context';
 import { Memory } from '@mastra/memory';
@@ -115,12 +115,56 @@ Reply with the title alone.`;
  * filing calls into the same recorder.
  */
 export interface TravelAgentModels {
-  /** Plans the trip. `config.agent.model`. */
-  chat: MastraModelConfig;
+  /**
+   * Plans the trip. `buildChatModel(config.agent.model, …fallback)`.
+   *
+   * The only one of the three that may be a *chain* rather than a single model,
+   * because it is the only one whose failure the user sees as the assistant
+   * being broken: a title that never arrives is invisible, and a classifier that
+   * errors fails open by design (docs/plans/02-agent-core.md §4.3).
+   */
+  chat: MastraModelConfig | ModelWithRetries[];
   /** Names a thread. `config.agent.modelLite`. */
   title: MastraModelConfig;
   /** Decides whether the turn is in scope. `config.agent.modelLite`. */
   classifier: MastraModelConfig;
+}
+
+/**
+ * The chat model, as a fallback chain when a second model is configured.
+ *
+ * **Why the two `maxRetries` values differ.** Mastra retries an entry
+ * `maxRetries` times before moving to the next one, and the failure this chain
+ * exists for is a Gemini free-tier 429 — a quota window, not a blip. Retrying
+ * the primary would spend the AI SDK's backoff on a limit that has not reset,
+ * so the primary gets **0** and fails over immediately. The fallback gets
+ * **1**, because by then there is nothing left to fail over *to* and one retry
+ * is the entire remaining budget.
+ *
+ * **A single model stays a single model**, not a one-entry chain. The behaviour
+ * would be identical — `AgentConfig.maxRetries` already defaults to 0 — so the
+ * array would buy nothing and cost a reader the question of what the extra
+ * indirection is for. It also keeps this change a genuine no-op for a
+ * deployment with no `AGENT_MODEL_FALLBACK` set, which is every deployment
+ * today.
+ *
+ * Takes models rather than reading configuration, for the reason the whole
+ * `TravelAgentModels` interface exists: it is the seam the specs substitute
+ * mocks through, and a function that read `config` could only ever be tested
+ * against real provider strings.
+ */
+export function buildChatModel(
+  primary: MastraModelConfig,
+  fallback?: MastraModelConfig,
+): MastraModelConfig | ModelWithRetries[] {
+  if (!fallback) {
+    return primary;
+  }
+
+  return [
+    { model: primary, maxRetries: 0 },
+    { model: fallback, maxRetries: 1 },
+  ];
 }
 
 /**

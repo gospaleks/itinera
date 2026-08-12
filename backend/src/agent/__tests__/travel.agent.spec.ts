@@ -32,9 +32,9 @@ const loaderFor = (preferences: TravelPreferences) => {
  * `processInput` is never invoked because no turn is ever run.
  */
 const MODELS = {
-  chat: 'google/gemini-2.5-flash',
-  title: 'google/gemini-2.5-flash-lite',
-  classifier: 'google/gemini-2.5-flash-lite',
+  chat: 'google/gemini-3.6-flash',
+  title: 'google/gemini-3.5-flash-lite',
+  classifier: 'google/gemini-3.5-flash-lite',
 };
 
 describe('travel agent', () => {
@@ -104,7 +104,7 @@ describe('travel agent', () => {
     // form still type-checks and throws at runtime, so it must stay absent.
     expect(threads?.generateTitle).toBeUndefined();
     expect(generateTitle).toMatchObject({
-      model: 'google/gemini-2.5-flash-lite',
+      model: 'google/gemini-3.5-flash-lite',
     });
   });
 

@@ -901,7 +901,7 @@
         },
         "responses": {
           "200": {
-            "description": "An AI SDK UI message stream. `X-Thread-Id` names the conversation.",
+            "description": "An AI SDK UI message stream. `X-Thread-Id` names the conversation — absent on the one turn that both started a conversation and was refused as out of scope, because the thread created for it is withdrawn again. Treat the header as present when the turn produced a conversation, and send no `threadId` on the next message when it is missing.",
             "content": {
               "text/event-stream": {
                 "schema": {

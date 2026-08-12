@@ -182,13 +182,24 @@ describe('Agent tracing (e2e)', () => {
       const session = registered.body as SessionBody;
       refusing.track(session.user.id);
 
-      const response = await request(refusingServer)
+      // Into a conversation the user already owns. A refused turn that *starts*
+      // a conversation has the thread withdrawn again and reports no
+      // `X-Thread-Id` at all (plan 03 stage 0), and the spans this spec is
+      // about would then have no id to be looked up by — the thread is the only
+      // handle `mastra_ai_spans` offers.
+      const created = await request(refusingServer)
+        .post('/api/v1/agent/threads')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ title: 'Postojeći razgovor' })
+        .expect(201);
+
+      const threadId = (created.body as { id: string }).id;
+
+      await request(refusingServer)
         .post('/api/v1/agent/chat')
         .set('Authorization', `Bearer ${session.accessToken}`)
-        .send({ message: 'Napiši mi recept za sarmu' })
+        .send({ message: 'Napiši mi recept za sarmu', threadId })
         .expect(200);
-
-      const threadId = response.headers['x-thread-id'] as string;
 
       await refusingMastra.observability.flush();
 

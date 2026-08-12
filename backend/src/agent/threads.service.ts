@@ -119,6 +119,62 @@ export class ThreadsService {
   }
 
   /**
+   * Removes a thread that was started and then never used.
+   *
+   * The case this exists for is narrow and entirely self-inflicted: a turn the
+   * scope guardrail refuses has already had its thread created, because
+   * `ChatService` creates one before `agent.stream()` runs and the guardrail
+   * only decides afterwards. Mastra then aborts in `prepare-memory-step`, before
+   * the save, so neither the question nor the refusal is persisted (CLAUDE.md
+   * §4.5.53) — and a user whose first message was off-topic is left with an
+   * empty, untitled conversation in their sidebar that they cannot tell apart
+   * from a real one.
+   *
+   * **Emptiness is checked rather than assumed**, even though the caller has an
+   * invariant that guarantees it. The invariant is sound — the thread was
+   * created milliseconds earlier in the same request, and its id has not been
+   * given to the client — but it is an invariant about a *deletion*, and the
+   * cost of it being wrong one day is a user's conversation. One count query on
+   * a path that only runs for refused turns is a cheap thing to be sure about.
+   *
+   * **Never throws**, like `TitlesService.ensureTitle` and for the same reason:
+   * it is called unawaited after the reply has been delivered, where an escaping
+   * rejection is an unhandled rejection rather than a failed request
+   * (CLAUDE.md §4.2.3). The turn was answered; tidying up afterwards is not
+   * allowed to be the thing that breaks it.
+   */
+  async discardEmpty(
+    context: AgentRequestContext,
+    threadId: string,
+  ): Promise<void> {
+    try {
+      const memory = await this.getMemory();
+      const thread = await this.requireOwned(context, threadId);
+
+      const { total } = await memory.recall({
+        threadId: thread.id,
+        resourceId: resourceIdFrom(context),
+        page: 0,
+        perPage: 1,
+      });
+
+      if (total > 0) {
+        this.logger.warn(
+          { threadId: thread.id, total },
+          'thread.discard_skipped_not_empty',
+        );
+        return;
+      }
+
+      await memory.deleteThread(thread.id);
+
+      this.logger.info({ threadId: thread.id }, 'thread.discarded_empty');
+    } catch (error) {
+      this.logger.warn({ err: error, threadId }, 'thread.discard_failed');
+    }
+  }
+
+  /**
    * One page of a conversation.
    *
    * **Page 0 is the newest page**, not the oldest. Passing no `orderBy` puts

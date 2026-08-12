@@ -17,8 +17,8 @@ function validRawEnv(): Record<string, unknown> {
     JWT_REFRESH_SECRET: 'b'.repeat(32),
     MAIL_HOST: 'localhost',
     MAIL_FROM_ADDRESS: 'noreply@example.com',
-    AGENT_MODEL: 'google/gemini-2.5-flash',
-    AGENT_MODEL_LITE: 'google/gemini-2.5-flash-lite',
+    AGENT_MODEL: 'google/gemini-3.6-flash',
+    AGENT_MODEL_LITE: 'google/gemini-3.5-flash-lite',
     GOOGLE_GENERATIVE_AI_API_KEY: 'test-key',
   };
 }
@@ -28,8 +28,8 @@ describe('EnvSchema — agent variables', () => {
     const config = buildConfiguration(validateEnv(validRawEnv()));
 
     expect(config.agent).toEqual({
-      model: 'google/gemini-2.5-flash',
-      modelLite: 'google/gemini-2.5-flash-lite',
+      model: 'google/gemini-3.6-flash',
+      modelLite: 'google/gemini-3.5-flash-lite',
       modelFallback: undefined,
       googleApiKey: 'test-key',
       openRouterApiKey: undefined,
@@ -48,7 +48,7 @@ describe('EnvSchema — agent variables', () => {
 
   it('rejects a model identifier that is not provider/model shaped', () => {
     const raw = validRawEnv();
-    raw.AGENT_MODEL = 'gemini-2.5-flash';
+    raw.AGENT_MODEL = 'gemini-3.6-flash';
 
     expect(() => validateEnv(raw)).toThrow('AGENT_MODEL');
   });

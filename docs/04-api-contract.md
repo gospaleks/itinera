@@ -563,7 +563,7 @@ agents are registered on it.
 // 200 OK — AgentStatusResponseSchema
 {
   "resourceId": "0199c0de-0000-7000-8000-000000000001",  // the caller's own user id
-  "agents": []      // agent ids; empty until stage 2 registers the travel agent
+  "agents": ["travel"]                                   // ids of the registered agents
 }
 ```
 
@@ -599,6 +599,13 @@ headers are set by the AI SDK itself, from its own `UI_MESSAGE_STREAM_HEADERS`.
 `threadId` the server created one; the client must keep that value and send it
 back on the next turn. It travels as a header rather than in the body because
 the body belongs to the AI SDK's protocol and must not carry application fields.
+
+**The one case where the header is absent** is a turn that both started a
+conversation and was refused by the scope guardrail. The server withdraws the
+thread it had just created, so there is no id to report — see the last bullet of
+this section. A client must therefore treat `X-Thread-Id` as *present when the
+turn produced a conversation*, and start the next message with no `threadId`
+when it is missing, rather than assuming a value it can reuse.
 
 Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN` (the thread belongs
 to another user), `NOT_FOUND` (no such thread), `RATE_LIMITED`,
@@ -659,8 +666,15 @@ Two consequences a client has to know about:
 - **A refused turn is not persisted.** Neither the question nor the redirect
   reaches the transcript, so it is absent from `GET /agent/threads/{id}/messages`
   and disappears on reload. That is deliberate — off-topic text would otherwise
-  sit in the window the model replays on every later turn. The thread itself is
-  still created, so the conversation continues normally from the next message.
+  sit in the window the model replays on every later turn.
+- **A refusal that would have started a conversation starts none.** The server
+  creates the thread before the agent runs, because the agent needs one; when
+  the guardrail then refuses, that thread is withdrawn and no `X-Thread-Id` is
+  reported. Otherwise the user's sidebar would fill with empty untitled
+  conversations that hold nothing — nothing was persisted — and cannot be told
+  apart from real ones. Refusals *inside* an existing conversation change
+  nothing: the thread is the user's, it keeps its title and its history, it
+  reports its id as usual, and the next message carries on normally.
 
 ### 6.3 `GET /agent/threads` — Bearer
 

@@ -10,6 +10,14 @@ import { ThreadsService } from './threads.service';
 export interface ChatTurn {
   /** The thread the turn belongs to, created here when the caller sent none. */
   threadId: string;
+  /**
+   * Whether this request is what created that thread.
+   *
+   * The controller needs to tell a conversation the user started from one this
+   * request invented a moment ago, because only the second is safe to withdraw
+   * when the guardrail refuses the turn.
+   */
+  created: boolean;
   /** The agent's response, still streaming. */
   output: MastraModelOutput<unknown>;
 }
@@ -44,6 +52,7 @@ export class ChatService {
 
     // An untitled thread on purpose when the caller sent none: the agent titles
     // it itself once there is something to title it from.
+    const created = threadId === undefined;
     const thread = threadId
       ? (await this.threads.requireOwned(context, threadId)).id
       : (await this.threads.create(context)).id;
@@ -72,6 +81,6 @@ export class ChatService {
       abortSignal,
     });
 
-    return { threadId: thread, output };
+    return { threadId: thread, created, output };
   }
 }

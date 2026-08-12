@@ -358,10 +358,20 @@ are the security boundaries, and the classifier deliberately **fails open** —
 any model error lets the turn through, because refusing a real traveller because
 of a provider hiccup is the more expensive failure.
 
-The ownership check duplicates what the reserved context key already enforces
-inside Mastra. That is deliberate: it is the only place the rule is visible in
-this project's own code, and it is what makes a cross-user request answer in the
-documented error envelope rather than in whatever the framework would say.
+**The ownership check in `ThreadsService` is the enforcement, not a second
+opinion.** An earlier version of this paragraph called it a duplicate of what the
+reserved context key already enforces inside Mastra; that is true only of the
+*agent* path. `MASTRA_RESOURCE_ID_KEY` constrains the turn the model runs —
+which conversation it reads and writes — and nothing else. The four REST
+operations reach the store directly: `listThreads`, `recall`, `updateThread` and
+`deleteThread` act on whatever thread id they are handed, and Mastra's own memory
+documentation states plainly that "the memory system doesn't enforce access
+control" and that the caller must authorise before querying. So for
+`GET /agent/threads`, the history endpoint, the rename and the delete,
+`requireOwned` is the only thing standing between a user and someone else's
+conversation. It also produces this project's error envelope — 403 for another
+user's thread, 404 for one that does not exist — where the framework would
+produce something else or nothing at all.
 
 Two consequences of streaming that the rest of the API does not have. The
 response cannot carry application fields, because its body belongs to the AI
@@ -627,6 +637,28 @@ key index rather than scattering through it, and rows sort by creation time.
 | `travel_profiles` | `user_id` is both primary key and foreign key — the 1:1 relationship and the ownership boundary are expressed in the schema itself. Created automatically at registration so no later code has to handle a missing profile. `preferences` is one `jsonb` document governed by a closed, versioned Zod schema at the service boundary rather than by columns, so a new preference costs no migration; the `home_city` column phase 1 carried was dropped in migration 0002 once `homeCity` became one of its fields. PostGIS and pgvector columns are added by hand-written SQL migration, and `home_location` will be derived from `preferences.homeCity` rather than stored beside it. |
 | `refresh_tokens` | `token_hash`, `family_id`, `expires_at`, `revoked_at`, plus context (`user_agent`, `ip`) for the future "active sessions" view |
 | `verification_tokens` | `token_hash`, `type` (enum), `expires_at`, `used_at` |
+
+**Mastra's tables are in the same database and have no foreign key to `users`.**
+`mastra_threads.resourceId` holds a user id, but it is a plain text column:
+Mastra owns those tables (§9.5), creates them itself, and cannot be given a
+constraint pointing at an application table without breaking that boundary. Two
+consequences, one live and one not:
+
+- **Deleting an account leaves its conversations behind.** There is no cascade,
+  so `mastra_threads` and `mastra_messages` rows outlive the user they belonged
+  to, holding whatever the user said in them. Nothing in the product deletes an
+  account yet, so this is a gap in a path that does not exist rather than a live
+  leak — but it becomes one the moment account deletion is built, and it is the
+  reason `createTestApp().close()` deletes those rows itself by raw SQL keyed on
+  `resourceId` (the e2e suite creates and destroys users constantly, and orphans
+  accumulated).
+- **The intended fix is application-level, not a constraint.** Whichever service
+  deletes a user calls `ThreadsService` to remove that user's threads first, in
+  the same way `AuthService` opens a transaction and lets `UsersModule` run the
+  statements against its own table (§4.3). A cascade would require Mastra's
+  schema to know about ours, and a periodic reap job would leave a window in
+  which deleted users' conversations are still readable by anything with
+  database access.
 
 ---
 

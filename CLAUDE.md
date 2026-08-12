@@ -38,6 +38,7 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/04-api-contract.md`](docs/04-api-contract.md) | When adding, changing, or consuming an HTTP endpoint. Canonical route catalogue. |
 | [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
 | [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Complete.** Read it for how the agent was built and why — Mastra runtime, streaming chat, memory threads, native tools, scope guardrail, tracing. Every stage records its departures from the written plan, and several correct it. |
+| [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | **Active.** The current plan. MCP client and servers, HITL approval, the native-vs-MCP measurement. Read its §2 and §5 before touching anything MCP — §5 records which API facts were verified and which are still flagged `[verify at install]`. |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Before adding an agent skill, and before trusting one. How they are installed and committed, and the table of where their generic advice is wrong for this repository. |
 
 **The `mastra` skill is installed** and is the right way to look up Mastra APIs —
@@ -51,8 +52,7 @@ version shipped this week. The rest of its caveats are in
 [`docs/07-agent-skills.md`](docs/07-agent-skills.md) §4.
 
 Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named in
-section 4 below. **No plan is active** — 01 and 02 are both complete, and the
-plan for phase 3 is written when phase 3 begins, not before (§5.2).
+section 4 below. **Plan 03 is active** — 01 and 02 are complete.
 
 ---
 
@@ -78,9 +78,15 @@ These are non-negotiable. Violating them breaks the thesis architecture.
    accept `userId` as a model-supplied input parameter.
 5. **MCP stays on specification revision `2025-11-25` and
    `@modelcontextprotocol/sdk` major version `1.x`.** The `2026-07-28` revision
-   and the v2 SDK packages (`@modelcontextprotocol/server`, `.../client`) are
-   explicitly out of scope; they are thesis "further work". Never run an upgrade
-   that crosses this line.
+   and the v2 SDK packages (`@modelcontextprotocol/server`, `.../client`,
+   `.../core`, `.../node`, `.../server-legacy`) are explicitly out of scope; they
+   are thesis "further work". Never run an upgrade that crosses this line.
+   **This is not theoretical, and the trap is one command wide:
+   `@mastra/mcp@1.15.0` is the last release on the v1 SDK line — `1.16.0`, which
+   is what `npm install @mastra/mcp` gives you, depends on the five v2 packages
+   directly.** So the pin is exact and must stay exact; `src/mcp/__tests__/mcp-sdk-boundary.spec.ts`
+   fails the suite if any v2 package reaches the lockfile at any depth. Evidence
+   and the cost of the freeze are in `docs/02-tech-stack.md` §2.3.
 6. **No secrets in the repository.** `.env` is git-ignored; `.env.example` is
    committed and must stay in sync with `src/config/env.schema.ts`.
 7. **Validation happens at the boundary with Zod.** No unvalidated `any` crosses
@@ -97,9 +103,11 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > a session that trusts a stale checklist will redo or skip work. Tick a box in
 > the same commit that earns it.
 
-- **Phase:** 2 of 6 — *Agent core* — is **complete**. Phase 3 (*MCP*) has not
-  started and has no plan yet; write `docs/plans/03-*.md` when it does
-  (phases are defined in [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
+- **Phase:** 3 of 6 — *MCP integration* — is **in progress**, on
+  [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
+  Stage 0 is complete; stage 1 (MCP client foundation + Mapbox) is next.
+  Phase 2 is complete (phases are defined in
+  [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
 - **Completed plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md),
@@ -747,9 +755,11 @@ Facts stage 6 settled:
     before the save, so neither the question nor the refusal reaches
     `mastra_messages` — asserted in `agent-guardrail.e2e-spec.ts`, not assumed.
     Kept rather than fixed: off-topic text would otherwise sit in the
-    `lastMessages: 10` window forever. The *thread* is still created, because
+    `lastMessages: 10` window forever. ~~The *thread* is still created, because
     `ChatService` creates it before the agent runs, so the conversation
-    continues normally.
+    continues normally.~~ **Corrected in plan 03 stage 0** (§4.6.5): it is still
+    created, and now withdrawn again when the refused turn is the one that
+    created it.
 54. **Guardrail accuracy is measured by a script, not by the suite.**
     `npm run eval:scope` runs 30 labelled queries
     (`src/agent/guardrails/eval/scope-eval-set.ts`) through the **real** lite
@@ -826,17 +836,108 @@ Facts stage 7 settled:
     quoted (`"spanType"`, `"threadId"`, `"resourceId"`, `"parentSpanId"`). A
     tripwire has **no span type**: it is `attributes.tripwireAbort` on the
     `agent_run` and `processor_run` spans.
-64. **`AGENT_MODEL_FALLBACK` is dead configuration**, validated in
-    `env.schema.ts` and mapped in `configuration.ts` but consumed nowhere.
-    Mastra's fallback chain is `model: [{ model, maxRetries }, …]`; wiring it was
-    scoped out of stage 7 and the plan's risk table was corrected to stop
-    claiming it as a live mitigation.
+64. ~~**`AGENT_MODEL_FALLBACK` is dead configuration**, validated in
+    `env.schema.ts` and mapped in `configuration.ts` but consumed nowhere.~~
+    **Corrected in plan 03 stage 0** (§4.6.4): it is wired, through
+    `buildChatModel` in `agents/travel.agent.ts`.
 65. **The suite is 218 unit + 121 e2e = 339 specs**, green on 2026-08-11;
     `openapi.json` is 19 paths / 23 operations (one response added, so both
     export scripts ran). One **pre-existing** flake was fixed on the way:
     `auth.service.spec.ts`'s `waitForResetToken` is satisfied by any outstanding
     token, which was already true in the test that mints one itself — confirmed
     by stashing all of stage 7 and reproducing it on `main`.
+
+### 4.6 Plan 03 progress
+
+| Stage | Scope | State |
+|---|---|---|
+| 0 | Cleanup pass + MCP dependencies | **complete** |
+| 1 | MCP client foundation + Mapbox integration | not started |
+| 2 | Custom `travel-profile-mcp` server (tools + resources + prompts) | not started |
+| 3 | Approval-gated `update_preferences` write path (HITL) | not started |
+| 4 | Frankfurter MCP twin: native-vs-MCP measurement | not started |
+| 5 | `trips` table + `TripsModule` | not started |
+| 6 | Security demonstration prep | not started |
+| 7 | *(stretch)* Streamable HTTP exposure of the custom server | not started |
+
+Facts stage 0 settled:
+
+1. **`@mastra/mcp` is pinned to 1.15.0 and must not be bumped** — hard rule 5,
+   with the evidence in `docs/02-tech-stack.md` §2.3. `1.16.0` swapped
+   `@modelcontextprotocol/sdk@^1.29.0` for `@modelcontextprotocol/{core,client,
+   server,server-legacy,node}@2.0.0`, so the plain `npm install @mastra/mcp`
+   adopts spec revision 2026-07-28 with no compile error and nothing visibly
+   different at runtime. Plan 03's risk 1 (a narrow `@mastra/core` peer window)
+   resolved the *other* way and is closed: the declared range is
+   `>=1.0.0-0 <2.0.0-0`, so the core pin is unconstrained and it is `@mastra/mcp`
+   itself that is frozen. `@modelcontextprotocol/sdk@1.30.0` is declared
+   directly, and everything — `@mastra/core`, `@mastra/mcp`, `ext-apps` —
+   deduplicates onto that single copy.
+2. **`src/mcp/__tests__/mcp-sdk-boundary.spec.ts` enforces that mechanically**,
+   against `package-lock.json` rather than `package.json`, so a v2 package
+   arriving as somebody else's transitive dependency is caught too. It also
+   asserts at least one `sdk` copy *exists* — "no 2.x present" would otherwise
+   pass a tree where the dependency had simply been dropped. This is the same
+   pattern as `supply-chain.spec.ts` and the two boundary specs from plan 02
+   §4.5.4: there is no CI pipeline here, so the suite is where mechanical claims
+   are enforced.
+3. **The deployed models are `google/gemini-3.6-flash` and
+   `google/gemini-3.5-flash-lite`.** `.env.example`, `env.schema.ts`'s examples
+   and the spec fixtures all carried `2.5` — the strings plan 02 was *drafted*
+   against, never the ones it ran on. The lite string is the one the stage 6
+   guardrail eval was measured on (29/30), so it is what the thesis cites, and
+   the pair is now identical everywhere.
+4. **`AGENT_MODEL_FALLBACK` is live**, through `buildChatModel(primary,
+   fallback?)` in `agents/travel.agent.ts`, called from `mastra.provider.ts`.
+   Three things about it are deliberate. It returns the **bare model** when no
+   fallback is configured rather than a one-entry chain, so the change is a
+   genuine no-op for every current deployment. The primary gets `maxRetries: 0`
+   and the fallback `1`: the failure this exists for is a free-tier 429, a quota
+   window that will not clear inside the AI SDK's backoff, so retrying the
+   primary spends latency for nothing while the fallback has nothing left to
+   fail over to. And an `overrides.model` from a test is passed through
+   untouched — appending a configured fallback behind a mock would put a real
+   provider on the critical path of a suite that must not reach one.
+   `model-fallback.spec.ts` proves the failover by running a real `Agent` over
+   the array `buildChatModel` produced, with a mock primary that throws a 429
+   `APICallError`.
+5. **A refused turn that would have started a conversation starts none.**
+   `ChatService` still creates the thread before the agent runs — it has to, the
+   agent needs one — but it now reports whether *this request* created it, and
+   `ChatController` withdraws it when the guardrail refuses that same turn.
+   Three parts of this are load-bearing:
+   - **`output.tripwire` is readable before the pipe.** It is set synchronously
+     as the tripwire chunk passes Mastra's own stream transform, which sits
+     upstream of `toAISdkStream` and therefore upstream of `peekUpstreamFailure`
+     — and the peek has just read the first chunk that decides the turn.
+   - **The header and the delete are one variable, not two conditions.**
+     `X-Thread-Id` is withheld for a withdrawn thread, because announcing an id
+     about to be deleted hands the client a thread whose next message answers
+     404. Deriving both from one `withdrawn` makes the lying-header state
+     unreachable rather than merely unlikely.
+   - **`ThreadsService.discardEmpty` checks emptiness rather than assuming it**,
+     even though the caller's invariant guarantees it, and never throws — it is
+     called unawaited after the reply, exactly like `TitlesService.ensureTitle`.
+   A refusal *inside* an existing conversation changes nothing: that thread is
+   the user's, keeps its title and history, and reports its id as normal.
+6. **Two e2e specs had to stop reading `X-Thread-Id` from a refused turn.**
+   `agent-guardrail`'s "writes nothing to the transcript" would have passed
+   *vacuously* (`where thread_id = null` counts zero rows whatever happened), and
+   `agent-tracing`'s tripwire-attribute spec failed outright with a SQL syntax
+   error. Both now send the refused turn into a thread the user already owns,
+   which is also the more honest test: it separates "the refusal persisted
+   nothing" from "the thread was withdrawn".
+7. **The suite is 229 unit + 122 e2e = 351 specs**, green on 2026-08-12.
+   `openapi.json` stays 19 paths / 23 operations — only the chat route's 200
+   description changed, and both export scripts were run, leaving the Postman
+   collection byte-identical.
+8. **`npx tsc --noEmit -p tsconfig.json` has 12 pre-existing errors and always
+   did.** They are all in spec files (`convert-currency.tool`,
+   `get-weather-forecast.tool`, `model-failure`, `travel.agent`) and the build
+   never sees them: `nest build` compiles `tsconfig.build.json`, which excludes
+   tests. Do not read that command's output as a regression without diffing it
+   against `HEAD` first — stage 0 added zero new ones and the count is the way
+   to prove it.
 
 ---
 
@@ -872,7 +973,7 @@ Documents already anticipated — create them when their phase begins, not befor
 |---|---|---|
 | `docs/05-security-model.md` | Phase 3, with the first MCP server | Threat model for the agentic surface: prompt injection, tool poisoning, the `userId` trust boundary, approval gating. Phase 1's auth security stays in `01`/`03` |
 | `docs/06-frontend-conventions.md` | Phase 4, with the first frontend code | Frontend structure, state, the generated API client |
-| `docs/plans/03-<slug>.md` | **Now** — plan 02 is complete and nothing is active | MCP servers and clients, the approval-gated `update_preferences` tool, the `trips` table, the native-vs-MCP measurement |
+| ~~`docs/plans/03-<slug>.md`~~ | **Created** — [`03-mcp-integration.md`](docs/plans/03-mcp-integration.md), active | MCP servers and clients, the approval-gated `update_preferences` tool, the `trips` table, the native-vs-MCP measurement |
 
 Creating a document is not finished until it is **registered**: add it to §2
 above, add it to the repository map in §8, and link to it from whichever document
@@ -998,12 +1099,14 @@ itinera/
 │  │  └─ 0002-first-party-agent-http-surface.md
 │  └─ plans/
 │     ├─ 01-bootstrap-and-auth.md
-│     └─ 02-agent-core.md
+│     ├─ 02-agent-core.md
+│     └─ 03-mcp-integration.md   # active
 ├─ backend/               # NestJS 11 API — see docs/01-architecture.md §3
 │  ├─ src/                #   config, common, database, agent, modules, scripts
 │  │  ├─ agent/           #     Mastra instance, identity contract, /api/v1/agent
 │  │  │  ├─ guardrails/   #       scope classifier, fixed refusals, eval set
 │  │  │  └─ tools/        #       native tools + the only outbound HTTP in src/
+│  │  ├─ mcp/             #     phase 3 — holds only the SDK-boundary spec so far
 │  │  └─ modules/         #     auth/, users/, mail/, health/
 │  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file
 │  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin

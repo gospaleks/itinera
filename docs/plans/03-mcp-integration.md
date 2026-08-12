@@ -36,7 +36,7 @@ This plan is written to be defended orally. Every non-obvious decision below car
 | Validation | Zod 4 + nestjs-zod | |
 | Mastra | `@mastra/core@1.57.0`, `@mastra/memory@1.26.0`, `@mastra/pg@1.19.0`, `@mastra/ai-sdk@1.7.2`, `@mastra/observability@1.16.5` | pinned EXACT |
 | AI SDK | `ai@6.0.244` | AI SDK v6 contract |
-| Model | `AGENT_MODEL` = google/gemini flash; `AGENT_MODEL_LITE` = flash-lite | Gemini free tier via Mastra Model Router; `OPENROUTER_API_KEY` optional |
+| Model | `AGENT_MODEL` = `google/gemini-3.6-flash`; `AGENT_MODEL_LITE` = `google/gemini-3.5-flash-lite` | Gemini free tier via Mastra Model Router; `OPENROUTER_API_KEY` optional. Unified in stage 0 — the lite string is the one the guardrail eval was measured on |
 | **MCP spec** | **revision 2025-11-25** | HARD RULE |
 | **MCP SDK** | **`@modelcontextprotocol/sdk` major `^1.x`** | HARD RULE |
 
@@ -44,6 +44,8 @@ This plan is written to be defended orally. Every non-obvious decision below car
 
 - `@mastra/mcp` — pin to the version whose `@mastra/core` peer range accepts `1.57.0` (latest is `1.15.0` at time of writing; **[API DRIFT / verify at install]** the exact `peerDependencies` string for `@mastra/mcp@1.15.0` must be confirmed with `npm view @mastra/mcp@1.15.0 peerDependencies` before pinning — Mastra historically uses narrow peer windows, and core/mcp version numbers diverge because they version independently. Note: `@mastra/core@1.57.0` is confirmed to exist and be the current `latest`; the mcp/core numeric gap is normal, not evidence of incompatibility, but the range string is authoritative and must be read).
 - `@modelcontextprotocol/sdk` at `^1.x` — a transitive dependency of `@mastra/mcp`, but pinned explicitly so a `^2.x` line (2026-07-28 spec, published as the separate `@modelcontextprotocol/server` / `@modelcontextprotocol/client` packages) can never be hoisted in. **This is a hard rule; the v2 SDK line and the 2026-07-28 revision are thesis "further work" only.**
+
+> **[RESOLVED at install, 2026-08-12 — read this before running any `npm install` touching MCP.]** The peer range was verified and is **wide**: `{ '@mastra/core': '>=1.0.0-0 <2.0.0-0' }`, so it accepts `1.57.0` and the concern above is closed. The real constraint appeared elsewhere. **`@mastra/mcp@1.16.0` was published in the meantime and depends on `@modelcontextprotocol/{core,client,server,server-legacy,node}@2.0.0` directly** — not hoisted, declared — so installing `latest` adopts spec revision 2026-07-28 and breaks the hard rule with no error of any kind. Pinned versions are therefore **`@mastra/mcp@1.15.0`** (the last release on the v1 SDK line) and **`@modelcontextprotocol/sdk@1.30.0`**, both exact, with `src/mcp/__tests__/mcp-sdk-boundary.spec.ts` failing the suite if a v2 package reaches the lockfile at any depth. `docs/02-tech-stack.md` §2.3.
 
 ## 3. Scope
 
@@ -157,14 +159,26 @@ Test strategy is constant across stages and matches the project's constraints: *
 
 **Settles for later stages.** A clean, single source of truth for the eval model; a live fallback chain; the pinned MCP toolchain every later stage imports.
 
+> **Departures from this stage as written, recorded 2026-08-12.**
+>
+> **1. The dependency risk was real, but it was the wrong risk.** This plan's §2 and risk 1 expected a narrow `@mastra/core` peer window on `@mastra/mcp` and told stage 0 to verify it. That window turned out to be wide — `>=1.0.0-0 <2.0.0-0`, which accepts the pinned `1.57.0` comfortably — and the actual blocker was one level down. Between this plan being written and stage 0 being executed, **`@mastra/mcp@1.16.0` was published, replacing `@modelcontextprotocol/sdk@^1.29.0` with `@modelcontextprotocol/{core,client,server,server-legacy,node}@2.0.0`.** So `latest` now implements spec revision 2026-07-28, and the plain `npm install @mastra/mcp` breaks hard rule 5 silently. `1.15.0` — the version this plan named, and the last on the v1 line — is pinned exact. The consequence is a real cost and is recorded rather than hidden: `@mastra/mcp` is now frozen, and every later feature and fix in that package is out of reach until the project migrates revisions, which is Further Work by decision. Evidence in `docs/02-tech-stack.md` §2.3.
+>
+> **2. The model inconsistency was larger than task 1 describes.** The task frames it as one stale lite-model reference. In fact *both* strings were stale in `.env.example`, in `env.schema.ts`'s examples and in three spec fixtures — the deployed pair is `google/gemini-3.6-flash` / `google/gemini-3.5-flash-lite` and the documented pair was `2.5` throughout. The rule the task gives ("cite the eval model") still decided it, and the lite string is the one the 29/30 eval measured.
+>
+> **3. Task 5 was decided as "delete", and it required a second decision the task does not mention.** Withdrawing the thread makes `X-Thread-Id` a lie unless the header is withheld too, which is only possible because `output.tripwire` turns out to be readable *before* the pipe. The alternative the task offers — lazily reaping empty untitled threads on the next list — was rejected on a race rather than on cost: `ChatService` creates a thread before `agent.stream()` runs, so a legitimate brand-new thread is empty and untitled for the length of a turn, and a concurrent `GET /agent/threads` would reap it out from under an in-flight chat. It is also an unpaginated list endpoint that would need a message count per thread. This became a small API-contract change (§6.2), so both export scripts ran.
+>
+> **4. Two existing e2e specs read `X-Thread-Id` from a refused turn** and had to be reworked to use a pre-existing thread. One of them (`agent-guardrail`'s transcript assertion) would otherwise have kept passing *vacuously*, which is worth noting as a finding in its own right: counting rows against a null id proves nothing and looks green.
+>
+> **5. Not fixed, and deliberately out of scope:** `npx tsc --noEmit -p tsconfig.json` reports 12 pre-existing errors, all in spec files that `tsconfig.build.json` excludes, so `nest build` and the suite are both clean. Stage 0 added none. Fixing them is unrelated to MCP and would enlarge a cleanup pass that already spans seven tasks.
+
 **DoD checklist.**
-- [ ] Model name identical everywhere; thesis-cited value chosen and recorded.
-- [ ] Architecture ownership paragraph and API-contract example corrected.
-- [ ] `AGENT_MODEL_FALLBACK` consumed by the Mastra fallback chain; unit test proves fallback on simulated 429.
-- [ ] Refused-first-turn thread behaviour implemented + test.
-- [ ] Data-model note on orphan threads added.
-- [ ] MCP deps installed, peer range verified, v2-SDK lockfile guard green.
-- [ ] Full suite still green (≥ 339 specs).
+- [x] Model name identical everywhere; thesis-cited value chosen and recorded — `google/gemini-3.6-flash` + `google/gemini-3.5-flash-lite`, the deployed and eval-measured pair.
+- [x] Architecture ownership paragraph and API-contract example corrected (`docs/01-architecture.md` §3.3, `docs/04-api-contract.md` §6.1).
+- [x] `AGENT_MODEL_FALLBACK` consumed by the Mastra fallback chain; unit test proves fallback on simulated 429 — `buildChatModel`, `src/agent/__tests__/model-fallback.spec.ts` (5 specs).
+- [x] Refused-first-turn thread behaviour implemented + test — withdrawn, `X-Thread-Id` withheld; 2 e2e specs.
+- [x] Data-model note on orphan threads added (`docs/01-architecture.md` §8).
+- [x] MCP deps installed, peer range verified, v2-SDK lockfile guard green — `@mastra/mcp@1.15.0`, `@modelcontextprotocol/sdk@1.30.0`, 6 specs.
+- [x] Full suite still green (≥ 339 specs) — **351** (229 unit + 122 e2e), 2026-08-12.
 
 ---
 
@@ -321,8 +335,8 @@ Test strategy is constant across stages and matches the project's constraints: *
 
 | # | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|---|
-| 1 | `@mastra/mcp@1.15.0` peer range rejects `@mastra/core@1.57.0` | Medium | High (blocks phase) | Verify peer range at install (Stage 0); if incompatible, pin the `@mastra/mcp` version whose range accepts 1.57.0, or (last resort) escalate the core pin decision with the mentor. |
-| 2 | A v2 SDK package (`@modelcontextprotocol/server`/`client`) is hoisted transitively, silently moving off spec 2025-11-25 | Medium | High (violates hard rule) | Lockfile-guard CI check (Stage 0); explicit `^1.x` pin. |
+| 1 | ~~`@mastra/mcp@1.15.0` peer range rejects `@mastra/core@1.57.0`~~ | — | — | **Closed, Stage 0.** Did not materialise: the declared range is `>=1.0.0-0 <2.0.0-0`, which accepts 1.57.0. The core pin is unconstrained by `@mastra/mcp`. |
+| 2 | A v2 SDK package is pulled in, silently moving off spec 2025-11-25 | ~~Medium~~ **Occurred** | High (violates hard rule) | **Mitigated, Stage 0**, and it was not hoisting — `@mastra/mcp@1.16.0` depends on the five v2 packages *directly*, so `latest` is off-spec. Pinned to `1.15.0` exact plus an explicit `@modelcontextprotocol/sdk@1.30.0`; `src/mcp/__tests__/mcp-sdk-boundary.spec.ts` fails the suite on any v2 package at any lockfile depth. Residual risk: `@mastra/mcp` is frozen, so later fixes in it are unreachable. |
 | 3 | Mapbox hosted endpoint requires OAuth; dev friction / no per-user token | Medium | Medium | Default to **stdio + `MAPBOX_ACCESS_TOKEN`** in dev; treat hosted OAuth endpoint as optional. |
 | 4 | Mapbox has no hard spending cap; agent loop runs up cost | Low | Medium | Per-turn call cap (Stage 1); stay within free allowances (100k geocoding, 50k map loads/month); simulated/seed fallback. |
 | 5 | Frankfurter MCP twin transport/schema drift (SSE→Streamable HTTP already happened once) | Medium | Medium | Client auto-negotiates Streamable HTTP→SSE; seam isolates tests; `[API DRIFT]` re-verified before the eval run. |

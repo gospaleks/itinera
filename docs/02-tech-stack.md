@@ -117,9 +117,6 @@ potential API change.
 | `@mastra/observability` | 1.16.5 | `MastraStorageExporter` (the artist formerly known as `DefaultExporter`) |
 | `ai` | 6.0.244 | Mastra 1.x tracks the AI SDK **v6** contract; v7 exists and is deliberately not used (§4 rule 3) |
 
-Still not installed until phase 3: `@mastra/mcp`,
-`@modelcontextprotocol/sdk` (`^1.x` only).
-
 **`@mastra/nestjs` was installed and then removed** in stage 1 of plan 02, and
 must not be reintroduced. Its `prefix` option mounts nothing (the controller is
 `@Controller()` + `@All('*')`, registering at the application's global prefix),
@@ -139,6 +136,49 @@ invoke `node --experimental-vm-modules node_modules/jest/bin/jest.js` rather
 than the `jest` binary — running `npx jest` directly skips the flag and fails.
 The shared settings and the full reasoning are in
 `backend/jest.esm-interop.js`.
+
+### 2.3 Phase 3 — MCP toolchain (installed 2026-08-12)
+
+Pinned **exact**, for the §2.2 reasons and for one more that is specific to
+these two packages: the MCP specification revision is a *dependency* property
+here, not a code property, so a caret range is the one thing that could move the
+thesis off the standard it claims to implement.
+
+| Package | Pinned | Note |
+|---|---|---|
+| `@mastra/mcp` | **1.15.0** | **Not `latest`.** The last version on the v1 SDK line — see below |
+| `@modelcontextprotocol/sdk` | 1.30.0 | Already a transitive dependency of both `@mastra/core` and `@mastra/mcp`; declared directly so the tree cannot be moved off `1.x` without editing `package.json` |
+
+Everything deduplicates onto a single `@modelcontextprotocol/sdk@1.30.0` — the
+copy `@mastra/core@1.57.0` was already resolving to. The install added 61 lines
+to the lockfile.
+
+**`@mastra/mcp@1.16.0` cannot be used, and this is the whole reason the pin is
+exact.** The §3.4 trap — "v2 is a package *rename*, not a version bump" — stopped
+being theoretical between the writing of plan 03 and its stage 0, and the version
+boundary turned out to be a single minor release:
+
+| Version | MCP SDK dependency |
+|---|---|
+| `@mastra/mcp@1.15.0` | `@modelcontextprotocol/sdk@^1.29.0` |
+| `@mastra/mcp@1.16.0` | `@modelcontextprotocol/{core,client,server,server-legacy,node}@2.0.0` |
+
+So `npm install @mastra/mcp` — with no version, the obvious command — installs
+revision 2026-07-28 and breaks CLAUDE.md hard rule 5, with no compile error and
+nothing visibly different at runtime. `src/mcp/__tests__/mcp-sdk-boundary.spec.ts`
+is what turns that into a failing test: it reads `package-lock.json` (not
+`package.json`, so a v2 package arriving three levels down as somebody else's
+dependency is caught too), asserts none of the five v2 package names appear at
+any path, and asserts every installed `@modelcontextprotocol/sdk` copy is `1.x`
+and that at least one exists.
+
+**What the version freeze costs.** Plan 03's peer-range risk (risk 1) resolved
+the other way: `@mastra/mcp@1.15.0` declares `@mastra/core: >=1.0.0-0 <2.0.0-0`,
+a wide window that accepts the pinned 1.57.0 comfortably, so the *core* pin is
+unconstrained. What is frozen is `@mastra/mcp` itself, which will keep releasing
+on the v2 line — every later feature and fix in that package is now out of reach
+until the project migrates revisions, which is Further Work by decision (§3.4).
+That is the accepted price of the standard the thesis analyses.
 
 ---
 
@@ -260,7 +300,11 @@ It is nonetheless the wrong base for this project right now:
    stating that stable v1 releases remain the recommendation for anything that is
    not an experiment.
 2. Two hard dependencies — `@mastra/mcp` and the Mapbox MCP server — negotiate
-   only pre-2026 protocol versions today.
+   only pre-2026 protocol versions today. **[Half-corrected 2026-08-12]** this
+   was true of every `@mastra/mcp` release up to and including 1.15.0, and
+   stopped being true at 1.16.0, which moved to the v2 packages outright. It is
+   now a statement about the *pinned* version rather than about the package —
+   see §2.3.
 3. The demo is roughly a month away. A prerelease protocol library in the
    critical path is an unnecessary risk.
 4. The twelve-month deprecation window means everything used here keeps working
@@ -270,6 +314,16 @@ It is nonetheless the wrong base for this project right now:
 `@modelcontextprotocol/sdk`. A dependency scanner watching the old package name
 will report the project as up to date while a whole major version behind. Stay
 on `@modelcontextprotocol/sdk` deliberately, and pin `^1.x`.
+
+**The trap sprang on 2026-08-12, one level up.** It did not arrive as a scanner
+misreport but as an ordinary transitive bump: `@mastra/mcp@1.16.0` swapped
+`@modelcontextprotocol/sdk` for the five v2 packages, so installing that
+package's `latest` tag adopts revision 2026-07-28 silently. §2.3 records the
+pin, the evidence and the lockfile-level test that now enforces it. Point 1
+above — "stable v1 remains the recommendation for anything that is not an
+experiment" — is unchanged by this; what changed is that the ecosystem began
+moving anyway, which is precisely why the boundary is asserted mechanically
+rather than trusted.
 
 **How this appears in the thesis:** the theory chapter compares the stateful
 (2025-11-25) and stateless (2026-07-28) architectures — handshake removal,

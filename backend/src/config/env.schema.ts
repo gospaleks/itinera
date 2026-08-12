@@ -41,7 +41,7 @@ const postgresUrl = z
 
 /**
  * Mastra Model Router identifier: `provider/model`, e.g.
- * `google/gemini-2.5-flash` or `openrouter/deepseek/deepseek-chat` (gateway
+ * `google/gemini-3.6-flash` or `openrouter/deepseek/deepseek-chat` (gateway
  * ids carry a second slash). Model identity is configuration, never code
  * (docs/plans/02-agent-core.md §4.5), so this is the only shape check the
  * process can make — whether the model exists is the provider's answer.
@@ -50,7 +50,7 @@ const modelString = z
   .string()
   .regex(
     /^[^\s/]+\/\S+$/,
-    'must be a provider/model string, e.g. google/gemini-2.5-flash',
+    'must be a provider/model string, e.g. google/gemini-3.6-flash',
   );
 
 // OWASP Password Storage Cheat Sheet baseline. These are floors, not defaults:

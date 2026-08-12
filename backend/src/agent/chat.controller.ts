@@ -33,6 +33,7 @@ import { ModelUnavailableException } from './exceptions';
 import { withFixedRefusal } from './guardrails';
 import { peekUpstreamFailure, upstreamStatusOf } from './model-failure';
 import { createAgentRequestContext } from './request-context';
+import { ThreadsService } from './threads.service';
 import { TitlesService } from './titles.service';
 
 /** Carries the thread of a newly started conversation back to the client. */
@@ -46,6 +47,7 @@ export const THREAD_ID_HEADER = 'X-Thread-Id';
 export class ChatController {
   constructor(
     private readonly chat: ChatService,
+    private readonly threads: ThreadsService,
     private readonly titles: TitlesService,
   ) {}
 
@@ -64,7 +66,11 @@ export class ChatController {
   })
   @ApiOkResponse({
     description:
-      'An AI SDK UI message stream. `X-Thread-Id` names the conversation.',
+      'An AI SDK UI message stream. `X-Thread-Id` names the conversation — ' +
+      'absent on the one turn that both started a conversation and was refused ' +
+      'as out of scope, because the thread created for it is withdrawn again. ' +
+      'Treat the header as present when the turn produced a conversation, and ' +
+      'send no `threadId` on the next message when it is missing.',
     content: { 'text/event-stream': { schema: { type: 'string' } } },
   })
   @ApiBadRequestResponse({ description: 'VALIDATION_FAILED' })
@@ -94,7 +100,7 @@ export class ChatController {
 
     const context = createAgentRequestContext(user);
 
-    const { threadId, output } = await this.chat.run(
+    const { threadId, created, output } = await this.chat.run(
       context,
       dto.message,
       dto.threadId,
@@ -124,21 +130,44 @@ export class ChatController {
       throw new ModelUnavailableException(upstreamStatusOf(output.error));
     }
 
+    // The guardrail's verdict is already known here, and that is what makes the
+    // rest of this method possible. `output.tripwire` is set synchronously as
+    // the tripwire chunk passes through Mastra's own stream transform, which
+    // sits upstream of `toAISdkStream` and therefore upstream of the peek — and
+    // the peek has just read the first chunk that decides the turn, which on a
+    // refused one is derived from exactly that tripwire.
+    const refused = output.tripwire !== undefined;
+
+    // A conversation this request invented, for a turn that was then refused,
+    // is a conversation that never happened: nothing was persisted, so it would
+    // sit in the sidebar empty and untitled, indistinguishable from a real one
+    // the user started (CLAUDE.md §4.5.53). It is withdrawn below.
+    const withdrawn = refused && created;
+
     // Must precede the pipe: pipeUIMessageStreamToResponse calls writeHead
     // itself, and a header set afterwards would throw.
-    response.setHeader(THREAD_ID_HEADER, threadId);
+    //
+    // Withheld for a withdrawn thread, and this is the reason the two decisions
+    // are one variable rather than two conditions: announcing an id that is
+    // about to be deleted would hand the client a thread whose next message
+    // answers 404. A refusal inside an *existing* conversation still reports it
+    // — that thread is the user's and is not going anywhere.
+    if (!withdrawn) {
+      response.setHeader(THREAD_ID_HEADER, threadId);
+    }
 
     await pipeUIMessageStreamToResponse({ response, stream });
 
-    // Deliberately unawaited: the reply is already delivered, and a title is a
-    // nicety that must not hold the request open. `ensureTitle` catches
-    // everything internally, which is what keeps an unawaited call from
-    // becoming an unhandled rejection (CLAUDE.md §4.2.3).
-    //
-    // Skipped for a refused turn: the guardrail aborted before anything was
-    // persisted, so there is no conversation to name — and naming it would put
-    // the user's off-topic message in the sidebar.
-    if (!output.tripwire) {
+    // Both of the calls below are deliberately unawaited: the reply is already
+    // delivered, and neither a title nor a cleanup may hold the request open.
+    // Each catches everything internally, which is what keeps an unawaited call
+    // from becoming an unhandled rejection (CLAUDE.md §4.2.3).
+    if (withdrawn) {
+      void this.threads.discardEmpty(context, threadId);
+    } else if (!refused) {
+      // Skipped for a refusal in an existing thread too: the guardrail aborted
+      // before anything was persisted, so there is nothing to name — and naming
+      // it would put the user's off-topic message in the sidebar.
       void this.titles.ensureTitle(context, threadId, dto.message);
     }
   }

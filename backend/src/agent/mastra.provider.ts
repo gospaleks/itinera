@@ -5,7 +5,11 @@ import { ConfigService } from '@nestjs/config';
 
 import { loadConfiguration, type AppConfiguration } from '../config';
 import { UsersService } from '../modules/users';
-import { TRAVEL_AGENT_ID, createTravelAgent } from './agents/travel.agent';
+import {
+  TRAVEL_AGENT_ID,
+  buildChatModel,
+  createTravelAgent,
+} from './agents/travel.agent';
 import { createObservability } from './config/observability.config';
 import {
   createMastraStorage,
@@ -98,7 +102,14 @@ export function createMastra(
       // makes `getAgent(key)` and `getAgentById(id)` ambiguous.
       [TRAVEL_AGENT_ID]: createTravelAgent(
         {
-          chat: overrides.model ?? config.agent.model,
+          // A chain rather than a single model when AGENT_MODEL_FALLBACK is
+          // set. An override stays exactly what the spec passed: substituting
+          // the model is a test's way of saying "this model and no other", and
+          // silently appending a configured fallback behind it would put a real
+          // provider on the critical path of a suite that must not reach one.
+          chat:
+            overrides.model ??
+            buildChatModel(config.agent.model, config.agent.modelFallback),
           // The lite model, by decision: a title is a one-line summary and does
           // not need the model that plans the trip
           // (docs/plans/02-agent-core.md §4.5).

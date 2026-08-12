@@ -143,10 +143,30 @@ describe('Agent scope guardrail (e2e)', () => {
   it('writes nothing to the transcript', async () => {
     const session = await register();
 
-    const { threadId } = await chat(
-      session.accessToken,
-      'Objasni mi kvantnu mehaniku',
-    );
+    // Into a thread the user already owns, rather than one this turn creates.
+    // A refused first turn now has its thread withdrawn and reports no
+    // `X-Thread-Id` at all, and counting rows against a null id would pass this
+    // test for the wrong reason — vacuously, while asserting nothing.
+    const created = await request(server)
+      .post('/api/v1/agent/threads')
+      .set('Authorization', `Bearer ${session.accessToken}`)
+      .send({ title: 'Postojeći razgovor' });
+
+    expect(created.status).toBe(201);
+    const threadId = (created.body as { id: string }).id;
+
+    const response = await fetch(`${baseUrl}/api/v1/agent/chat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${session.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: 'Objasni mi kvantnu mehaniku',
+        threadId,
+      }),
+    });
+    await response.text();
 
     const messages = await context.db.execute<{ count: string }>(
       sql`select count(*)::text as count from mastra_messages where thread_id = ${threadId}`,
@@ -160,20 +180,85 @@ describe('Agent scope guardrail (e2e)', () => {
     expect(messages.rows[0]?.count).toBe('0');
   });
 
-  it('still creates the thread, so the conversation can continue', async () => {
+  /**
+   * Polls until the caller owns no threads, because the withdrawal is fired
+   * unawaited after the reply has been delivered — the same shape as
+   * `waitForTitle` in `agent-threads.e2e-spec.ts`, and for the same reason:
+   * there is no response left to await, so the only honest observation is the
+   * database.
+   */
+  const waitForNoThreads = async (userId: string, timeoutMs = 10_000) => {
+    const deadline = Date.now() + timeoutMs;
+
+    for (;;) {
+      const rows = await context.db.execute<{ id: string }>(
+        sql`select id from mastra_threads where "resourceId" = ${userId}`,
+      );
+
+      if (rows.rows.length === 0) {
+        return;
+      }
+
+      if (Date.now() > deadline) {
+        throw new Error(
+          `User ${userId} still owned ${rows.rows.length} thread(s) after ${timeoutMs}ms`,
+        );
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+
+  it('withdraws the thread it invented for a refused first turn', async () => {
     const session = await register();
 
-    const { threadId } = await chat(session.accessToken, 'Ko je pobedio 1998?');
+    const { response } = await chat(session.accessToken, 'Ko je pobedio 1998?');
 
-    // The thread is created by `ChatService` before the agent runs at all, so a
-    // refusal leaves an empty one behind. Recorded rather than fixed: the user
-    // can carry straight on in the same conversation, which is what a client
-    // holding the `X-Thread-Id` will do.
-    const threads = await context.db.execute<{ resourceId: string }>(
-      sql`select "resourceId" from mastra_threads where id = ${threadId}`,
+    // `ChatService` creates the thread before the agent runs, so a refusal used
+    // to leave an empty untitled one behind — indistinguishable in the sidebar
+    // from a conversation the user actually started, and permanent, since
+    // nothing was persisted for a later turn to build on. It is withdrawn now
+    // (plan 03 stage 0).
+    await waitForNoThreads(session.user.id);
+
+    // Withheld deliberately, and this is the half that would otherwise be a
+    // regression: announcing an id that is about to be deleted hands the client
+    // a thread whose next message answers 404.
+    expect(response.headers.get('x-thread-id')).toBeNull();
+  });
+
+  it('keeps an existing conversation when a later turn is refused', async () => {
+    const session = await register();
+
+    const created = await request(server)
+      .post('/api/v1/agent/threads')
+      .set('Authorization', `Bearer ${session.accessToken}`)
+      .send({ title: 'Rim u aprilu' });
+
+    expect(created.status).toBe(201);
+    const threadId = (created.body as { id: string }).id;
+
+    const response = await fetch(`${baseUrl}/api/v1/agent/chat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${session.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ message: 'Ko je pobedio 1998?', threadId }),
+    });
+    await response.text();
+
+    // The other side of the rule. Withdrawal is scoped to a thread *this
+    // request* invented; one the user owns survives an off-topic turn, keeps
+    // its title, and reports its id as normal.
+    expect(response.headers.get('x-thread-id')).toBe(threadId);
+
+    const rows = await context.db.execute<{ title: string | null }>(
+      sql`select title from mastra_threads where id = ${threadId}`,
     );
 
-    expect(threads.rows[0]?.resourceId).toBe(session.user.id);
+    expect(rows.rows).toHaveLength(1);
+    expect(rows.rows[0]?.title).toBe('Rim u aprilu');
   });
 
   describe('when the classifier lets the turn through', () => {
