@@ -1,0 +1,368 @@
+# Plan 03 — MCP Integration
+
+**Document path:** `docs/plans/03-mcp-integration.md`
+**Project:** Itinera (bachelor's thesis practical component, Faculty of Electronic Engineering, University of Niš — "Agentski AI sistem zasnovan na velikim jezičkim modelima i Model Context Protocol-u za inteligentno planiranje putovanja", supervisor prof. dr Dragan Stojanović)
+**Status:** Planned
+**Author:** Lead engineer
+**Last updated:** 12 August 2026
+
+---
+
+## 1. Purpose
+
+Phase 3 delivers the thesis's central contribution: a working, standards-compliant Model Context Protocol integration around the Phase 2 agent core. Travel planning is the vehicle; MCP is the subject. By the end of this phase the Itinera agent must (a) consume at least one **external** MCP server, (b) expose at least one **custom** MCP server that demonstrates all three MCP primitives (tools, resources, prompts), (c) implement a human-in-the-loop (HITL) approval-gated write path, and (d) produce a defensible empirical comparison of a native REST tool against the *same* upstream service reached over MCP.
+
+This plan is written to be defended orally. Every non-obvious decision below carries a one-paragraph rationale, every external-API fact is flagged where current (August 2026) reality diverges from older documentation, and everything deferred is deferred explicitly with a reason. The register matches Plan 02: precise, evidence-first, honest about what is only *described* versus *implemented*.
+
+## 2. Status & prerequisites
+
+**Phase 2 (Agent Core) is COMPLETE.** Established, load-bearing facts this plan builds on:
+
+- Authenticated multi-session streaming chat under first-party NestJS controllers at `/api/v1/agent`. `POST /agent/chat` streams an AI SDK v6 UI message stream; thread CRUD enforces ownership over Mastra Memory threads with `resourceId = userId`.
+- Closed, versioned Zod preferences schema in `travel_profiles.preferences` (jsonb) with dynamic-instructions profile injection.
+- Two native tools: `get_weather_forecast` (Open-Meteo geocoding + forecast) and `convert_currency` (Frankfurter **v2** API — v1 disqualified because it lacks RSD and silently drops unsupported codes).
+- Three-layer scope guardrail: system prompt + Flash-Lite classifier input processor with tripwire abort + fixed refusals injected by a `TransformStream` (`withFixedRefusal`) in the controller (input processors receive no writer).
+- Observability persisting to `mastra_ai_spans` in Postgres; `peekUpstreamFailure` maps provider 429 → `MODEL_UNAVAILABLE`/503; `TitlesService` writes titles via `updateThread`.
+- Suite: 218 unit + 121 e2e = 339 specs green. Guardrail eval: 29/30 = 96.7% on a 30-case labelled set.
+
+**Critical architectural constraint — ADR-0002 stands.** `@mastra/nestjs` was removed and must never return: its `prefix` option mounts nothing, it never sets `MASTRA_RESOURCE_ID_KEY` from the authenticated user, and it exposes ~30 route groups including `POST /workspaces/:id/fs/write`. **Consequence for Phase 3:** the MCP transport routes a `MastraModule` would have provided (`POST /api/mcp/:serverId/mcp` Streamable HTTP, SSE routes) **do not exist** in this project. Identity enters the agent runtime through exactly one function: `createAgentRequestContext(user)`, which builds a `RequestContext` carrying `MASTRA_RESOURCE_ID_KEY` from the JWT-verified `RequestUser`. **Hard rule 4: `userId` NEVER comes from the LLM; no tool may accept `userId` as model-supplied input.** Tools read identity from `requestContext`.
+
+**Locked versions (do not change):**
+
+| Component | Version | Notes |
+|---|---|---|
+| NestJS / Express / Node | 11 / Express 5 / Node 24 | TypeScript, CommonJS backend; no root `package.json` |
+| PostgreSQL / PostGIS / pgvector | 18 / 3.6 / 0.8.5 | Drizzle ORM |
+| Validation | Zod 4 + nestjs-zod | |
+| Mastra | `@mastra/core@1.57.0`, `@mastra/memory@1.26.0`, `@mastra/pg@1.19.0`, `@mastra/ai-sdk@1.7.2`, `@mastra/observability@1.16.5` | pinned EXACT |
+| AI SDK | `ai@6.0.244` | AI SDK v6 contract |
+| Model | `AGENT_MODEL` = google/gemini flash; `AGENT_MODEL_LITE` = flash-lite | Gemini free tier via Mastra Model Router; `OPENROUTER_API_KEY` optional |
+| **MCP spec** | **revision 2025-11-25** | HARD RULE |
+| **MCP SDK** | **`@modelcontextprotocol/sdk` major `^1.x`** | HARD RULE |
+
+**New dependencies to be added in Phase 3 (Stage 0):**
+
+- `@mastra/mcp` — pin to the version whose `@mastra/core` peer range accepts `1.57.0` (latest is `1.15.0` at time of writing; **[API DRIFT / verify at install]** the exact `peerDependencies` string for `@mastra/mcp@1.15.0` must be confirmed with `npm view @mastra/mcp@1.15.0 peerDependencies` before pinning — Mastra historically uses narrow peer windows, and core/mcp version numbers diverge because they version independently. Note: `@mastra/core@1.57.0` is confirmed to exist and be the current `latest`; the mcp/core numeric gap is normal, not evidence of incompatibility, but the range string is authoritative and must be read).
+- `@modelcontextprotocol/sdk` at `^1.x` — a transitive dependency of `@mastra/mcp`, but pinned explicitly so a `^2.x` line (2026-07-28 spec, published as the separate `@modelcontextprotocol/server` / `@modelcontextprotocol/client` packages) can never be hoisted in. **This is a hard rule; the v2 SDK line and the 2026-07-28 revision are thesis "further work" only.**
+
+## 3. Scope
+
+### 3.1 Deliverables (numbered)
+
+1. **MCP client foundation** — a `McpModule` wrapping `@mastra/mcp`'s `MCPClient`, injectable into the agent, with a transport seam so tests never touch the network.
+2. **External MCP server consumption — Mapbox** — the agent consumes the official `@mapbox/mcp-server` (geocoding, POI/Search Box search, directions, matrix, isochrone, static map, map matching, optimization) via `MCPClient` (stdio via `npx` in dev; hosted Streamable HTTP endpoint as an alternative).
+3. **Custom `travel-profile-mcp` server** — a Mastra `MCPServer` exposing **tools** (`get_traveler_profile`, `update_preferences`), **resources** (`traveler://…` URIs), and **prompts** (`plan_trip`, `refine_itinerary`). Registered in-process on the Mastra instance for the agent, and exposable over **stdio** for MCP Inspector / interop demos.
+4. **Approval-gated `update_preferences` write path (HITL)** — `requireApproval: true` on the tool, surfaced through the AI SDK v6 UI message stream and resumed from the first-party controller.
+5. **Native-vs-MCP measurement (primary experiment)** — the Frankfurter MCP twin (`https://mcp.frankfurter.dev/`) reached over MCP versus the Phase 2 native `convert_currency` REST tool, holding the upstream service constant so transport is the only variable. Data source: `mastra_ai_spans`.
+6. **`trips` table + `TripsModule`** — durable structured itinerary output; the database (not the transcript) is the source of truth.
+7. **Security demonstration prep** — a prompt-injection seed in simulated supply data and a tool-poisoning discussion, positioned for the Phase 6 defence demo.
+
+### 3.2 Explicitly deferred (out of Phase 3 — see §9)
+
+- Streamable HTTP *exposure* of the custom server as a first-party NestJS route (stretch Stage 7; otherwise "further work").
+- Full browser-surfaced MCP **elicitation** during live agent chat (protocol-level elicitation is demonstrated via Inspector; the live UI wiring is stretch/further work — see Decision 4.5).
+- MCP **authorization** (OAuth per spec 2025-11-25), **tasks** (experimental), and **sampling** — *described* in the thesis, not implemented.
+- The v2 SDK / 2026-07-28 spec revision.
+
+## 4. Decisions settled by this plan
+
+### 4.1 stdio-first transport sequencing for the custom server (→ ADR-0003)
+
+The custom `travel-profile-mcp` server is registered **in-process** on the Mastra instance (so the agent consumes its tools directly with full `requestContext`) and is **additionally exposable over stdio** for MCP Inspector and third-party interop demos. Streamable HTTP exposure is a later optional stage or "further work." **Rationale:** exposing the custom server over HTTP drags in the entire MCP authorization layer (OAuth, Protected Resource Metadata, bearer-token validation) from spec 2025-11-25, and it forces a per-connection identity design across a process boundary. stdio gives us a standards-compliant, Inspector-provable server today with none of that surface area, and the in-process registration gives the agent user-scoped tools that read identity safely. This is not a plumbing limitation — Mastra's `MCPServer.startHTTP({ url, httpPath, req, res })` plugs into a Node `req`/`res` pair cheaply — it is a deliberate deferral of the *authorization + identity* cost. This sequencing (stdio now, HTTP later-or-never) is recorded as **ADR-0003**.
+
+### 4.2 Identity path for MCP tools (the hard part)
+
+The verified constraint: **stdio provides no per-request identity.** A stdio subprocess receives environment variables *once, at spawn time*; it has no `Authorization` header and no per-request auth channel. Mastra confirms this asymmetry — MCP tool auth (`context.mcp.extra.authInfo`) is populated only over **HTTP-based transports**, where middleware sets `req.auth`. A single stdio connection shared across all users therefore **cannot** safely carry per-request `userId`, and passing `userId` as a tool argument is forbidden by hard rule 4.
+
+**Adopted design:** user-scoped tools (`get_traveler_profile`, `update_preferences`) run as ordinary Mastra `createTool` tools consumed by the **in-process** agent, and read identity from `context.requestContext.get(MASTRA_RESOURCE_ID_KEY)` — the same `RequestContext` that `createAgentRequestContext(user)` already builds from the JWT. The verified tool signature is `execute: async (inputData, context) => { context.requestContext?.get('…') }` (input first, execution context second; `requestContext`, `abortSignal`, and `mcp` live on the context object). The stdio exposure of the *same* server is used **only** for Inspector/interop demonstrations of protocol compliance; in that mode the tools operate against a demo/seed resource and never serve real per-user data. This is the honest MVP answer: the identity-carrying path is in-process; the stdio path is a compliance showcase. (If Streamable HTTP exposure is later built, per-request identity arrives as `context.mcp.extra.authInfo` set by first-party auth middleware before `startHTTP()`, and mapped through `mapAuthInfoToUser` — but that is Stage 7 / further work.)
+
+The in-process + stdio dual-consumption pattern is documented by Mastra: the same `createTool` tool object is passed both to `Agent({ tools })` and to `MCPServer({ tools })`, and the server is registered on `new Mastra({ mcpServers: { … } })`; the reference note is explicit that "if you only need to use your tools or agents directly within your Mastra application, you don't necessarily need to create an MCP server. This API is specifically for exposing your Mastra tools and agents to *external* MCP clients." **[verify at install]** No single doc page shows one running process that literally calls `startStdio()` *and* serves the in-process agent simultaneously; the "same tool, both paths" pattern is documented, but the "stdio + in-process agent in one process" combination should be smoke-tested at build time.
+
+### 4.3 Frankfurter twin as the primary experiment
+
+The native-vs-MCP measurement uses the Frankfurter MCP twin as the primary experiment because it is the only place in the system where the **identical upstream service** is reachable both ways: the Phase 2 native `convert_currency` tool calls Frankfurter's REST v2 directly, and the official Frankfurter MCP server (`https://mcp.frankfurter.dev/`) is a thin, stateless proxy over the *same* Frankfurter v2 blended rates. Holding the upstream constant isolates transport (native tool call vs MCP round-trip) and tool-description token overhead as the only variables, which is exactly the comparison the thesis needs to make defensibly. Mapbox cannot serve this role (no native twin exists in the codebase). **RSD coverage is preserved:** the official `lineofflight/frankfurter-mcp` wraps Frankfurter **v2**, which includes RSD, matching the native tool. (A different, unofficial Python server, `anirbanbasu/frankfurtermcp`, defaults to wrapping v1 — it is explicitly **not** used, because a v1 twin would lack RSD and break the parity of the comparison.)
+
+### 4.4 `trips` / `TripsModule` is IN Phase 3 (but is the first thing to slip)
+
+The original phase table placed `trips` in Phase 3, and it stays there — minimally. **Rationale:** the `plan_trip` prompt and the `refine_itinerary` flow need a durable object to operate on, and "the DB, not the transcript, is the source of truth for itineraries" is a thesis claim that requires a real table to substantiate. A minimal `trips` table (owner FK to users, jsonb itinerary payload, status, timestamps) plus a `TripsModule` with one agent-driven write path is enough to make that claim true. **Honest hedge:** if the HITL and measurement stages (4 and 3) overrun the part-time budget, `trips` (Stage 5) is the first deliverable to move to Phase 5, because it is the least MCP-specific of the seven and the thesis contribution is MCP, not itinerary persistence.
+
+### 4.5 Elicitation is demonstrated at protocol level, deferred as a live-chat feature
+
+`@mastra/mcp` 1.x **does** support elicitation on both sides: `MCPClient` exposes `elicitation.onRequest(serverName, handler)` (returning `accept`/`decline`/`cancel`), and `MCPServer` tools can call `context.mcp.elicitation.sendRequest({ message, requestedSchema })`. So elicitation is *verified as supported*. However, elicitation is **session-aware only over HTTP/SSE transports** and travels on the MCP connection out-of-band from the AI SDK v6 UI message stream that the first-party controller pipes to the browser; surfacing an elicitation form to the end-user *during live agent chat* would require its own bridge between the `MCPClient` elicitation handler and the live HTTP response. **Decision:** demonstrate elicitation at the protocol level (a custom-server tool that calls `sendRequest`, proven with MCP Inspector, which surfaces the request interactively), and use Mastra's native **approval** primitive (`requireApproval`) for the user-facing HITL path in chat, because approval maps cleanly onto AI SDK v6 approval stream parts. The live-chat elicitation bridge is stretch/further work. This is honest: elicitation is *implemented and demonstrable*, but the *user-facing HITL* in the running app is delivered via approval.
+
+### 4.6 HITL uses Mastra `requireApproval` mapped to AI SDK v6 approval stream parts
+
+`update_preferences` is marked `requireApproval: true`. When the model calls it, Mastra pauses before `execute` and emits a `tool-call-approval` chunk; the controller surfaces this to the browser as an AI SDK v6 approval part (`tool-approval-request` in the AI SDK v6 stream protocol; the client acknowledges via `addToolApprovalResponse` / a `respondToApproval` prop), and resumes via `agent.approveToolCall({ runId })` / `declineToolCall({ runId, reason })`. **Rationale:** this is the framework-native, model-independent gate (the LLM cannot choose to skip it), it requires only a storage provider for the resume snapshot (already present — Postgres), and it survives restarts via `listSuspendedRuns({ threadId, resourceId })`. It is a textbook, defensible instantiation of the thesis's HITL theme.
+
+## 5. Key API facts verified (August 2026)
+
+Everything below was checked against current npm/official docs, not old blog posts. `[API DRIFT]` flags where reality differs from older material; `[verify at install]` flags anything not confirmable without the installed package.
+
+**`@mastra/mcp` (MCPClient):**
+- Latest `1.15.0`. `MCPClient({ id?, servers, timeout? })`. Transport auto-detected: `command` ⇒ stdio; `url` ⇒ **tries Streamable HTTP first, falls back to legacy SSE**. `[API DRIFT]` older `@mastra/mcp` docs used `getTools()`/`getToolsets()`; current 1.x methods are **`listTools()`** (static, pass to `Agent({ tools })`), **`listToolsets()`** (dynamic per-user, pass to `agent.stream(prompt, { toolsets })`), plus `listToolsWithErrors()` and cacheable `listToolDefinitions()`/`toolsFromDefinitions()`. The deprecated `MastraMCPClient` / `MCPConfiguration` classes were **removed** in the v1 upgrade — use `MCPClient` only. Connections are lazy (opened on first `listTools()`).
+- stdio server config: `{ command, args, env, inheritDefaultEnv?, timeout? }`. **[API DRIFT / security]** stdio subprocesses do **not** inherit the full parent env — only a curated whitelist (`HOME`, `PATH`, `SHELL`, `USER`, … on POSIX) plus explicit `env`. Secrets (e.g., `MAPBOX_ACCESS_TOKEN`) must be passed explicitly in `env`; `inheritDefaultEnv: false` restricts the subprocess to only the listed vars.
+- HTTP server config: `{ url, requestInit?, eventSourceInit?, fetch?, authProvider?, allowedHosts?, requireToolApproval? }`. A custom `fetch(url, init, requestContext)` receives a third `requestContext` arg for per-request auth forwarding.
+- `requireToolApproval: boolean | (fn)` on a server definition gates *external* MCP tools through the same HITL flow.
+- `.resources` (`list`, `templates`, `read`, `subscribe`, `onUpdated`), `.prompts` (`list`, `get`), `.elicitation.onRequest`, `.progress.onUpdate`, `.tools.onListChanged` properties all present in 1.x.
+- OAuth: `MCPOAuthClientProvider` + `authProvider` (for consuming *protected* remote servers — relevant only if we consume Mapbox's hosted OAuth endpoint; see below).
+
+**`@mastra/mcp` (MCPServer):**
+- `MCPServer({ id, name, version, tools, agents?, workflows?, resources?, prompts?, ... })`. Accepts Mastra `createTool` tools directly. Register on the Mastra instance via `new Mastra({ mcpServers: { travelProfileMcp } })`.
+- Transports: `startStdio()`, `startHTTP({ url, httpPath, req, res, options })` (Streamable HTTP, plugs into a Node `req`/`res` pair), `startSSE()`/`startHonoSSE()`. So mounting a server inside an existing HTTP handler is genuinely low-cost at the SDK level — the cost is the *authorization + identity* design, not the plumbing (see Decision 4.1).
+- Resources via `MCPServerResources = { listResources, getResourceContent, resourceTemplates? }`; prompts via `MCPServerPrompts = { listPrompts, getPromptMessages }` (supports `version`).
+- Tool identity access **[verified]**: `context?.mcp?.extra` (direct MCP call) or `context?.requestContext?.get('mcp.extra')` (via in-process agent); universal accessor `context?.mcp?.extra ?? context?.requestContext?.get('mcp.extra')`, then `.authInfo`. **`authInfo` is populated only over HTTP transports** (from `req.auth` set by middleware, or via `mapAuthInfoToUser`). stdio has no per-request auth.
+- Elicitation: `context.mcp.elicitation.sendRequest({ message, requestedSchema })` — **session-aware over HTTP/SSE; does not work in stateless serverless mode** (elicitation, resource subscriptions, and out-of-request notifications all require session state).
+
+**`@modelcontextprotocol/sdk`:**
+- Stay on **`^1.x`** (hard rule). The 1.x line exposes `StreamableHTTPServerTransport` / `StdioServerTransport`; mounting Streamable HTTP inside Express is a documented, small pattern (session map keyed by `mcp-session-id`, `isInitializeRequest` for new sessions). **[API DRIFT]** the v2 line (published as `@modelcontextprotocol/server` and `@modelcontextprotocol/client`, implementing the 2026-07-28 spec, with thin framework middleware packages for Express/Fastify/Hono/Node) is **out of scope** and must be excluded from the dependency tree. `RequestHandlerExtra.authInfo` is the SDK-level auth channel; Mastra surfaces it as `context.mcp.extra.authInfo`. `[verify at install]` exact latest 1.x patch.
+
+**Mapbox MCP server:**
+- Package `@mapbox/mcp-server` (npm). stdio: `npx -y @mapbox/mcp-server` with `MAPBOX_ACCESS_TOKEN` in env. Hosted Streamable HTTP endpoint: **`https://mcp.mapbox.com/mcp`** — currently supports **Streamable HTTP transport** and **requires an OAuth browser flow** on first connect. This matters: consuming the hosted endpoint pulls in OAuth, so **dev uses stdio with a token** by default. (Separate hosted variants exist: DevKit at `mcp-devkit.mapbox.com/mcp`, Docs at `mcp-docs.mapbox.com/mcp` — not used here.)
+- Tools: the Docker MCP Catalog (hub.docker.com/mcp/server/mapbox) lists the Mapbox MCP server as **"9 Tools" — "geocoding, POI search, routing, travel time matrices, isochrones, and static map generation."** Forward + reverse geocoding use the Mapbox **Geocoding V6 API** (per the `@mapbox/mcp-server` docs: "Performs reverse geocoding using the Mapbox geocoding V6 API"). **[API DRIFT]** the Search Box Text Search tool "consolidates the functionality that was previously provided by the ForwardGeocodeTool and PoiSearchTool (from earlier versions of this MCP server) into a single tool." Directions supports 2–25 waypoints and driving/walking/cycling profiles; a category-list resource is also exposed.
+- Free tier (usage-based, per-SKU, no flat plan): **100,000 free geocoding requests/month and 50,000 free web map loads/month**, per apicostcalc.com (verified 2026-07-15, sourced to Mapbox's official pricing page: "a real free monthly tier — e.g. 50,000 map loads and 100,000 geocoding requests per month"); directions carries its own generous per-SKU free allowance. **No hard spending cap** — confirmed by checkthat.ai (Mapbox Pricing 2026): "add rate limiting and spending controls immediately, as Mapbox lacks hard spending caps that automatically prevent runaway costs." The agent must therefore cap Mapbox calls per turn.
+- Fallback if unavailable: Open-Meteo geocoding (already integrated in Phase 2) covers place→coordinate resolution for a degraded demo; POI/routing would be stubbed with seeded data.
+
+**Frankfurter MCP server (the twin):**
+- Official `lineofflight/frankfurter-mcp`, hosted at **`https://mcp.frankfurter.dev/`**, transport **Streamable HTTP** (`POST /`) — **[API DRIFT]** older material described SSE; the current official server is Streamable HTTP. Self-hostable via npm/Docker (`PORT`, `FRANKFURTER_API_URL`).
+- Tools: `convert` (primary; returns a `{ amount, currency }` money object rounded to the target's minor units), `get_rates`, `list_currencies`, `list_providers`. Thin **stateless** proxy over Frankfurter **v2** blended reference rates ⇒ **includes RSD**, matching the native tool. Daily reference rates, no API key, soft fair-use limits.
+
+**MCP spec 2025-11-25 — what the thesis can claim:**
+- **Demonstrated (implemented):** tools, resources, prompts (all three primitives on the custom server); stdio transport; Streamable HTTP transport (consumed from Mapbox/Frankfurter); HITL approval; elicitation at protocol level (Inspector-proven).
+- **Described (not implemented):** OAuth authorization (OpenID Connect Discovery, Client ID Metadata Documents, incremental scope consent via `WWW-Authenticate`, Protected Resource Metadata), experimental **Tasks**, **Sampling** (incl. sampling-with-tools, SEP-1577). Elicitation *as a live-chat feature*.
+- Streamable HTTP session semantics: sessions keyed by `mcp-session-id`; stateless/serverless mode disables sessions and therefore elicitation/subscriptions.
+
+**MCP Inspector:**
+- `npx @modelcontextprotocol/inspector`. Per the official MCP Inspector README (github.com/modelcontextprotocol/inspector): the tool runs an "MCP Inspector (MCPI) client UI (default port 6274) and an MCP Proxy (MCPP) server (default port 6277)… derived from the T9 dialpad mapping of MCPI and MCPP"; the proxy prints a one-time session token on start (auth token requirement stems from CVE-2025-49596). The current 2.0 line adds `--cli` (CI mode) and `--tui` (interactive terminal UI); **[verify at install]** exact Node engine requirement in the v1→v2 migration guide (the 2.0 release shipped a Node engine bump). CLI mode for CI: `npx @modelcontextprotocol/inspector --cli <cmd> --method tools/list` (and `--tool-name` / `--tool-arg`), with pass/fail exit codes. Connects over stdio (spawns the server as a subprocess), SSE, and Streamable HTTP. This is how the DoD "server proven standard-compliant independent of the agent" is satisfied.
+
+## 6. Stages
+
+Test strategy is constant across stages and matches the project's constraints: **no `jest.mock` anywhere**; injected `fetch`/transport seams; mock models via `MastraModelOverrides`; e2e via `createTestApp` against **real PostgreSQL**; MCP servers in tests **must not require network** — a stdio subprocess of *our own* server is fine, but Mapbox/Frankfurter remote calls must be behind a seam or covered by manual verification runs (as Stage 6 of Phase 2 did). Eval/measurement scripts live **outside** `npm test` (e.g., `npm run eval:mcp`, mirroring `npm run eval:scope`). Jest runs via `node --experimental-vm-modules`.
+
+---
+
+### Stage 0 — Cleanup pass + dependencies
+
+**Goal.** Clear accumulated debt that would otherwise contaminate the thesis, and install the MCP toolchain cleanly.
+
+**Tasks.**
+1. **Unify the model-name inconsistency.** Plan 02 §5 says `google/gemini-2.5-flash-lite`; the Stage 6 eval header says `gemini-3.5-flash-lite`. The thesis will cite the **eval model**, so pick that as the single truth and fix the stale reference (and the code/config constant it maps to). Record which was chosen.
+2. **Sharpen `docs/01-architecture.md` §3.3 ownership paragraph.** Make explicit that the reserved resource key enforces ownership only on the agent/chat path; direct Memory calls (list/rename/delete/history) rely solely on our own ownership check (per corrected facts §4.5.18/25).
+3. **Fix stale `docs/04-api-contract.md` §6.1 example** (`"agents": []  // empty until stage 2` — Stage 2 is done).
+4. **Wire `AGENT_MODEL_FALLBACK`.** It is currently dead config (validated and mapped but consumed nowhere). Wire it into Mastra's fallback chain (`model: [{ model, maxRetries }, …]`); it matters for defence-demo 429 resilience.
+5. **Decide behaviour for the empty untitled thread left by a refused first turn.** Options: delete the thread on refusal, or lazily reap empty untitled threads on next list. Pick one, document it, add a test.
+6. **Document the `mastra_threads` → users gap.** Note in the data-model docs that `mastra_threads` has no FK to `users` (orphan threads on account deletion); record the intended cleanup strategy (cascade job or application-level reap).
+7. **Install & pin MCP deps** (§2): `@mastra/mcp` (confirm peer range vs `@mastra/core@1.57.0`), explicit `@modelcontextprotocol/sdk@^1.x`. Add a guard test/CI check that fails if a `@modelcontextprotocol/server`/`client` (v2) package appears in the lockfile.
+
+**Files.** `docs/01-architecture.md`, `docs/04-api-contract.md`, `docs/plans/02-agent-core.md` (or the eval header), agent model config module, thread service, `backend/package.json`, a new lockfile-guard spec.
+
+**Settles for later stages.** A clean, single source of truth for the eval model; a live fallback chain; the pinned MCP toolchain every later stage imports.
+
+**DoD checklist.**
+- [ ] Model name identical everywhere; thesis-cited value chosen and recorded.
+- [ ] Architecture ownership paragraph and API-contract example corrected.
+- [ ] `AGENT_MODEL_FALLBACK` consumed by the Mastra fallback chain; unit test proves fallback on simulated 429.
+- [ ] Refused-first-turn thread behaviour implemented + test.
+- [ ] Data-model note on orphan threads added.
+- [ ] MCP deps installed, peer range verified, v2-SDK lockfile guard green.
+- [ ] Full suite still green (≥ 339 specs).
+
+---
+
+### Stage 1 — MCP client foundation + Mapbox integration
+
+**Goal.** Stand up `McpModule` around `MCPClient` and give the agent real geospatial capability via the external Mapbox MCP server (external-server MVP requirement).
+
+**Tasks.**
+1. Create `McpModule` exposing an injectable client factory. Configure the Mapbox server for **stdio in dev** (`npx -y @mapbox/mcp-server`, `env: { MAPBOX_ACCESS_TOKEN }`) with a **transport seam** so tests inject a fake transport/tool set instead of spawning `npx`.
+2. Attach Mapbox tools to the agent. Default to **static** configuration (`listTools()`) since the Mapbox token is app-wide, not per-user; document why static is correct here (no per-user credentials).
+3. Add a per-turn cap on Mapbox tool calls (cost guard — no hard spending cap upstream) and map Mapbox/transport failures onto the existing error contract (reuse `peekUpstreamFailure` conventions; a Mapbox 429 → `MODEL_UNAVAILABLE`/503-style surface or a tool-level soft failure).
+4. Provide a manual verification script (`npm run verify:mapbox`) that lists tools and runs one geocode + one directions call against the real server (outside `npm test`).
+
+**Files.** `backend/src/mcp/*` (module, client factory, transport seam), agent wiring, `scripts/verify-mapbox.ts`, unit + e2e specs.
+
+**Settles for later stages.** The `McpModule`/transport-seam pattern reused by Frankfurter (Stage 4) and the custom server.
+
+**DoD checklist.**
+- [ ] Agent answers a geospatial prompt using a Mapbox tool (manual run) — geocode + directions verified.
+- [ ] Unit tests cover client wiring with a seam; **no network in `npm test`**.
+- [ ] e2e via `createTestApp` proves the agent path with Mapbox tools stubbed behind the seam.
+- [ ] Per-turn call cap enforced + tested; failure mapping tested.
+- [ ] `MAPBOX_ACCESS_TOKEN` passed only via explicit `env` (never inherited); documented.
+
+---
+
+### Stage 2 — Custom `travel-profile-mcp` server (tools + resources + prompts)
+
+**Goal.** Build the custom MCP server that carries the thesis's "all three primitives" claim, registered in-process for the agent and exposable over stdio for Inspector (custom-server MVP requirement).
+
+**Tasks.**
+1. Implement `travel-profile-mcp` as a Mastra `MCPServer`:
+   - **Tools:** `get_traveler_profile` (read; identity from `requestContext`, **never** from args) and `update_preferences` (write; approval-gated — full path lands in Stage 3). Decision: `list_past_trips` is **deferred** until the `trips` table exists (Stage 5) — if Stage 5 slips to Phase 5, so does this tool.
+   - **Resources:** `traveler://profile` and `traveler://preferences` (and a templated `traveler://trips/{id}` reserved for Stage 5), via `MCPServerResources`.
+   - **Prompts:** `plan_trip` and `refine_itinerary`, via `MCPServerPrompts` (with a `version` field).
+2. Register the server in-process (`new Mastra({ mcpServers: { travelProfileMcp } })`) so the agent consumes its tools with `requestContext`.
+3. Add a stdio entry point (`startStdio()` behind a `bin`/script) used only for Inspector/interop; in this mode tools operate against a **seed/demo resource**, never real user data (Decision 4.2).
+4. Prove standard-compliance with **MCP Inspector CLI** in a scripted check (`npm run verify:mcp-server` → `--method tools/list`, `resources/list`, `prompts/list`, plus one `tools/call`), documented as the DoD artifact.
+
+**Files.** `backend/src/mcp/travel-profile/*` (server, tools, resources, prompts), stdio bin/script, `scripts/verify-mcp-server.ts`, specs.
+
+**Settles for later stages.** The approval target (Stage 3), the durable-output consumer (Stage 5), and the security-seed host (Stage 6).
+
+**DoD checklist.**
+- [ ] `tools/list`, `resources/list`, `prompts/list` all non-empty via Inspector CLI (artifact captured).
+- [ ] In-process agent calls `get_traveler_profile`; identity comes from `requestContext`; a test asserts a model-supplied `userId` is ignored/rejected (hard rule 4).
+- [ ] stdio demo mode serves seed data only; unit test asserts no real-user data path in stdio mode.
+- [ ] `resources.read('traveler://profile')` returns the seeded profile in Inspector.
+- [ ] No network in `npm test` (stdio subprocess of our own server is allowed).
+
+---
+
+### Stage 3 — Approval-gated `update_preferences` write path (HITL)
+
+**Goal.** Deliver the user-facing HITL theme: an approval gate on the only write tool, end-to-end through the AI SDK v6 stream and the first-party controller.
+
+**Tasks.**
+1. Mark `update_preferences` `requireApproval: true`. Define `outputSchema`; validate the proposed preference delta against the closed Zod preferences schema *before* applying.
+2. In the controller (which already pipes `agent.stream()` → `toAISdkStream(…, { version: 'v6' })` → `pipeUIMessageStreamToResponse` manually), detect the `tool-call-approval` chunk and surface it as an AI SDK v6 approval part (`tool-approval-request`).
+3. On the user's decision, resume via `agent.approveToolCall({ runId })` or `declineToolCall({ runId, reason })`; on decline, feed the reason back to the model (default message otherwise: "Tool call was not approved by the user"). Persist/rediscover pending runs across restarts with `listSuspendedRuns({ threadId, resourceId })` (Postgres storage already present).
+4. **[verify at install]** Confirm the exact AI SDK v6 stream part names emitted by `@mastra/ai-sdk@1.7.2` (`tool-approval-request` / `tool-approval-response`) against installed types; if a `respondToApproval`/`addToolApprovalResponse` client contract is needed, document it for the frontend. Consider `experimental_toolApprovalSecret` so a modified client cannot fabricate approvals (message history is client-controlled input in the useChat pattern). Optionally fingerprint (toolName, args) so approval can't drift to different arguments before execution.
+
+**Files.** `travel-profile` tool, agent controller (approval detection + resume), stream-mapping util, specs (unit + e2e).
+
+**Settles for later stages.** The write path `trips` (Stage 5) reuses for itinerary edits.
+
+**DoD checklist.**
+- [ ] A preference-change prompt pauses before write; stream carries an approval request.
+- [ ] Approve → preferences updated (validated); decline(reason) → no write, model informed; both e2e-tested via `createTestApp`.
+- [ ] Suspended run survives a simulated restart and is rediscovered via `listSuspendedRuns`.
+- [ ] Model-supplied `userId` still impossible; write scoped to `requestContext` identity.
+- [ ] Approval part names verified against installed `@mastra/ai-sdk` types; anti-forgery secret decision recorded.
+
+---
+
+### Stage 4 — Frankfurter MCP twin: native-vs-MCP measurement (primary experiment)
+
+**Goal.** Produce the thesis's headline empirical result: same upstream service, native REST vs MCP, transport isolated.
+
+**Tasks.**
+1. Add the Frankfurter MCP server (`https://mcp.frankfurter.dev/`, Streamable HTTP) to `MCPClient` behind the transport seam; expose its `convert` tool to the agent under a distinct name (e.g., `convert_currency_mcp`) alongside the native `convert_currency`.
+2. Confirm v2/RSD parity: both paths hit Frankfurter v2 (RSD present). Document the schema mapping between the native tool's I/O and the MCP `convert` tool's `{ amount, currency }` money object.
+3. Build the measurement harness as `npm run eval:mcp` (outside `npm test`): for a fixed set of conversion requests (including RSD pairs), run each request via native and via MCP, and record from `mastra_ai_spans`:
+   - **latency per call** (native REST vs MCP round-trip),
+   - **token overhead** of MCP tool descriptions injected into the prompt vs the native tool description,
+   - success/error parity.
+4. Define the comparison protocol: N repetitions, warm vs cold, median + p95, identical model settings, same wall-clock window (to control for upstream rate variability). Output a CSV/markdown table for the thesis.
+
+**Files.** `scripts/eval-mcp.ts`, span-query util, agent wiring for the twin tool, results template under `docs/` or `eval/`.
+
+**Settles for later stages.** The measurement methodology reused for any further MCP-vs-native discussion.
+
+**DoD checklist.**
+- [ ] Both tools convert EUR↔RSD correctly and agree within reference-rate tolerance.
+- [ ] `mastra_ai_spans` yields latency + token-overhead numbers for both paths.
+- [ ] `npm run eval:mcp` produces a reproducible results table; protocol documented.
+- [ ] `npm test` remains network-free (measurement is separate).
+
+---
+
+### Stage 5 — `trips` table + `TripsModule`
+
+**Goal.** Make "the DB, not the transcript, is the source of truth" literally true for itineraries.
+
+**Tasks.**
+1. Drizzle migration: `trips` (`id`, `user_id` FK → users, `title`, `itinerary` jsonb, `status`, `created_at`, `updated_at`). Consider PostGIS columns only if a map view needs them; otherwise keep the itinerary in jsonb for MVP.
+2. `TripsModule` with ownership-enforced CRUD (mirror the thread-ownership pattern; identity from `requestContext`).
+3. One agent-driven write path: the `plan_trip` prompt output is persisted to `trips` (approval-gated reusing Stage 3 if a write to durable state warrants it). Wire the deferred `list_past_trips` tool and the `traveler://trips/{id}` resource from Stage 2.
+
+**Files.** migration, `backend/src/trips/*`, agent/tool wiring, specs.
+
+**Settles for later stages.** Durable objects for Phase 4+ frontend rendering.
+
+**DoD checklist.**
+- [ ] Migration applies on real Postgres; ownership enforced; CRUD e2e-tested.
+- [ ] Agent persists an itinerary; `traveler://trips/{id}` resource reads it back via Inspector.
+- [ ] `list_past_trips` returns only the caller's trips (hard rule 4 respected).
+- [ ] If Stage 5 is cut for time, the cut is recorded with the Decision 4.4 rationale.
+
+---
+
+### Stage 6 — Security demonstration prep
+
+**Goal.** Prepare a small, honest security showcase for the Phase 6 defence.
+
+**Tasks.**
+1. Seed a **prompt-injection** payload into simulated supply data (e.g., a POI description or a seeded resource containing hidden "ignore previous instructions" text) to demonstrate indirect prompt injection through tool/resource *results*. (Per OWASP MCP Tool Poisoning: "the root cause is a trust gap between connect-time and runtime. Tool descriptions are reviewed once… Tool responses go straight into the LLM context with no equivalent check.")
+2. Document **tool poisoning** (malicious instructions in tool *descriptions* / metadata — a named subclass of indirect prompt injection) as a distinct MCP threat, with the project's mitigations: `forwardInstructions` stays **false** by default (server instructions are not injected into the system prompt); tool responses are treated as untrusted and can be filtered by the existing input/output processors (Mastra: "Tool results returned by MCP servers flow into your agent's context as model input… sanitization policy belongs at the agent layer"); the scope guardrail already refuses off-domain actions; MCP tool annotations from untrusted servers are treated as advisory only.
+3. Decide the landing zone: a minimal demo lives in Phase 3; the full write-up and any mitigation eval belong to **Phase 6**. Record the split.
+
+**Files.** seed data, a short `docs/security-mcp.md` note, optional demo script.
+
+**DoD checklist.**
+- [ ] Injection seed exists and is reproducibly demonstrable.
+- [ ] Tool-poisoning threat + mitigations documented with named sources (OWASP MCP Tool Poisoning; Mastra "treat tool responses as untrusted").
+- [ ] Phase-3-vs-Phase-6 split for the full security chapter recorded.
+
+---
+
+### Stage 7 (stretch / optional) — Streamable HTTP exposure of the custom server
+
+**Goal.** *Only if time permits.* Expose `travel-profile-mcp` over Streamable HTTP as a first-party NestJS route, with an honest cost assessment.
+
+**Tasks.**
+1. Mount `MCPServer.startHTTP({ url, httpPath, req, res })` inside a first-party controller (SDK plumbing is cheap — a `req`/`res` pair).
+2. Implement first-party auth middleware that verifies the JWT and sets `req.auth` so tools receive `context.mcp.extra.authInfo`; map it via `mapAuthInfoToUser` to the resource identity. This is where per-request identity over a process/transport boundary is actually solved.
+3. Assess honestly whether this pulls in enough of the MCP authorization surface (Protected Resource Metadata via `createOAuthMiddleware`, `WWW-Authenticate`, OAuth) to be worth it for the thesis, or whether it should remain "further work."
+
+**DoD checklist.**
+- [ ] If built: Inspector connects over Streamable HTTP; per-user identity proven end-to-end; no `userId` from the model.
+- [ ] If not built: a one-paragraph "further work" note explains the OAuth/identity cost that made stdio-first the right MVP call (ties back to ADR-0003).
+
+## 7. Risks & mitigations
+
+| # | Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|---|
+| 1 | `@mastra/mcp@1.15.0` peer range rejects `@mastra/core@1.57.0` | Medium | High (blocks phase) | Verify peer range at install (Stage 0); if incompatible, pin the `@mastra/mcp` version whose range accepts 1.57.0, or (last resort) escalate the core pin decision with the mentor. |
+| 2 | A v2 SDK package (`@modelcontextprotocol/server`/`client`) is hoisted transitively, silently moving off spec 2025-11-25 | Medium | High (violates hard rule) | Lockfile-guard CI check (Stage 0); explicit `^1.x` pin. |
+| 3 | Mapbox hosted endpoint requires OAuth; dev friction / no per-user token | Medium | Medium | Default to **stdio + `MAPBOX_ACCESS_TOKEN`** in dev; treat hosted OAuth endpoint as optional. |
+| 4 | Mapbox has no hard spending cap; agent loop runs up cost | Low | Medium | Per-turn call cap (Stage 1); stay within free allowances (100k geocoding, 50k map loads/month); simulated/seed fallback. |
+| 5 | Frankfurter MCP twin transport/schema drift (SSE→Streamable HTTP already happened once) | Medium | Medium | Client auto-negotiates Streamable HTTP→SSE; seam isolates tests; `[API DRIFT]` re-verified before the eval run. |
+| 6 | Wrong Frankfurter server (v1, no RSD) chosen, breaking parity | Low | High (invalidates experiment) | Explicitly use official `lineofflight` v2 server; assert RSD present in the eval harness. |
+| 7 | Elicitation live-chat wiring underestimated | Medium | Low | Descoped to protocol-level demo (Decision 4.5); approval covers user-facing HITL. |
+| 8 | Approval stream part names differ from assumption in `@mastra/ai-sdk@1.7.2` | Medium | Medium | `[verify at install]` against installed types (Stage 3); adapt controller mapping. |
+| 9 | Part-time budget overrun across Stages 3–5 | High | Medium | `trips` (Stage 5) is the pre-designated cut to Phase 5 (Decision 4.4); Stage 7 is already optional. |
+| 10 | Tool-poisoning / injection demo overreaches into unfinished mitigation work | Low | Low | Minimal demo in Phase 3; full chapter in Phase 6 (Stage 6). |
+
+## 8. Thesis relevance
+
+| Thesis chapter (indicative) | Stage(s) | What it provides |
+|---|---|---|
+| MCP architecture & primitives | 2 | Custom server demonstrating tools + resources + prompts; Inspector proof of standard compliance |
+| MCP client integration / interoperability | 1, 4 | Consuming an external third-party server (Mapbox) and an official twin (Frankfurter) |
+| Transport & identity under MCP | 2, 4, 7 | stdio vs Streamable HTTP; the per-request identity problem and the in-process resolution (ADR-0003) |
+| Human-in-the-loop | 3 | Approval-gated write path mapped to AI SDK v6 stream parts |
+| Empirical evaluation | 4 | Native-vs-MCP latency + token-overhead measurement (transport isolated) |
+| Durable agent output | 5 | `trips` as source of truth for itineraries |
+| Security of agentic MCP systems | 6 | Indirect prompt injection + tool poisoning, with mitigations |
+| Further work | 3.2, 7, 9 | OAuth authorization, tasks, sampling, v2 SDK / 2026-07-28 spec, HTTP-exposed custom server, live elicitation |
+
+## 9. Out of scope for Phase 3
+
+- Streamable HTTP exposure of the custom server as a first-party route (unless Stage 7 is reached).
+- Full browser-surfaced elicitation during live agent chat.
+- MCP authorization (OAuth), experimental Tasks, and Sampling — described, not implemented.
+- The `@modelcontextprotocol/sdk` v2 line and the 2026-07-28 spec revision (hard rule).
+- Any tool accepting `userId` as model-supplied input (hard rule 4, permanent).
+- Reintroduction of `@mastra/nestjs` (ADR-0002, permanent).
+
+## 10. Definition of Done (phase-level)
+
+- [ ] The agent consumes **one external MCP server** (Mapbox) and one **custom MCP server** (`travel-profile-mcp`), satisfying the MVP.
+- [ ] The custom server demonstrates **all three MCP primitives** (tools, resources, prompts) and is proven standard-compliant **independent of the agent** via MCP Inspector.
+- [ ] **HITL approval** gates the `update_preferences` write path end-to-end through the AI SDK v6 stream and first-party controller; hard rule 4 holds everywhere.
+- [ ] The **native-vs-MCP measurement** (Frankfurter twin) is reproducible via `npm run eval:mcp` and yields latency + token-overhead numbers from `mastra_ai_spans`.
+- [ ] `trips` + `TripsModule` persist durable itineraries (or the cut to Phase 5 is recorded with rationale).
+- [ ] Security demo seed + tool-poisoning note exist; Phase-3/Phase-6 split recorded.
+- [ ] MCP stays on spec **2025-11-25** and SDK **`^1.x`**; lockfile-guard proves no v2 packages present.
+- [ ] `@mastra/nestjs` absent; identity enters only via `createAgentRequestContext`.
+- [ ] Test discipline preserved: no `jest.mock`; injected seams; real Postgres e2e via `createTestApp`; no network in `npm test`; eval scripts outside `npm test`. Full suite green.
+- [ ] ADR-0003 (stdio-first custom server) committed.
