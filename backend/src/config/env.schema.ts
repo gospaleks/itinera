@@ -141,6 +141,18 @@ export const EnvSchema = z
     AGENT_MODEL_FALLBACK: modelString.optional(),
     GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1),
     OPENROUTER_API_KEY: z.string().min(1).optional(),
+
+    // ─── mcp ────────────────────────────────────────────────────────
+    /**
+     * Optional, and that is a decision rather than laxity. Without it the
+     * Mapbox MCP server is simply not registered: the process boots, the agent
+     * runs, and it truthfully stops claiming to know anything about maps
+     * (`withToolGuidance` generates the capability list from the tools that
+     * actually resolved). Requiring it would make a clone of this repository
+     * unrunnable for the sake of a degraded mode that already has to work,
+     * because every spec in the suite runs in exactly that mode.
+     */
+    MAPBOX_ACCESS_TOKEN: z.string().min(1).optional(),
   })
   .superRefine((env, ctx) => {
     // Two token types exist so that compromising one does not yield the other.

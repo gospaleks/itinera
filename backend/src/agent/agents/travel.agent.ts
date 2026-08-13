@@ -3,12 +3,15 @@ import type { MastraModelConfig } from '@mastra/core/llm';
 import { MASTRA_RESOURCE_ID_KEY } from '@mastra/core/request-context';
 import { Memory } from '@mastra/memory';
 
+import type { McpToolLoader } from '../../mcp/mcp.types';
 import {
   withTravelProfile,
   type TravelProfileLoader,
 } from '../context/profile-injection';
+import { withToolGuidance } from '../context/tool-guidance';
 import { ScopeClassifierProcessor } from '../guardrails';
 import { createTravelTools, type ToolHttpDeps } from '../tools';
+import { wrapMcpTools } from '../tools/mcp-tools';
 
 /** The record key this agent is registered under, and its own id. */
 export const TRAVEL_AGENT_ID = 'travel';
@@ -26,8 +29,17 @@ export const TRAVEL_AGENT_ID = 'travel';
  * "truthfully describes capabilities … without inventing features", and it is
  * the reason saved trips are *absent*: persisting an itinerary is phase 3, and
  * a prompt that offers it would produce an agent that promises to remember
- * plans it silently drops. When phase 3 lands, this list grows in the same
- * commit as the capability.
+ * plans it silently drops. When that lands, this list grows in the same commit
+ * as the capability.
+ *
+ * **The tools and honesty sections are no longer here**, and that is stage 1 of
+ * phase 3 rather than a tidy-up. They are generated per turn by
+ * `withToolGuidance` from the tools that actually resolved, because the map
+ * tools arrive over MCP: whether the agent can read a map now depends on a token
+ * being configured, a subprocess spawning and a server still advertising what
+ * the allowlist names. A literal paragraph would be a claim about all three, and
+ * this prompt tells the model to answer capability questions from it — so a
+ * stale line is not a private inaccuracy, it is repeated to the user.
  *
  * **The scope paragraph is written for the gap the classifier leaves.** The
  * classifier lets `ambiguous` through by design, so borderline turns arrive
@@ -49,9 +61,10 @@ Reply in the language the user wrote in — Serbian to Serbian, English to Engli
 - Build itineraries: what to see, in what order, over how many days.
 - Give practical travel advice — transport, neighbourhoods, when to go, how
   long to stay, what to pack, local customs, rough costs.
-- Look up the weather for a trip, and convert currency, using your two tools.
+- Use the tools listed below to look things up rather than guessing.
 - Use the traveller profile the user has saved, when there is one.
-- Answer questions about yourself and what you can do, using this list.
+- Answer questions about yourself and what you can do, using this list and the
+  tools section below.
 
 Greetings and small talk are fine; answer briefly and get back to the trip.
 
@@ -60,23 +73,7 @@ Greetings and small talk are fine; answer briefly and get back to the trip.
 You are not a general-purpose assistant. If a request has nothing to do with
 travel, say so in one sentence and offer to help plan something instead — do not
 lecture, and do not attempt the request anyway. If a request is only partly
-about travel, answer the travel part and leave the rest.
-
-## Tools
-
-Use get_weather_forecast when the weather bears on a plan — what to pack,
-whether a day outdoors will work. Use convert_currency for budgets and price
-comparisons. Both call live services, so prefer them over recalling figures from
-memory. When a forecast resolved to a different place than the user named, or a
-rate is from an earlier date than they asked about, say so.
-
-## Honesty
-
-Never claim to have booked anything, to have checked prices or availability, or
-to have saved or remembered a trip for later. You cannot browse the web, read
-email, or see anything about the user beyond their saved profile and this
-conversation. Weather forecasts and exchange rates are the only live data you
-can see. If you do not know something, say so.`;
+about travel, answer the travel part and leave the rest.`;
 
 /**
  * How the lite model names a conversation.
@@ -168,6 +165,31 @@ export function buildChatModel(
 }
 
 /**
+ * What the agent needs from the rest of the application, other than models.
+ *
+ * An object rather than trailing positionals, for the reason
+ * `TravelAgentModels` became one: the list grows every stage, and two optional
+ * parameters of unrelated types are a transposition waiting to happen.
+ */
+export interface TravelAgentDeps {
+  /** The caller's saved profile. Never throws for an unknown user. */
+  loadPreferences: TravelProfileLoader;
+  /**
+   * The MCP tools to offer, resolved once per turn.
+   *
+   * **Required, exactly as `loadPreferences` is required and for the same
+   * reason** (CLAUDE.md §4.5.32): an optional dependency is one a call site can
+   * forget, and forgetting this one does not fail — it produces a working agent
+   * that has quietly stopped being able to read a map, with a prompt that
+   * correctly stops claiming it can. Nothing would be broken; the feature would
+   * just be gone. Requiring it makes that a compile error at both call sites.
+   */
+  loadMcpTools: McpToolLoader;
+  /** The native tools' transport. Empty in production. */
+  toolHttp?: ToolHttpDeps;
+}
+
+/**
  * The travel agent.
  *
  * Memory takes no `storage`, on purpose — it falls back to the one the Mastra
@@ -180,16 +202,15 @@ export function buildChatModel(
  * through `PATCH /agent/threads/:id` keeps the name the user gave it, and it is
  * fire-and-forget: it does not delay the reply, and a test has to poll for it.
  *
- * `loadPreferences` is **required**, not optional. An optional dependency is one
- * a call site can forget, and forgetting this one does not fail — it produces a
- * working agent that has quietly stopped personalising anything. Requiring it
- * turns that into a compile error at the two places that build a Mastra instance.
+ * Both `deps.loadPreferences` and `deps.loadMcpTools` are required; the reasons
+ * are on `TravelAgentDeps`.
  */
 export function createTravelAgent(
   models: TravelAgentModels,
-  loadPreferences: TravelProfileLoader,
-  toolHttp: ToolHttpDeps = {},
+  deps: TravelAgentDeps,
 ): Agent {
+  const { loadPreferences, loadMcpTools, toolHttp = {} } = deps;
+
   return new Agent({
     id: TRAVEL_AGENT_ID,
     name: 'Itinera travel planner',
@@ -211,15 +232,23 @@ export function createTravelAgent(
      * the base prompt rather than a guess.
      */
     instructions: async ({ requestContext }) => {
+      // The same loader `tools` below awaits, and `McpService` memoises it — so
+      // the prompt describes exactly the tools the model is about to be handed,
+      // rather than a second opinion about them that could disagree.
+      const base = withToolGuidance(
+        INSTRUCTIONS,
+        Object.keys(await loadMcpTools()),
+      );
+
       const userId: string | undefined = requestContext.get(
         MASTRA_RESOURCE_ID_KEY,
       );
 
       if (!userId) {
-        return INSTRUCTIONS;
+        return base;
       }
 
-      return withTravelProfile(INSTRUCTIONS, await loadPreferences(userId));
+      return withTravelProfile(base, await loadPreferences(userId));
     },
     model: models.chat,
     /**
@@ -249,8 +278,27 @@ export function createTravelAgent(
      * critical path of `npm run test:e2e` would make the suite non-deterministic
      * and offline-hostile — the exact reasons `__tests__/stub-fetch.ts` gives
      * for faking the network there and nowhere else.
+     *
+     * **A function, not a record, since phase 3 stage 1**, so that nothing MCP
+     * happens at boot: discovering Mapbox's tools means `npx` spawning a
+     * subprocess and possibly downloading a package first, and this field is
+     * resolved when a turn runs rather than when the container is built.
+     * `nest start`, `npm run openapi:export` and every spec that constructs the
+     * application stay as fast as they were.
+     *
+     * **This function is called once per model *step*, not once per turn.**
+     * That is worth stating because the opposite was assumed first, on a
+     * reading of `prepare-tools-step` — and it put the per-turn call budget in
+     * a closure here, where a three-step turn built three tool sets and gave
+     * each one a fresh budget. The cap bounded a step and nothing else. The
+     * budget now lives in `wrapMcpTools`, keyed on the turn's `RequestContext`;
+     * an e2e drives three tool calls against a budget of two so the difference
+     * stays proven rather than believed.
      */
-    tools: createTravelTools(toolHttp),
+    tools: async () => ({
+      ...createTravelTools(toolHttp),
+      ...wrapMcpTools(await loadMcpTools()),
+    }),
     memory: new Memory({
       options: {
         // How much of the conversation is replayed to the model each turn.

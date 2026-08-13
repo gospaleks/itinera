@@ -196,12 +196,34 @@ Test strategy is constant across stages and matches the project's constraints: *
 
 **Settles for later stages.** The `McpModule`/transport-seam pattern reused by Frankfurter (Stage 4) and the custom server.
 
+> **Departures from this stage as written, recorded 2026-08-13.**
+>
+> **1. An MCP tool throws, and `onToolError: 'return'` does not stop it.** §5 never mentions the option; the important part is that setting it is *necessary but not sufficient*. At `@mastra/mcp/dist/index.js:32307` the check is `if (res.isError && this.onToolError === "throw")` — it inspects a result that already came back, while the `await this.client.callTool(…)` above it rejects on transport failure, request timeout and abort. Those rejections leave `execute` untouched. Since a throw inside a streaming turn truncates the reply and can never become an error envelope (§4.5.17, §4.5.39), the never-throw wrapper in `src/agent/tools/mcp-tools.ts` is mandatory rather than stylistic. Two smaller traps came with it: `structuredContent` is returned *after* the `isError` check, so under `'return'` a failed call carrying structured output looks like a success; and `@mastra/mcp` passes one `timeout` to both `connect()` and every `callTool`, so the value that survives a cold `npx` download would let a hung call hold a reply open for a minute. The per-call deadline is therefore ours, and **raced** rather than merely forwarded.
+>
+> **2. The per-turn budget was wrong first, and only a run could show it.** Task 3 asks for "a per-turn cap on Mapbox tool calls". It was built as a closure inside the agent's dynamic `tools` field, on the reading that Mastra resolves that field once per `agent.stream()` — `prepare-tools-step` is one step of the prepare-stream workflow, which is what the bundle looks like. **It resolves per model step.** Each step was handed a fresh budget, so the cap bounded a step and not a turn, which for a looping agent is no cap at all. `test/agent-mcp-tool-turn.e2e-spec.ts` caught it by driving nine calls against a budget of six. The budget now lives in a `WeakMap` keyed on the turn's `RequestContext` — the object `createAgentRequestContext` builds once per HTTP request — and is verified to be the same instance across steps. Recording this because the failure mode was a Mapbox bill, not a red test.
+>
+> **3. `stderr: 'pipe'` hangs, and it was in the production definition.** Chosen so the subprocess would not scribble across pino output and so `verify:mapbox` could read it. An unread pipe fills its OS buffer and blocks the writer, and it holds an open handle after `disconnect()`. Production now uses `'ignore'`; `verify:mapbox` overrides to `'pipe'` and attaches a reader *before* connecting. Connect failures still surface, through `listToolsWithErrors()`.
+>
+> **4. `npx` orphans its grandchild, so the verification script cannot exit on its own.** `npx` spawns the real server as a grandchild; closing the transport kills `npx` and leaves a `node mcp-server` behind (observed: two surviving processes per run on Windows). Harmless for a long-running API, fatal for a CLI, so `verify-mapbox.ts` exits explicitly and says why.
+>
+> **5. Task 1's "transport seam so tests inject a fake transport" is not implementable for stdio.** `MastraMCPServerDefinition` is `command` XOR `url`, and the only injection point — `fetch?: MastraFetchLike` — exists on the HTTP arm alone. The stage-1 seam is one level up: the *tool loader* (`MCP_TOOL_LOADER`), which returns raw MCP tools so the wrapper, budget, deadline and progress events all stay on the tested path. Stage 4's Frankfurter is HTTP and gets the real seam.
+>
+> **6. Task 3's `peekUpstreamFailure` route is structurally unavailable**, not merely unchosen. A tool-call chunk is decisive, so the peek has already returned and handed the stream to the pipe before any tool runs; every tool failure is on the far side of `writeHead`. And `MODEL_UNAVAILABLE` would be wrong anyway — a failed geocode does not mean the assistant cannot answer. What is reused is the *vocabulary*: `classifyMcpError` maps onto the existing `UpstreamFailureKind` union and hands it to `describeUpstreamFailure`, so a user cannot tell from the wording whether Open-Meteo or Mapbox broke.
+>
+> **7. The DoD's "never inherited" is unachievable as worded** and is restated below. `inheritDefaultEnv` does not exist in 1.15.0; `@mastra/mcp` merges `getDefaultEnvironment()` unconditionally. What *is* true, and is the substance of the requirement: the child receives the MCP SDK's fixed OS whitelist (`PATH`, `TEMP`, `USERPROFILE`, `APPDATA`, … on Windows) plus exactly one variable we chose, and **no application secret is on that list** — not the Mapbox token, the Google key, `DATABASE_URL`, or either JWT secret. The token is read from validated config, never `process.env`.
+>
+> **8. Mapbox advertises 29 tools, not 9** — measured, not estimated. The plan's figure came from a stale Docker-catalogue entry. Seventeen are offline Turf.js geometry helpers. The allowlist takes four.
+>
+> **9. Mapbox tools elicit, and it turned out not to matter.** §5 treats elicitation as something only *our* server would do. `search_and_geocode_tool` calls `elicitInput()` on an ambiguous query, and this client deliberately does not advertise the capability. The open question was whether the server degrades or hangs: it degrades. `"Niš, Serbia"` — genuinely ambiguous — returned a full `FeatureCollection` in 274 ms.
+>
+> **10. `render_map_tool` speaks the MCP Apps protocol**, a primitive §5 never mentions and this project has no host for. Excluded, along with `static_map_image_tool` (a base64 PNG that would be persisted into `mastra_messages` and replayed forever).
+
 **DoD checklist.**
-- [ ] Agent answers a geospatial prompt using a Mapbox tool (manual run) — geocode + directions verified.
-- [ ] Unit tests cover client wiring with a seam; **no network in `npm test`**.
-- [ ] e2e via `createTestApp` proves the agent path with Mapbox tools stubbed behind the seam.
-- [ ] Per-turn call cap enforced + tested; failure mapping tested.
-- [ ] `MAPBOX_ACCESS_TOKEN` passed only via explicit `env` (never inherited); documented.
+- [x] Agent answers a geospatial prompt using a Mapbox tool (manual run) — geocode + directions verified. **2026-08-13, real Gemini + real Mapbox:** "Kako da stignem kolima od Niša do Beograda?" called `mapbox_search_and_geocode_tool` twice and `mapbox_directions_tool` once, and answered in Serbian with 238 km / ~2 h 15 against Mapbox's 235 475 m / 7 342 s. Progress events streamed; thread auto-titled; turn 12.4 s end to end.
+- [x] Unit tests cover client wiring with a seam; **no network in `npm test`** — 21 wrapper specs, 13 config specs, 9 tool-guidance specs.
+- [x] e2e via `createTestApp` proves the agent path with Mapbox tools stubbed behind the seam — `test/agent-mcp-tool-turn.e2e-spec.ts`, 9 specs.
+- [x] Per-turn call cap enforced + tested; failure mapping tested. The cap is tested against the **shipped** constant, and across both dimensions it must bound: model steps, and parallel calls within one step.
+- [x] `MAPBOX_ACCESS_TOKEN` passed only via explicit `env`; documented — as restated in departure 7, since "never inherited" is not achievable.
 
 ---
 
@@ -337,8 +359,8 @@ Test strategy is constant across stages and matches the project's constraints: *
 |---|---|---|---|---|
 | 1 | ~~`@mastra/mcp@1.15.0` peer range rejects `@mastra/core@1.57.0`~~ | — | — | **Closed, Stage 0.** Did not materialise: the declared range is `>=1.0.0-0 <2.0.0-0`, which accepts 1.57.0. The core pin is unconstrained by `@mastra/mcp`. |
 | 2 | A v2 SDK package is pulled in, silently moving off spec 2025-11-25 | ~~Medium~~ **Occurred** | High (violates hard rule) | **Mitigated, Stage 0**, and it was not hoisting — `@mastra/mcp@1.16.0` depends on the five v2 packages *directly*, so `latest` is off-spec. Pinned to `1.15.0` exact plus an explicit `@modelcontextprotocol/sdk@1.30.0`; `src/mcp/__tests__/mcp-sdk-boundary.spec.ts` fails the suite on any v2 package at any lockfile depth. Residual risk: `@mastra/mcp` is frozen, so later fixes in it are unreachable. |
-| 3 | Mapbox hosted endpoint requires OAuth; dev friction / no per-user token | Medium | Medium | Default to **stdio + `MAPBOX_ACCESS_TOKEN`** in dev; treat hosted OAuth endpoint as optional. |
-| 4 | Mapbox has no hard spending cap; agent loop runs up cost | Low | Medium | Per-turn call cap (Stage 1); stay within free allowances (100k geocoding, 50k map loads/month); simulated/seed fallback. |
+| 3 | ~~Mapbox hosted endpoint requires OAuth; dev friction / no per-user token~~ | — | — | **Closed, Stage 1.** stdio with a token works; the hosted OAuth endpoint was never needed. |
+| 4 | Mapbox has no hard spending cap; agent loop runs up cost | Low | Medium | **Mitigated, Stage 1**, by three independent bounds: `MAPBOX_CALLS_PER_TURN = 6` enforced per turn (not per step — see departure 2); `THROTTLE_CHAT` at 10 turns/min per IP, so ≤ 60 calls/min; and Mastra's own default `stopWhen: stepCountIs(5)`, which caps *sequential* calls at four regardless. A fourth, outside the code: the Mapbox account carries **no payment method**, so exceeding the free tier suspends the service instead of billing it — the only genuinely hard cap available, since Mapbox offers none. |
 | 5 | Frankfurter MCP twin transport/schema drift (SSE→Streamable HTTP already happened once) | Medium | Medium | Client auto-negotiates Streamable HTTP→SSE; seam isolates tests; `[API DRIFT]` re-verified before the eval run. |
 | 6 | Wrong Frankfurter server (v1, no RSD) chosen, breaking parity | Low | High (invalidates experiment) | Explicitly use official `lineofflight` v2 server; assert RSD present in the eval harness. |
 | 7 | Elicitation live-chat wiring underestimated | Medium | Low | Descoped to protocol-level demo (Decision 4.5); approval covers user-facing HITL. |

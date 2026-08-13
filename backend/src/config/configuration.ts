@@ -53,6 +53,18 @@ export interface AppConfiguration {
     googleApiKey: string;
     openRouterApiKey?: string;
   };
+  /**
+   * Credentials for the MCP servers the agent consumes.
+   *
+   * Its own block rather than a field on `agent`, because what belongs here is
+   * "how a server is reached" and the consumer is `src/mcp/`, not the agent.
+   * Phase 3 stage 4 adds Frankfurter alongside — which needs no key at all, and
+   * would read very oddly hanging off `agent`.
+   */
+  mcp: {
+    /** Absent means the Mapbox server is not registered at all. */
+    mapboxToken?: string;
+  };
 }
 
 /**
@@ -105,6 +117,9 @@ export function buildConfiguration(env: Env): AppConfiguration {
       modelFallback: env.AGENT_MODEL_FALLBACK,
       googleApiKey: env.GOOGLE_GENERATIVE_AI_API_KEY,
       openRouterApiKey: env.OPENROUTER_API_KEY,
+    },
+    mcp: {
+      mapboxToken: env.MAPBOX_ACCESS_TOKEN,
     },
   };
 }

@@ -42,8 +42,23 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 | `npm run db:studio` | Browse the data |
 | `npm run mail:preview -- you@example.com` | Render every email template into Mailpit |
 | `npm run eval:scope` | Score the scope classifier against the labelled set |
+| `npm run verify:mapbox` | Spawn the real Mapbox MCP server and exercise it |
 | `npm run openapi:export` | Rebuild and write `openapi.json` |
 | `npm run postman:export` | Regenerate the Postman collection from `openapi.json` |
+
+**Run `npm run verify:mapbox` once after cloning**, if you have set
+`MAPBOX_ACCESS_TOKEN`. The Mapbox MCP server is fetched by `npx` at first
+connect, and that first download takes minutes — better paid here, where you are
+watching, than on a user's first chat message. It also prints the tools the
+server advertises with their prompt-token cost, reconciles them against the
+allowlist in `src/mcp/mcp.constants.ts`, runs a geocode and a directions call,
+and prints raw failure shapes. Warm, the whole thing takes a few seconds.
+
+The token is **optional**. Without it no Mapbox server is registered, the app
+starts normally, and the agent's system prompt stops claiming it can read maps —
+that degraded mode is the one the entire test suite runs in. Leave billing off
+the Mapbox account: there is no spending cap upstream, so an account with no
+payment method is the only hard limit that exists.
 
 `eval:scope` is the one script here that calls a **real** language model. It runs
 30 labelled queries through `AGENT_MODEL_LITE` and reports accuracy, the two

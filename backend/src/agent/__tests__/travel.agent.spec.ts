@@ -2,6 +2,11 @@ import {
   MASTRA_RESOURCE_ID_KEY,
   RequestContext,
 } from '@mastra/core/request-context';
+import { createTool } from '@mastra/core/tools';
+import { z } from 'zod';
+
+import type { McpToolLoader } from '../../mcp/mcp.types';
+import type { TravelProfileLoader } from '../context/profile-injection';
 
 import { emptyPreferences, type TravelPreferences } from '../../modules/users';
 import { TRAVEL_AGENT_ID, createTravelAgent } from '../agents/travel.agent';
@@ -37,10 +42,41 @@ const MODELS = {
   classifier: 'google/gemini-3.5-flash-lite',
 };
 
-describe('travel agent', () => {
-  const agent = createTravelAgent(MODELS, () =>
-    Promise.resolve(emptyPreferences()),
+/**
+ * The default state, and the honest one for most of this file: no MCP server
+ * is reachable, so the agent has its two native tools and a prompt that says so.
+ */
+const noMcpTools: McpToolLoader = () => Promise.resolve({});
+
+/** A stand-in for a tool `MCPClient.listTools()` would have returned. */
+const fakeMapboxTool = (key: string) =>
+  createTool({
+    id: key,
+    description: `Fake ${key} standing in for one Mapbox advertises.`,
+    inputSchema: z.object({ query: z.string() }),
+    execute: () => Promise.resolve({ ok: true }),
+  } as never);
+
+const MAPBOX_KEYS = [
+  'mapbox_search_and_geocode_tool',
+  'mapbox_directions_tool',
+];
+
+const someMcpTools: McpToolLoader = () =>
+  Promise.resolve(
+    Object.fromEntries(MAPBOX_KEYS.map((key) => [key, fakeMapboxTool(key)])),
   );
+
+const agentWith = (
+  loadPreferences: TravelProfileLoader,
+  loadMcpTools: McpToolLoader = noMcpTools,
+) => createTravelAgent(MODELS, { loadPreferences, loadMcpTools });
+
+describe('travel agent', () => {
+  const agent = createTravelAgent(MODELS, {
+    loadPreferences: () => Promise.resolve(emptyPreferences()),
+    loadMcpTools: noMcpTools,
+  });
 
   it('is registered under the id the chat service resolves', () => {
     expect(agent.id).toBe(TRAVEL_AGENT_ID);
@@ -72,6 +108,26 @@ describe('travel agent', () => {
       CONVERT_CURRENCY_TOOL_ID,
       GET_WEATHER_FORECAST_TOOL_ID,
     ]);
+  });
+
+  it('adds the MCP tools under the keys the server namespaced them with', async () => {
+    const withMaps = createTravelAgent(MODELS, {
+      loadPreferences: () => Promise.resolve(emptyPreferences()),
+      loadMcpTools: someMcpTools,
+    });
+
+    const tools = await withMaps.listTools();
+
+    // The union, and the MCP keys unchanged. `MCPClient` already namespaces
+    // them `${server}_${tool}`, and re-keying here would rename every Mapbox
+    // tool on the wire and in the transcript (§4.5.40).
+    expect(Object.keys(tools).sort()).toEqual(
+      [
+        CONVERT_CURRENCY_TOOL_ID,
+        GET_WEATHER_FORECAST_TOOL_ID,
+        ...MAPBOX_KEYS,
+      ].sort(),
+    );
   });
 
   it('describes each tool, since the description is what the model chooses on', () => {
@@ -156,6 +212,41 @@ describe('travel agent', () => {
       expect(prompt).toContain('cannot browse the web');
       expect(prompt).not.toMatch(/\bbook (a |the )?(flight|hotel)/i);
     });
+
+    it('claims no map capability when no MCP server answered', () => {
+      // The state every spec in this suite runs in, and the state a clone with
+      // no Mapbox token runs in. The prompt must not offer what is not there —
+      // it is also the answer the agent gives when asked what it can do.
+      expect(prompt).not.toMatch(/directions/i);
+      expect(prompt).toContain(
+        'Weather forecasts and exchange rates are the only live data you can see.',
+      );
+    });
+  });
+
+  describe('the system prompt, with map tools', () => {
+    let prompt: unknown;
+
+    beforeAll(async () => {
+      prompt = await createTravelAgent(MODELS, {
+        loadPreferences: () => Promise.resolve(emptyPreferences()),
+        loadMcpTools: someMcpTools,
+      }).getInstructions({ requestContext: new RequestContext() });
+    });
+
+    it('describes the map capability once it exists', () => {
+      expect(prompt).toMatch(/directions/i);
+    });
+
+    it('updates the live-data claim in the same breath', () => {
+      // The half that is easy to miss. Phase 2's prompt said weather and rates
+      // were the *only* live data, which became false the moment a routing tool
+      // appeared — and the agent repeats that sentence to users verbatim. Both
+      // halves are generated from one capability set so they cannot drift.
+      expect(prompt).toContain(
+        'Weather forecasts, exchange rates and map data are the only live data you can see.',
+      );
+    });
   });
 
   describe('instructions', () => {
@@ -171,7 +262,7 @@ describe('travel agent', () => {
         budgetTier: 'budget',
         interests: ['food', 'history'],
       });
-      const personalised = createTravelAgent(MODELS, loader.load);
+      const personalised = agentWith(loader.load);
 
       const instructions = await personalised.getInstructions({
         requestContext: createAgentRequestContext(user),
@@ -187,7 +278,7 @@ describe('travel agent', () => {
 
     it('resolves once per request, so a turn costs one profile read', async () => {
       const loader = loaderFor(emptyPreferences());
-      const personalised = createTravelAgent(MODELS, loader.load);
+      const personalised = agentWith(loader.load);
 
       await personalised.getInstructions({
         requestContext: createAgentRequestContext(user),
@@ -198,7 +289,7 @@ describe('travel agent', () => {
 
     it('falls back to the base prompt when no user is named', async () => {
       const loader = loaderFor(emptyPreferences());
-      const personalised = createTravelAgent(MODELS, loader.load);
+      const personalised = agentWith(loader.load);
 
       // A context built anywhere other than `createAgentRequestContext` names
       // nobody. The agent must then plan without a profile rather than guess at
@@ -215,7 +306,7 @@ describe('travel agent', () => {
 
     it('adds nothing for a user who has set no preferences', async () => {
       const { load } = loaderFor(emptyPreferences());
-      const personalised = createTravelAgent(MODELS, load);
+      const personalised = agentWith(load);
 
       const context = new RequestContext();
       context.set(MASTRA_RESOURCE_ID_KEY, user.id);

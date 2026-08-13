@@ -78,3 +78,36 @@ describe('EnvSchema — agent variables', () => {
     expect(env.OPENROUTER_API_KEY).toBeUndefined();
   });
 });
+
+describe('EnvSchema — mcp variables', () => {
+  it('boots without a Mapbox token', () => {
+    // The degraded mode is not an edge case: it is the mode every spec in this
+    // suite runs in, and the mode a fresh clone starts in. If this ever became
+    // required, `npm test` would need a Mapbox account.
+    const config = buildConfiguration(validateEnv(validRawEnv()));
+
+    expect(config.mcp).toEqual({ mapboxToken: undefined });
+  });
+
+  it('carries the token into the mcp section, not the agent one', () => {
+    const raw = validRawEnv();
+    raw.MAPBOX_ACCESS_TOKEN = 'pk.test-token';
+
+    const config = buildConfiguration(validateEnv(raw));
+
+    expect(config.mcp.mapboxToken).toBe('pk.test-token');
+    // The grouping is the assertion. `src/mcp/` reads `config.mcp`; putting a
+    // server credential on `agent` would read as a model setting and would have
+    // nowhere sensible to put Frankfurter, which needs no credential at all.
+    expect(config.agent).not.toHaveProperty('mapboxToken');
+  });
+
+  it('rejects an empty token rather than treating it as absent', () => {
+    // An empty string is a half-finished .env, not a decision to run without
+    // maps. Absent and empty must not mean the same thing.
+    const raw = validRawEnv();
+    raw.MAPBOX_ACCESS_TOKEN = '';
+
+    expect(() => validateEnv(raw)).toThrow('MAPBOX_ACCESS_TOKEN');
+  });
+});

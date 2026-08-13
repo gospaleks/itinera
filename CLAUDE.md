@@ -105,9 +105,10 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 3 of 6 — *MCP integration* — is **in progress**, on
   [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
-  Stage 0 is complete; stage 1 (MCP client foundation + Mapbox) is next.
-  Phase 2 is complete (phases are defined in
-  [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
+  Stages 0 and 1 are complete — the agent consumes its first external MCP
+  server (Mapbox, over stdio), which is half the phase MVP. Stage 2 (the custom
+  `travel-profile-mcp` server) is next. Phase 2 is complete (phases are defined
+  in [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
 - **Completed plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md),
@@ -852,7 +853,7 @@ Facts stage 7 settled:
 | Stage | Scope | State |
 |---|---|---|
 | 0 | Cleanup pass + MCP dependencies | **complete** |
-| 1 | MCP client foundation + Mapbox integration | not started |
+| 1 | MCP client foundation + Mapbox integration | **complete** |
 | 2 | Custom `travel-profile-mcp` server (tools + resources + prompts) | not started |
 | 3 | Approval-gated `update_preferences` write path (HITL) | not started |
 | 4 | Frankfurter MCP twin: native-vs-MCP measurement | not started |
@@ -938,6 +939,95 @@ Facts stage 0 settled:
    tests. Do not read that command's output as a regression without diffing it
    against `HEAD` first — stage 0 added zero new ones and the count is the way
    to prove it.
+
+Facts stage 1 settled:
+
+9. **An MCP tool throws, and no server setting prevents it.**
+   `onToolError: 'return'` is set and is *necessary but not sufficient*:
+   `@mastra/mcp/dist/index.js:32307` reads
+   `if (res.isError && this.onToolError === "throw")`, which inspects a result
+   that already came back, while the `await this.client.callTool(…)` above it
+   rejects on transport failure, request timeout and abort. Since a throw
+   inside a streaming turn truncates the reply and can never become an error
+   envelope (§4.5.17, §4.5.39), **`src/agent/tools/mcp-tools.ts` is what keeps
+   the never-throw invariant true for MCP**, not configuration. It also
+   normalises two quieter traps: `structuredContent` is returned *after* the
+   `isError` check, so a failed call carrying structured output otherwise looks
+   like a success; and `@mastra/mcp` uses one `timeout` for both `connect()`
+   and every `callTool`, so the per-call deadline is ours.
+10. **The agent's dynamic `tools` field resolves once per model *step*, not
+    once per turn.** This is the opposite of what `prepare-tools-step` reads
+    like, and getting it wrong is invisible: the per-turn call budget began as
+    a closure created inside that function, so every step was handed a fresh
+    budget and the cap bounded a step rather than a turn — no cap at all for a
+    looping agent. The budget now lives in a `WeakMap` keyed on the turn's
+    `RequestContext`, which *is* one instance per HTTP request and is verified
+    to be the same object across steps. Kept outside the context rather than
+    inside it, because `serializeForSpan()` would persist a call counter into
+    every `mastra_ai_spans` row (§4.5.31). **`test/agent-mcp-tool-turn.e2e-spec.ts`
+    is what caught this**, by driving nine calls across three steps against the
+    real budget of six — the only shape that can exceed it, since Mastra's own
+    default `stopWhen` is `stepCountIs(5)` and caps sequential calls at four.
+11. **`stderr` must not be `'pipe'` in the server definition.** An unread pipe
+    fills its OS buffer and blocks the subprocess, and it holds an open handle
+    after `disconnect()`. Nothing in the application ever drains it, so
+    production uses `'ignore'`; `verify:mapbox` overrides to `'pipe'` and
+    attaches a reader before connecting. Connect failures still surface through
+    `listToolsWithErrors()` — which is also why `McpService` calls that rather
+    than `listTools()`, the latter being literally `(await …).tools` and
+    therefore unable to tell a dead server from an empty one.
+12. **`npx` orphans its grandchild.** It spawns the real server as a child of
+    its own, so closing the transport kills `npx` and leaves a
+    `node mcp-server` behind — two surviving processes per run, observed on
+    Windows. Irrelevant to a long-running API, fatal to a CLI, which is why
+    `verify-mapbox.ts` calls `process.exit()` and explains it.
+13. **`MAPBOX_ACCESS_TOKEN` is optional, and the prompt tells the truth either
+    way.** No token means no server is registered, which is also the state
+    every spec runs in — so the degraded path is the well-tested one.
+    `withToolGuidance` generates the `## Tools` **and `## Honesty`** sections
+    from the tools that actually resolved; phase 2's sentence "weather
+    forecasts and exchange rates are the only live data you can see" became
+    false the moment a routing tool appeared, and the agent repeats that
+    sentence to users verbatim when asked what it can do. Both halves come from
+    one capability set so they cannot drift.
+14. **Four Mapbox tools of 29, and the allowlist is measured rather than
+    guessed.** The plan's "9 tools" came from a stale Docker catalogue.
+    `npm run verify:mapbox` on 2026-08-13: 29 advertised, **~2 400 tokens** of
+    descriptions in total; the allowlist (`search_and_geocode`, `directions`,
+    `isochrone`, `matrix`) costs **~328 tokens** per turn. Seventeen of the
+    excluded are offline Turf.js helpers; `render_map_tool` speaks the MCP Apps
+    protocol, which this project cannot host. An allowlisted name the server
+    does not advertise is logged as `mcp.allowlisted_tool_not_advertised` and
+    fails the verify script, because the alternative symptom is an agent that
+    quietly stops doing something.
+15. **`@mapbox/mcp-server@0.14.0` is pinned in an `npx` argument string**, so
+    `package.json`, the lockfile and `supply-chain.spec.ts` never see it.
+    The pin is the only thing standing between this project and whatever was
+    published this morning; `mcp-config.spec.ts` asserts the version is pinned.
+    Warm connect is **~2.4 s**; the *first* run on a machine downloads the
+    package and takes minutes, so run `npm run verify:mapbox` once after
+    cloning rather than discovering it on a first chat turn.
+16. **Mapbox tools elicit, and the server degrades when the client does not
+    advertise it.** `search_and_geocode_tool` calls `elicitInput()` on an
+    ambiguous query; this client deliberately advertises no elicitation
+    capability, because there is no way to surface a form mid-stream (plan 03
+    §4.5). The open question was whether it hangs. It does not: `"Niš, Serbia"`
+    — genuinely ambiguous — returned a full `FeatureCollection` in 274 ms.
+17. **A Mapbox failure arrives as text, not as a status.** Verified shape:
+    `{"content":[{"type":"text","text":"Directions API error: 422: Route
+    exceeds maximum distance limitation"}],"isError":true}`. The status is
+    inside the sentence, so `classifyMcpError`'s `http` branch cannot key on a
+    field; the text is passed to the model verbatim instead, which is both
+    honest and more useful.
+18. **The suite is 279 unit + 131 e2e = 410 specs**, green on 2026-08-13.
+    `openapi.json` is unchanged at 19 paths / 23 operations — stage 1 adds no
+    route, so neither export script was run.
+19. **Not verified, and not claimed:** whether `@mastra/mcp`'s `SIGTERM`/`SIGHUP`
+    handlers disturb the shutdown ordering §4.5.56 protects. Windows
+    `taskkill` without `/F` does not deliver a graceful signal to a non-console
+    Node process, so the experiment could not be run here. `McpModule`
+    disconnects on shutdown, which is the mitigation; confirming the ordering
+    needs a POSIX host.
 
 ---
 
@@ -1044,6 +1134,13 @@ npm run mail:preview -- you@example.com   # render every template into Mailpit
 npm run eval:scope                # scope-classifier accuracy over the labelled
                                   # set, against the REAL lite model (~2.3 min,
                                   # paced for the free tier). Not part of `npm test`.
+npm run verify:mapbox             # spawns the real Mapbox MCP server over stdio:
+                                  # lists its tools with token costs, reconciles
+                                  # the allowlist, runs a geocode and a directions
+                                  # call, prints raw failure shapes. Not part of
+                                  # `npm test`. Run it once after cloning — the
+                                  # first npx download takes minutes, and it is
+                                  # better paid here than on a first chat turn.
 
 # API documentation
 npm run openapi:export            # write openapi.json
@@ -1106,7 +1203,7 @@ itinera/
 │  │  ├─ agent/           #     Mastra instance, identity contract, /api/v1/agent
 │  │  │  ├─ guardrails/   #       scope classifier, fixed refusals, eval set
 │  │  │  └─ tools/        #       native tools + the only outbound HTTP in src/
-│  │  ├─ mcp/             #     phase 3 — holds only the SDK-boundary spec so far
+│  │  ├─ mcp/             #     MCP clients: server definitions, allowlist, McpModule
 │  │  └─ modules/         #     auth/, users/, mail/, health/
 │  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file
 │  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin

@@ -2,10 +2,16 @@ export * from './dto';
 export { AgentModule } from './agent.module';
 export { AgentService, type AgentStatus } from './agent.service';
 export {
+  createTravelAgent,
+  type TravelAgentDeps,
+  type TravelAgentModels,
+} from './agents/travel.agent';
+export {
   renderTravelProfile,
   withTravelProfile,
   type TravelProfileLoader,
 } from './context/profile-injection';
+export { renderToolGuidance, withToolGuidance } from './context/tool-guidance';
 export {
   CLASSIFIER_CONTEXT_MESSAGES,
   DEFAULT_REFUSAL_LANGUAGE,
@@ -48,3 +54,9 @@ export {
   type ToolFetch,
   type ToolHttpDeps,
 } from './tools';
+export {
+  createCallBudget,
+  wrapMcpTools,
+  type McpCallBudget,
+  type McpToolFailure,
+} from './tools/mcp-tools';

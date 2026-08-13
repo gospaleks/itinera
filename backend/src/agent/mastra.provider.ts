@@ -4,6 +4,7 @@ import { type Provider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { loadConfiguration, type AppConfiguration } from '../config';
+import { MCP_TOOL_LOADER, type McpToolLoader } from '../mcp';
 import { UsersService } from '../modules/users';
 import {
   TRAVEL_AGENT_ID,
@@ -74,6 +75,13 @@ export interface MastraModelOverrides {
 export interface MastraDependencies {
   /** Reads the caller's travel profile. Never throws for an unknown user. */
   loadPreferences: TravelProfileLoader;
+  /**
+   * Resolves the MCP tools the agent may use, once per turn.
+   *
+   * Required for the same reason `loadPreferences` is: forgetting it does not
+   * fail loudly, it produces an agent that has silently lost a capability.
+   */
+  loadMcpTools: McpToolLoader;
 }
 
 /**
@@ -120,8 +128,11 @@ export function createMastra(
           // free-tier limits (plan §5, §7).
           classifier: overrides.classifierModel ?? config.agent.modelLite,
         },
-        deps.loadPreferences,
-        overrides.toolHttp,
+        {
+          loadPreferences: deps.loadPreferences,
+          loadMcpTools: deps.loadMcpTools,
+          toolHttp: overrides.toolHttp,
+        },
       ),
     },
   });
@@ -133,13 +144,20 @@ export const mastraProvider: Provider = {
   // into process.env, and loadConfiguration() reads process.env. UsersService is
   // a real dependency — it is how the agent reads a caller's travel profile,
   // through the module that owns the table rather than by querying it
-  // (docs/01-architecture.md §3.2).
-  inject: [ConfigService, UsersService],
+  // (docs/01-architecture.md §3.2). MCP_TOOL_LOADER is the same kind of thing
+  // for the tools that arrive over MCP: a function, not the client, so nothing
+  // here knows a transport exists.
+  inject: [ConfigService, UsersService, MCP_TOOL_LOADER],
   provide: MASTRA_INSTANCE,
-  useFactory: (_config: ConfigService, users: UsersService): Mastra =>
+  useFactory: (
+    _config: ConfigService,
+    users: UsersService,
+    loadMcpTools: McpToolLoader,
+  ): Mastra =>
     createMastra(loadConfiguration(), {
       // The non-throwing read: a chat turn for an account deleted inside its
       // token's window plans without a profile rather than failing.
       loadPreferences: (userId) => users.findPreferences(userId),
+      loadMcpTools,
     }),
 };

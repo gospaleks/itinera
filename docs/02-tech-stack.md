@@ -437,8 +437,10 @@ transport entirely, so it does not count toward that.
 
 ### 3.9 External services used by the agent tools
 
-Both are keyless and free for non-commercial use, which is why neither base URL
-is an environment variable (`docs/03-backend-conventions.md` §7.1).
+The two native ones are keyless and free for non-commercial use, which is why
+neither base URL is an environment variable
+(`docs/03-backend-conventions.md` §7.1). Mapbox, added in phase 3, is neither —
+see the end of this section.
 
 | Service | Endpoint | Notes |
 |---|---|---|
@@ -463,6 +465,51 @@ not strictly ECB reference rates and it publishes on weekends. That is recorded
 rather than hidden: the effective date always travels with the rate, and
 `providers=ECB` is available if a later phase wants ECB-only determinism.
 Verified against `api.frankfurter.dev/v2/openapi.json` on 2026-08-09.
+
+**Mapbox, added in phase 3, is different in three ways that all needed a
+decision.**
+
+| | |
+|---|---|
+| Reached over | **MCP, not REST** — `@mapbox/mcp-server` spawned over stdio, so this is the only external service the backend does not call with `fetch` |
+| Credential | `MAPBOX_ACCESS_TOKEN`, **optional**. Absent means the server is not registered and the agent truthfully stops offering maps |
+| Version | Pinned in an **`npx` argument string**, `@mapbox/mcp-server@0.14.0` |
+
+*The version pin is the unusual one.* This is the only dependency in the project
+that `package.json` never declares and the lockfile never records, because it is
+fetched from the registry at first connect by an argument. Neither hard rule 1
+nor `src/__tests__/supply-chain.spec.ts` can see it. A bare
+`npx -y @mapbox/mcp-server` would therefore run whatever was published that
+morning, inside a repository that pins every Mastra package exact *because of* a
+supply-chain incident (§2.2). Pinning in `MAPBOX_PACKAGE`
+(`src/mcp/mcp.constants.ts`) restores the property everything else gets from the
+lockfile, and `mcp-config.spec.ts` asserts the argument stays pinned. Bumping it
+carries the same weight as bumping a lockfile entry: re-run
+`npm run verify:mapbox` afterwards, because the advertised tool names are part
+of that package's surface and the allowlist is matched against them.
+
+*On the token and the subprocess environment.* `@mastra/mcp` hands the child
+`{ ...getDefaultEnvironment(), ...env }` unconditionally — the `inheritDefaultEnv`
+option that older material describes does not exist in 1.15.0. That default is
+the MCP SDK's fixed OS whitelist (`PATH`, `TEMP`, `USERPROFILE`, `APPDATA`,
+`SYSTEMROOT`, … on Windows) and **no application secret is on it**: not this
+token, not `GOOGLE_GENERATIVE_AI_API_KEY`, not `DATABASE_URL`, neither JWT
+secret. So the subprocess receives the OS essentials plus exactly one variable
+chosen deliberately, read from validated configuration rather than from
+`process.env`.
+
+*On cost.* Mapbox has **no hard spending cap** and no way to set one. Four
+bounds compensate, three in code — a per-turn call budget, the chat rate limit,
+and Mastra's own five-step ceiling — and one outside it: the account carries no
+payment method, so exceeding the free tier (100 000 geocoding requests and
+50 000 map loads a month) suspends the service rather than billing for it. That
+is the only genuinely hard limit available, and it is the reason to keep billing
+off the account rather than an oversight.
+
+*On what the tools cost the prompt.* 29 tools are advertised, ~2 400 tokens of
+descriptions in total; the four-tool allowlist costs ~328 tokens per turn.
+Measured by `npm run verify:mapbox` on 2026-08-13, and re-runnable — it prints
+the table.
 
 ---
 

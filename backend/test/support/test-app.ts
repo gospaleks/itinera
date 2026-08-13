@@ -19,6 +19,11 @@ import { AppModule } from '../../src/app.module';
 import { applyRoutingConventions } from '../../src/app.setup';
 import { THROTTLERS, loadConfiguration } from '../../src/config';
 import { DRIZZLE, schema, type DrizzleDatabase } from '../../src/database';
+import {
+  MCP_TOOL_LOADER,
+  emptyMcpToolLoader,
+  type McpToolLoader,
+} from '../../src/mcp';
 import { UsersService } from '../../src/modules/users';
 import { createMockModel } from './mock-model';
 
@@ -78,6 +83,27 @@ export interface TestAppOptions {
    * stub-fetch.ts` builds the stub.
    */
   toolHttp?: ToolHttpDeps;
+
+  /**
+   * Replaces the MCP tool loader.
+   *
+   * **The override is applied whether or not this is set**, and that is the
+   * whole point — unlike every other option here, leaving it unset does not
+   * mean "use the real thing". The real thing spawns
+   * `npx -y @mapbox/mcp-server` as a subprocess and talks MCP to it, so an
+   * un-overridden loader would put a registry download and a live Mapbox
+   * connection in front of the first chat turn of every spec file. Worse, it
+   * would not even be *skippable* by leaving the token unset: `.env` carries
+   * `MAPBOX_ACCESS_TOKEN` and `npm test` loads the same file.
+   *
+   * So the default is a loader that contributes nothing, which is also the
+   * production degraded mode and therefore a state worth having most of the
+   * suite exercise. Pass one only for a spec that is *about* MCP tools; it
+   * should return plain `createTool` fakes, and they still run through the real
+   * wrapper — the budget, the deadline and the never-throw envelope are all on
+   * the path.
+   */
+  mcpTools?: McpToolLoader;
 }
 
 export interface TestApp {
@@ -112,11 +138,19 @@ export async function createTestApp(
     } satisfies ThrottlerModuleOptions);
   }
 
+  // Unconditional, unlike the block below. See `mcpTools` on the options: the
+  // un-overridden loader spawns a subprocess and talks to Mapbox, and no
+  // configuration switch turns that off in the test environment, because the
+  // test environment loads the same `.env` as development.
+  const loadMcpTools = options.mcpTools ?? emptyMcpToolLoader;
+  builder.overrideProvider(MCP_TOOL_LOADER).useValue(loadMcpTools);
+
   if (
     options.agentModel ||
     options.titleModel ||
     options.classifierModel ||
-    options.toolHttp
+    options.toolHttp ||
+    options.mcpTools
   ) {
     // `useFactory`, not `useValue`: the instance needs `UsersService` to read the
     // caller's travel profile, and only the container can supply it. A `useValue`
@@ -128,7 +162,12 @@ export async function createTestApp(
       factory: (users: UsersService) =>
         createMastra(
           loadConfiguration(),
-          { loadPreferences: (userId) => users.findPreferences(userId) },
+          {
+            loadPreferences: (userId) => users.findPreferences(userId),
+            // The same loader the provider override above installs, so the
+            // agent and the container cannot disagree about which tools exist.
+            loadMcpTools,
+          },
           {
             model: options.agentModel,
             // A throwaway mock rather than `options.agentModel`, so title traffic

@@ -211,6 +211,97 @@ export function createToolCallingMockModel(
   });
 }
 
+/**
+ * A model that calls a tool repeatedly across several steps, then answers.
+ *
+ * **What only this can prove.** The MCP call budget has to bound a whole
+ * conversational turn, and the first implementation bounded a model *step*
+ * instead — a closure inside the agent's dynamic `tools` field, on the reading
+ * that Mastra resolves that field once per `agent.stream()`. It does not; it
+ * resolves it per step, so each step got a fresh budget. Nothing about that is
+ * visible in types, in the stream, or in any single-tool-call test.
+ *
+ * `steps` is an array of steps, each an array of tool inputs, because both
+ * dimensions matter and they fail differently:
+ *
+ * - *Across steps* is the bug above. A per-step budget lets a loop run forever.
+ * - *Within a step* is parallel fan-out — Mastra allows several tool calls in
+ *   one step, and a per-tool budget would not bound those at all.
+ *
+ * Several steps of several calls each is also the only way to exceed a budget
+ * of six, because Mastra's own default `stopWhen` is `stepCountIs(5)`: a turn
+ * gets five steps, so purely sequential calls can never reach six.
+ */
+export function createRepeatingToolCallingMockModel(
+  toolName: string,
+  steps: string[][],
+  reply: string[],
+): MockLanguageModelV3 {
+  let call = 0;
+
+  const toolCallStep = (index: number): StreamPart[] => {
+    const inputs = steps[index] ?? [];
+
+    return [
+      { type: 'stream-start', warnings: [] },
+      ...inputs.flatMap((input, position): StreamPart[] => {
+        const id = `call-${index + 1}-${position + 1}`;
+
+        return [
+          { type: 'tool-input-start', id, toolName },
+          { type: 'tool-input-delta', id, delta: input },
+          { type: 'tool-input-end', id },
+          { type: 'tool-call', toolCallId: id, toolName, input },
+        ];
+      }),
+      {
+        type: 'finish',
+        finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
+        usage: FINISH_USAGE,
+      },
+    ];
+  };
+
+  const answer: StreamPart[] = [
+    { type: 'stream-start', warnings: [] },
+    { type: 'text-start', id: 'text-1' },
+    ...reply.map((delta) => ({
+      type: 'text-delta' as const,
+      id: 'text-1',
+      delta,
+    })),
+    { type: 'text-end', id: 'text-1' },
+    {
+      type: 'finish',
+      finishReason: { unified: 'stop', raw: 'stop' },
+      usage: FINISH_USAGE,
+    },
+  ];
+
+  return new MockLanguageModelV3({
+    provider: 'mock',
+    modelId: 'mock-repeating-tool-calling-model',
+    doStream: () => {
+      const index = call;
+      call += 1;
+
+      return Promise.resolve({
+        stream: simulateReadableStream({
+          chunkDelayInMs: 5,
+          chunks: index < steps.length ? toolCallStep(index) : answer,
+        }),
+      });
+    },
+    doGenerate: () =>
+      Promise.resolve({
+        content: [{ type: 'text', text: reply.join('') }],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: FINISH_USAGE,
+        warnings: [],
+      }),
+  });
+}
+
 /** Flattens a recorded call's prompt so a spec can assert on what was sent. */
 export function promptText(call: { prompt: unknown }): string {
   return JSON.stringify(call.prompt);

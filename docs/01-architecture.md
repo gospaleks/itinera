@@ -255,6 +255,17 @@ is no HTTP request at all.
   than aspirational: `AgentModule` imports `UsersModule`, and `mastraProvider`
   injects `UsersService` to give the agent the profile loader it renders into
   the system prompt.
+- **`McpModule` owns the connections to third-party MCP servers**, and exports a
+  loader function rather than the client. That shape is the boundary: nothing in
+  `AgentModule` knows a transport exists, so the e2e suite substitutes the loader
+  without constructing an `MCPClient` — which matters more than it sounds,
+  because `MCPClient`'s constructor throws when two instances share a
+  configuration and `createTestApp` builds a dozen applications. The module owns
+  a lifecycle too, and it is not optional: `@mastra/mcp` installs
+  `SIGTERM`/`SIGHUP` handlers on first connect, so `onApplicationShutdown`
+  disconnects before `AgentModule` flushes observability. NestJS runs those
+  hooks children-first, and `AgentModule` imports this one, so the order follows
+  from the import.
 - **`agent/tools/` is the backend's only outbound HTTP**, added in stage 5. It
   calls two keyless third-party services (Open-Meteo, Frankfurter) and no
   internal one; a tool that needs application data goes through the owning
@@ -311,9 +322,15 @@ ChatService.run(context, message, threadId?)
    → ScopeClassifierProcessor.processInput()                                  src/agent/guardrails/
         → lite model on the last 3 messages → "<verdict> <language>"
         → out_of_scope? abort() → TripWire, and the main model never runs
+   → tools resolved per model step                                            src/agent/agents/
+        → createTravelTools(...)                                              native, constructed
+        → McpService.listTravelTools()                                        memoised; lazy connect
+        → wrapMcpTools(...)                                                    src/agent/tools/mcp-tools.ts
+             budget keyed on the RequestContext, so it spans the whole turn
    → instructions resolved per request from requestContext                    src/agent/agents/
         → UsersService.findPreferences(resourceId)                            the same id, no second source
-        → withTravelProfile(INSTRUCTIONS, preferences)                        src/agent/context/
+        → withToolGuidance(INSTRUCTIONS, mcpToolIds)                          src/agent/context/
+        → withTravelProfile(..., preferences)                                 src/agent/context/
    → MastraModelOutput
    → toAISdkStream(output, { from: 'agent', version: 'v6' })                 UI message chunks
    → withFixedRefusal(stream)                                                 src/agent/guardrails/
@@ -342,6 +359,27 @@ that no longer exists, so the race stops having a bad outcome instead of merely
 becoming less likely. The model and instructions stay declared on the agent's
 memory config, so there is still exactly one place that says which model names a
 thread.
+
+**Tools that arrive over MCP are wrapped before the model ever sees them.**
+`src/mcp/` owns *reaching* a server — the client, the stdio configuration, the
+lazy connect, the allowlist — and exports exactly one thing to the rest of the
+application: a loader function. `src/agent/tools/mcp-tools.ts` owns *how such a
+tool behaves inside a turn*, and it exists because a third-party tool was not
+written under this project's rules. Three of them matter:
+
+- **It must never throw.** `@mastra/mcp`'s own `onToolError: 'return'` is set
+  and does not suffice — it inspects a result that came back, while the call
+  itself still rejects on transport failure, timeout and abort. A throw here
+  truncates the reply, for the same `headersSent` reason as everything else in
+  this section.
+- **It must be bounded.** Mapbox has no upstream spending cap, so the number of
+  calls one turn may make is enforced here. The counter is keyed on the turn's
+  `RequestContext` rather than held in a closure, because the agent's `tools`
+  field is resolved once per *model step* — a closure bounds a step, which for
+  a looping agent bounds nothing.
+- **It must be able to be absent.** No Mapbox token means no server, no tools,
+  and a system prompt that stops claiming the capability. That is the state the
+  whole test suite runs in.
 
 **Why the refusal is written at the very end of that chain and not where it is
 decided.** An input processor cannot emit into the stream: Mastra passes it no
