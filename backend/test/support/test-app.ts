@@ -21,8 +21,10 @@ import { THROTTLERS, loadConfiguration } from '../../src/config';
 import { DRIZZLE, schema, type DrizzleDatabase } from '../../src/database';
 import {
   MCP_TOOL_LOADER,
+  createUserProfileSource,
   emptyMcpToolLoader,
   type McpToolLoader,
+  type TravelProfileSource,
 } from '../../src/mcp';
 import { UsersService } from '../../src/modules/users';
 import { createMockModel } from './mock-model';
@@ -104,6 +106,21 @@ export interface TestAppOptions {
    * the path.
    */
   mcpTools?: McpToolLoader;
+
+  /**
+   * Replaces where `get_traveler_profile` reads from.
+   *
+   * The opposite default to `mcpTools`: leaving it unset uses the **real**
+   * source, built from the container's `UsersService`. That is deliberate —
+   * unlike Mapbox, this source is the application's own database, which every
+   * e2e already talks to, and the assertions worth making about the tool are
+   * precisely that it reads the signed-in caller's row and nobody else's.
+   *
+   * Pass a fake only for a spec about the tool's behaviour when the source
+   * misbehaves; the demo source (`createDemoProfileSource`) is the stdio entry
+   * point's, not the suite's.
+   */
+  profileSource?: TravelProfileSource;
 }
 
 export interface TestApp {
@@ -150,7 +167,8 @@ export async function createTestApp(
     options.titleModel ||
     options.classifierModel ||
     options.toolHttp ||
-    options.mcpTools
+    options.mcpTools ||
+    options.profileSource
   ) {
     // `useFactory`, not `useValue`: the instance needs `UsersService` to read the
     // caller's travel profile, and only the container can supply it. A `useValue`
@@ -167,6 +185,9 @@ export async function createTestApp(
             // The same loader the provider override above installs, so the
             // agent and the container cannot disagree about which tools exist.
             loadMcpTools,
+            // The real source by default — see `profileSource` on the options.
+            profileSource:
+              options.profileSource ?? createUserProfileSource(users),
           },
           {
             model: options.agentModel,

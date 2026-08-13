@@ -23,3 +23,6 @@ export {
   type McpToolLoader,
   type McpToolSet,
 } from './mcp.types';
+// The server this project owns. `createTravelProfileServer` is deliberately not
+// among these — see the note in `travel-profile/index.ts`.
+export * from './travel-profile';

@@ -1,3 +1,4 @@
+import { GET_TRAVELER_PROFILE_TOOL_ID } from '../../mcp/travel-profile/travel-profile.constants';
 import {
   CONVERT_CURRENCY_TOOL_ID,
   GET_WEATHER_FORECAST_TOOL_ID,
@@ -30,11 +31,28 @@ import {
  * drift apart.
  */
 
-/** The native tools, always present — they are constructed, not discovered. */
+/**
+ * The tools that are always present — they are constructed, not discovered.
+ *
+ * `get_traveler_profile` is one of them despite arriving from `src/mcp`: it is
+ * built from a data source this application owns, not fetched from a server that
+ * might be down, so unlike the map tools its presence is not in question.
+ *
+ * **Its instruction is narrow on purpose.** The whole saved profile is already
+ * rendered into this prompt by `renderTravelProfile`, so an agent told simply
+ * that it "can read the profile" would spend a tool call re-reading what it has
+ * just been given. The two cases where the tool is the only correct answer are
+ * a user asking what is actually stored, and — from stage 3 — re-reading after a
+ * change made during the conversation.
+ */
 const NATIVE_GUIDANCE = [
   `Use ${GET_WEATHER_FORECAST_TOOL_ID} when the weather bears on a plan — what`,
   'to pack, whether a day outdoors will work.',
   `Use ${CONVERT_CURRENCY_TOOL_ID} for budgets and price comparisons.`,
+  `Use ${GET_TRAVELER_PROFILE_TOOL_ID} only when the user asks what you have`,
+  'saved about them, or to check the profile again after it has changed. Any',
+  'traveller profile section below is already the whole of it, so do not call',
+  'the tool to read what you have been given.',
 ].join('\n');
 
 /**
@@ -71,6 +89,12 @@ function liveDataSentence(hasMaps: boolean): string {
  * (`mapbox_directions_tool`, …). Only their presence is read, not their names —
  * a partial Mapbox outage that leaves two of four tools should not produce a
  * prompt that enumerates which two survived.
+ *
+ * **It stays a Mapbox-only list even though stage 2 added a tool from
+ * `src/mcp`.** `get_traveler_profile` is not discovered through `McpToolLoader`;
+ * it is constructed from a source this application owns and handed to the agent
+ * directly. So it never appears here, `hasMaps` keeps meaning what it says, and
+ * this signature did not have to grow a capability object to stay honest.
  */
 export function renderToolGuidance(mcpToolIds: readonly string[]): string {
   const hasMaps = mcpToolIds.length > 0;

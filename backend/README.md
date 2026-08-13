@@ -43,6 +43,8 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 | `npm run mail:preview -- you@example.com` | Render every email template into Mailpit |
 | `npm run eval:scope` | Score the scope classifier against the labelled set |
 | `npm run verify:mapbox` | Spawn the real Mapbox MCP server and exercise it |
+| `npm run mcp:travel-profile` | Run this project's own MCP server over stdio |
+| `npm run verify:mcp-server` | Prove that server standards-compliant with MCP Inspector |
 | `npm run openapi:export` | Rebuild and write `openapi.json` |
 | `npm run postman:export` | Regenerate the Postman collection from `openapi.json` |
 
@@ -59,6 +61,50 @@ starts normally, and the agent's system prompt stops claiming it can read maps �
 that degraded mode is the one the entire test suite runs in. Leave billing off
 the Mapbox account: there is no spending cap upstream, so an account with no
 payment method is the only hard limit that exists.
+
+## The MCP server this project exposes
+
+`travel-profile` is the server Itinera publishes rather than consumes, and it
+carries all three MCP primitives: two tools (`get_traveler_profile`,
+`update_preferences`), two resources (`traveler://profile`,
+`traveler://preferences/schema`) and two prompts (`plan_trip`,
+`refine_itinerary`).
+
+`npm run verify:mcp-server` is the proof. It drives the server through MCP
+Inspector — a client that knows nothing about this project — over every one of
+those, and fails if what the server advertises has drifted from the constants the
+codebase imports. The Inspector is pinned to the `v1-latest` line (`1.0.1`)
+because it speaks the same specification revision, `2025-11-25`, that the server
+does. It is fetched by `npx`, so it never enters the lockfile — and it must not,
+since the 2.x line would drag in the v2 SDK packages that `mcp-sdk-boundary.spec.ts`
+forbids.
+
+To poke at it by hand, or to see the elicitation form that
+`update_preferences` raises when a client supports it:
+
+```bash
+npm run build
+npx @modelcontextprotocol/inspector@1.0.1 node dist/scripts/travel-profile-stdio.js
+```
+
+Open the URL it prints **including the `?MCP_PROXY_AUTH_TOKEN=…`** — plain
+`localhost:6274` loads the UI but cannot reach the proxy — then press *Connect*.
+Run it from `backend/`, since the argument path is relative.
+
+Calling `update_preferences` there raises a confirmation form with a checkbox;
+declining it writes nothing. The **CLI** takes the other path, because it
+advertises no elicitation capability, and writes without asking — the same
+degrade the Mapbox server performs against this project's own client. Neither is
+a fallback for the other: a half-supported elicitation must never become a hang.
+
+**Over stdio it serves a demo profile, never a real user's.** That is not a
+limitation to be fixed later: a stdio connection carries no per-request identity,
+so there is no honest way for that process to know whose profile to read. The
+agent reads the signed-in caller's own row through the *same tools*, bound to a
+different data source, with the user id coming from the verified JWT and never
+from the model. `docs/adr/0003-stdio-first-custom-mcp-server.md` is the full
+argument; the short version is that the stdio process has no import path to
+`UsersService` at all, and a test walks the import graph to keep it that way.
 
 `eval:scope` is the one script here that calls a **real** language model. It runs
 30 labelled queries through `AGENT_MODEL_LITE` and reports accuracy, the two

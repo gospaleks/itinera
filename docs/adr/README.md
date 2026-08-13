@@ -98,3 +98,4 @@ operational.
 |---|---|---|
 | [0001](0001-no-database-lookup-when-verifying-an-access-token.md) | Verify an access token from its signature alone, without a database lookup | Accepted |
 | [0002](0002-first-party-agent-http-surface.md) | Build the agent HTTP surface as first-party controllers, not `@mastra/nestjs` | Accepted |
+| [0003](0003-stdio-first-custom-mcp-server.md) | Expose the custom MCP server over stdio against demo data, and give the agent its tools in-process | Accepted |

@@ -192,8 +192,20 @@ backend/
 │  │  │  ├─ progress.ts           #     transient data-agent-step chunks
 │  │  │  └─ *.tool.ts             #     get_weather_forecast, convert_currency
 │  │  └─ dto/
-│  └─ mcp/                        # phase 3+ — own MCP servers
-│     └─ travel-profile/
+│  └─ mcp/                        # MCP: clients out, and one server of our own
+│     ├─ mcp.constants.ts         #   server names, allowlist, budgets, timeouts
+│     ├─ mcp.config.ts            #   server definitions (pure, testable)
+│     ├─ mcp.service.ts           #   the MCPClient, lazily connected
+│     ├─ mcp.module.ts            #   exports MCP_TOOL_LOADER, owns shutdown
+│     └─ travel-profile/          #   the server this project exposes
+│        ├─ travel-profile.constants.ts  # tool ids, resource URIs, prompt names
+│        ├─ travel-profile.types.ts      # TravelProfileSource — the data seam
+│        ├─ travel-profile.source.ts     # the real binding (UsersService)
+│        ├─ travel-profile.demo.ts       # the demo binding (stdio only)
+│        ├─ profile.tools.ts             # get_traveler_profile, update_preferences
+│        ├─ profile.resources.ts         # traveler://profile, …/preferences/schema
+│        ├─ profile.prompts.ts           # plan_trip, refine_itinerary
+│        └─ travel-profile.server.ts     # MCPServer — not in the barrel
 │
 ├─ test/                          # e2e specs
 ├─ drizzle.config.ts
@@ -266,6 +278,18 @@ is no HTTP request at all.
   disconnects before `AgentModule` flushes observability. NestJS runs those
   hooks children-first, and `AgentModule` imports this one, so the order follows
   from the import.
+- **`mcp/travel-profile/` is the server this project *exposes*, and it owns no
+  table either.** It reads and writes the travel profile through a
+  `TravelProfileSource` — a two-method interface — which is bound to
+  `UsersService` for the agent and to an in-memory demo document for the stdio
+  entry point. The split is the security boundary rather than a convenience: an
+  MCP request over stdio carries no identity at all, so the stdio process is
+  given no import path to `UsersService`, to Drizzle or to `pg`, and a spec walks
+  the import closure to keep that true for code not yet written. The reasoning
+  and the rejected alternatives are [ADR-0003](adr/0003-stdio-first-custom-mcp-server.md).
+  The server is deliberately **not** registered on the Mastra instance: that
+  attaches no transport and mounts no route, and the agent gets its tools from
+  `Agent({ tools })` regardless.
 - **`agent/tools/` is the backend's only outbound HTTP**, added in stage 5. It
   calls two keyless third-party services (Open-Meteo, Frankfurter) and no
   internal one; a tool that needs application data goes through the owning
@@ -296,14 +320,25 @@ Authorization: Bearer …
    → @CurrentUser() in AgentController
    → createAgentRequestContext(user)            src/agent/request-context.ts
    → RequestContext { MASTRA_RESOURCE_ID_KEY }
-   → AgentService → Mastra                      and, from phase 3, tool execute()
+   → AgentService → Mastra
+   → get_traveler_profile's execute()           reads the key back; takes no input at all
 ```
 
 `createAgentRequestContext` accepts a `RequestUser` and nothing else. There is
 no parameter for a request, a body or a `resourceId`, so a client-supplied
-identity is not filtered out — it has nowhere to enter. Everything downstream,
-including the MCP tools of phase 3, reads the caller from the context rather
-than from its own arguments, which keeps the trust boundary in one function.
+identity is not filtered out — it has nowhere to enter. Everything downstream
+reads the caller from the context rather than from its own arguments, which
+keeps the trust boundary in one function.
+
+The last line of that path arrived with the travel-profile server, and it is the
+first tool that reads *one specific user's* row. Two things make hard rule 4
+structural there rather than asserted. `get_traveler_profile` declares an
+**empty input schema**, so there is no argument through which a model could name
+a user; `update_preferences` reuses the same closed `strictObject` patch schema
+`PATCH /users/me/preferences` validates against, which rejects an unknown key
+rather than stripping it. And when the key is absent — which is every MCP request,
+since `@mastra/mcp` builds a fresh `RequestContext` from the transport — the
+source answers `null` and the tool declines, instead of falling back to anything.
 
 The personalisation of the prompt hangs off the same key. `MASTRA_RESOURCE_ID_KEY`
 is what the agent's `instructions` function reads to load a travel profile, so the

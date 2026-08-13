@@ -4,6 +4,9 @@ import { MASTRA_RESOURCE_ID_KEY } from '@mastra/core/request-context';
 import { Memory } from '@mastra/memory';
 
 import type { McpToolLoader } from '../../mcp/mcp.types';
+import { GET_TRAVELER_PROFILE_TOOL_ID } from '../../mcp/travel-profile/travel-profile.constants';
+import { createTravelProfileTools } from '../../mcp/travel-profile/profile.tools';
+import type { TravelProfileSource } from '../../mcp/travel-profile/travel-profile.types';
 import {
   withTravelProfile,
   type TravelProfileLoader,
@@ -185,6 +188,17 @@ export interface TravelAgentDeps {
    * just be gone. Requiring it makes that a compile error at both call sites.
    */
   loadMcpTools: McpToolLoader;
+  /**
+   * Where `get_traveler_profile` reads from.
+   *
+   * **Required, and a source rather than a tool**, which is the whole point:
+   * the same tool definition serves the agent and this project's stdio MCP
+   * server, and what differs between them is only this object. Production binds
+   * it to `UsersService`; the stdio entry point binds it to a demo document in a
+   * process that has no import path to the database at all
+   * (`mcp/travel-profile/travel-profile.types.ts`).
+   */
+  profileSource: TravelProfileSource;
   /** The native tools' transport. Empty in production. */
   toolHttp?: ToolHttpDeps;
 }
@@ -209,7 +223,16 @@ export function createTravelAgent(
   models: TravelAgentModels,
   deps: TravelAgentDeps,
 ): Agent {
-  const { loadPreferences, loadMcpTools, toolHttp = {} } = deps;
+  const { loadPreferences, loadMcpTools, profileSource, toolHttp = {} } = deps;
+
+  // Built once, outside the `tools` function below, because that function runs
+  // once per model *step* (CLAUDE.md §4.6.10) and this factory builds both
+  // profile tools to hand over only one. The write tool is deliberately dropped:
+  // it is exposed on the MCP server, but giving it to the agent before stage 3
+  // can surface an approval request and resume the run would suspend a turn with
+  // no way for the user to answer it.
+  const { [GET_TRAVELER_PROFILE_TOOL_ID]: getTravelerProfile } =
+    createTravelProfileTools(profileSource);
 
   return new Agent({
     id: TRAVEL_AGENT_ID,
@@ -297,6 +320,11 @@ export function createTravelAgent(
      */
     tools: async () => ({
       ...createTravelTools(toolHttp),
+      // Not wrapped by `wrapMcpTools`, and that is correct rather than an
+      // oversight: the wrapper exists for tools reached over a transport that
+      // can hang, fail or bill us. This one is an in-process call into
+      // `UsersService`, on the same connection pool as every HTTP route.
+      [GET_TRAVELER_PROFILE_TOOL_ID]: getTravelerProfile,
       ...wrapMcpTools(await loadMcpTools()),
     }),
     memory: new Memory({

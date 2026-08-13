@@ -8,6 +8,11 @@ import { z } from 'zod';
 import type { McpToolLoader } from '../../mcp/mcp.types';
 import type { TravelProfileLoader } from '../context/profile-injection';
 
+import {
+  GET_TRAVELER_PROFILE_TOOL_ID,
+  UPDATE_PREFERENCES_TOOL_ID,
+  createDemoProfileSource,
+} from '../../mcp/travel-profile';
 import { emptyPreferences, type TravelPreferences } from '../../modules/users';
 import { TRAVEL_AGENT_ID, createTravelAgent } from '../agents/travel.agent';
 import { SCOPE_CLASSIFIER_ID } from '../guardrails';
@@ -67,15 +72,24 @@ const someMcpTools: McpToolLoader = () =>
     Object.fromEntries(MAPBOX_KEYS.map((key) => [key, fakeMapboxTool(key)])),
   );
 
+/**
+ * The demo source, because this file asserts the agent's *shape* and never runs
+ * a tool. Production binds `profileSource` to `UsersService`; a spec that wanted
+ * to prove that binding would need a database, which is `test/`'s job.
+ */
+const profileSource = createDemoProfileSource();
+
 const agentWith = (
   loadPreferences: TravelProfileLoader,
   loadMcpTools: McpToolLoader = noMcpTools,
-) => createTravelAgent(MODELS, { loadPreferences, loadMcpTools });
+) =>
+  createTravelAgent(MODELS, { loadPreferences, loadMcpTools, profileSource });
 
 describe('travel agent', () => {
   const agent = createTravelAgent(MODELS, {
     loadPreferences: () => Promise.resolve(emptyPreferences()),
     loadMcpTools: noMcpTools,
+    profileSource,
   });
 
   it('is registered under the id the chat service resolves', () => {
@@ -96,7 +110,7 @@ describe('travel agent', () => {
     expect(memory?.getMergedThreadConfig().lastMessages).toBe(10);
   });
 
-  it('carries both native tools, keyed by their own ids', async () => {
+  it('carries the always-present tools, keyed by their own ids', async () => {
     const tools = await agent.listTools();
 
     // Keyed by id rather than by variable name, and that is the assertion.
@@ -104,16 +118,33 @@ describe('travel agent', () => {
     // transcript from the *record key*, so a key of `weatherTool` would put one
     // name on the wire while the tool's id said another, and every client and
     // trace would have to know both.
-    expect(Object.keys(tools).sort()).toEqual([
-      CONVERT_CURRENCY_TOOL_ID,
-      GET_WEATHER_FORECAST_TOOL_ID,
-    ]);
+    expect(Object.keys(tools).sort()).toEqual(
+      [
+        CONVERT_CURRENCY_TOOL_ID,
+        GET_WEATHER_FORECAST_TOOL_ID,
+        GET_TRAVELER_PROFILE_TOOL_ID,
+      ].sort(),
+    );
+  });
+
+  it('withholds the profile write tool until stage 3 can gate it', async () => {
+    // `update_preferences` exists and is exposed on the travel-profile MCP
+    // server; what it must not have yet is a path through the *agent*.
+    // `requireApproval` pauses a run and emits a `tool-call-approval` chunk, and
+    // `chat.controller.ts` cannot surface or resume one until stage 3 — so
+    // handing the model this tool now would suspend a turn with no way for the
+    // user to answer it. When stage 3 lands, this assertion inverts, which is
+    // the point of writing it.
+    const tools = await agent.listTools();
+
+    expect(Object.keys(tools)).not.toContain(UPDATE_PREFERENCES_TOOL_ID);
   });
 
   it('adds the MCP tools under the keys the server namespaced them with', async () => {
     const withMaps = createTravelAgent(MODELS, {
       loadPreferences: () => Promise.resolve(emptyPreferences()),
       loadMcpTools: someMcpTools,
+      profileSource,
     });
 
     const tools = await withMaps.listTools();
@@ -125,6 +156,7 @@ describe('travel agent', () => {
       [
         CONVERT_CURRENCY_TOOL_ID,
         GET_WEATHER_FORECAST_TOOL_ID,
+        GET_TRAVELER_PROFILE_TOOL_ID,
         ...MAPBOX_KEYS,
       ].sort(),
     );
@@ -147,6 +179,7 @@ describe('travel agent', () => {
 
     expect(instructions).toContain(GET_WEATHER_FORECAST_TOOL_ID);
     expect(instructions).toContain(CONVERT_CURRENCY_TOOL_ID);
+    expect(instructions).toContain(GET_TRAVELER_PROFILE_TOOL_ID);
   });
 
   it('names threads with the lite model, from the top-level option', async () => {
@@ -231,6 +264,7 @@ describe('travel agent', () => {
       prompt = await createTravelAgent(MODELS, {
         loadPreferences: () => Promise.resolve(emptyPreferences()),
         loadMcpTools: someMcpTools,
+        profileSource,
       }).getInstructions({ requestContext: new RequestContext() });
     });
 

@@ -144,6 +144,14 @@ const FINISH_USAGE = {
  * prompt and writes the reply. A mock that returned the tool call both times
  * would loop until Mastra's step limit.
  *
+ * **It decides from the prompt, not from a call counter**, and the difference
+ * only shows up in a spec that drives more than one turn. A counter makes the
+ * mock call the tool on the first turn and never again, so a second turn — a
+ * second user, a follow-up question — silently gets a text-only answer and the
+ * assertion fails somewhere that looks unrelated. Reading the prompt is also
+ * what a real model does: it calls the tool when it has no result yet, and
+ * answers when it has one.
+ *
  * `input` is a JSON string because that is the wire format — the provider
  * contract streams tool arguments as text deltas, not as an object.
  */
@@ -152,8 +160,6 @@ export function createToolCallingMockModel(
   input: string,
   reply: string[],
 ): MockLanguageModelV3 {
-  let call = 0;
-
   const toolCall: StreamPart[] = [
     { type: 'stream-start', warnings: [] },
     { type: 'tool-input-start', id: 'call-1', toolName },
@@ -191,13 +197,17 @@ export function createToolCallingMockModel(
   return new MockLanguageModelV3({
     provider: 'mock',
     modelId: 'mock-tool-calling-model',
-    doStream: () => {
-      call += 1;
+    doStream: ({ prompt }) => {
+      // The second round-trip of a turn carries the tool's result back in the
+      // prompt, as a `tool-result` part. Its presence is what says "you already
+      // called the tool", and it is scoped to the turn rather than to the
+      // lifetime of the mock.
+      const answered = JSON.stringify(prompt).includes('"tool-result"');
 
       return Promise.resolve({
         stream: simulateReadableStream({
           chunkDelayInMs: 5,
-          chunks: call === 1 ? toolCall : answer,
+          chunks: answered ? answer : toolCall,
         }),
       });
     },

@@ -4,7 +4,12 @@ import { type Provider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { loadConfiguration, type AppConfiguration } from '../config';
-import { MCP_TOOL_LOADER, type McpToolLoader } from '../mcp';
+import {
+  MCP_TOOL_LOADER,
+  createUserProfileSource,
+  type McpToolLoader,
+  type TravelProfileSource,
+} from '../mcp';
 import { UsersService } from '../modules/users';
 import {
   TRAVEL_AGENT_ID,
@@ -82,6 +87,15 @@ export interface MastraDependencies {
    * fail loudly, it produces an agent that has silently lost a capability.
    */
   loadMcpTools: McpToolLoader;
+  /**
+   * Where the agent's `get_traveler_profile` tool reads from.
+   *
+   * Required for the third time and for the third identical reason: an optional
+   * data source is one a call site can forget, and forgetting this one produces
+   * an agent whose profile tool answers "no signed-in traveller" for everybody,
+   * which looks like a bug in authentication rather than a missing argument.
+   */
+  profileSource: TravelProfileSource;
 }
 
 /**
@@ -131,6 +145,7 @@ export function createMastra(
         {
           loadPreferences: deps.loadPreferences,
           loadMcpTools: deps.loadMcpTools,
+          profileSource: deps.profileSource,
           toolHttp: overrides.toolHttp,
         },
       ),
@@ -159,5 +174,10 @@ export const mastraProvider: Provider = {
       // token's window plans without a profile rather than failing.
       loadPreferences: (userId) => users.findPreferences(userId),
       loadMcpTools,
+      // The same service again, behind the interface the travel-profile MCP
+      // server's tools are written against. Two readers of one table rather than
+      // two copies of one query: the prompt injection needs the profile every
+      // turn, the tool needs it only when the model asks.
+      profileSource: createUserProfileSource(users),
     }),
 };

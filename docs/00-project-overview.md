@@ -89,6 +89,32 @@ Two consequences follow, and they shape every decision in this repository:
 - **Social features.** No sharing, following, or collaborative editing.
 - **GitHub / social login.** Deferred; email and password only for now.
 
+> **Under consideration, not planned work: a hosted deployment for the defence.**
+> Showing the system to the committee from a public URL rather than from a laptop
+> would be worth having. The shape being considered is the React frontend on
+> Vercel or Netlify and the backend on **Azure**, where student credits are
+> available and a NestJS application has already been deployed successfully.
+>
+> One technical blocker is already known and is recorded here so it is not
+> rediscovered under time pressure. `buildMapboxServer` spawns the Mapbox MCP
+> server with `npx -y @mapbox/mcp-server@0.14.0`, which means a production
+> container **downloads the package from the npm registry on the first chat
+> turn**. That needs egress to the registry, a writable npx cache, and minutes of
+> cold-start latency — none of which a hardened container image can be assumed to
+> have. The fix is to install the package as a real dependency and spawn
+> `node node_modules/@mapbox/mcp-server/dist/esm/index.js` instead; it also
+> removes the orphaned-grandchild problem (`CLAUDE.md` §4.6.12). Verified safe for
+> hard rule 5 — `@mapbox/mcp-server@0.14.0` declares
+> `@modelcontextprotocol/sdk@^1.29.0`, which deduplicates onto the pinned
+> `1.30.0`. The cost is its transitive tree (`@opentelemetry/auto-instrumentations-node`,
+> `@turf/turf`) entering the lockfile, and adding it requires approval under hard
+> rule 1.
+>
+> Serverless hosting (AWS Lambda, Azure Functions) is **not** viable and is not
+> being considered: `POST /agent/chat` streams into the Express `Response`,
+> `AgentModule` owns a shutdown ordering contract, and an MCP subprocess would be
+> respawned on every invocation.
+
 ---
 
 ## 4. System capabilities by area
@@ -110,12 +136,21 @@ A streaming chat interface backed by an agent that reasons in multiple steps,
 calls tools, reports progress, can be interrupted, requests approval for
 sensitive operations, and remembers conversation threads per user.
 
-### 4.3 Travel profile *(later phase, exposed over MCP)*
+### 4.3 Travel profile *(exposed over MCP since phase 3)*
 
 Everything the system knows about a user: preferences and constraints, budget
 profile, saved places, past trips with ratings, and semantic search over free-text
 travel history. Exposed through a project-owned MCP server as tools, resources,
 and prompts.
+
+The preferences half is built and is exposed by the `travel-profile` MCP server —
+two tools, two resources, two prompts. Saved places, past trips and semantic
+search are later phases. One boundary is worth knowing before reading that
+server's code: over stdio it serves a **demo** profile and never a real user's,
+because a stdio connection carries no per-request identity. The agent reads the
+signed-in caller's own row through the same tools, bound to a different data
+source. [`docs/adr/0003`](adr/0003-stdio-first-custom-mcp-server.md) is the
+argument.
 
 ### 4.4 Travel supply *(later phase, exposed over MCP)*
 

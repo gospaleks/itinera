@@ -20,6 +20,8 @@
     "eval:scope": "nest build && node dist/scripts/eval-scope-classifier.js",
     "mail:preview": "nest build && node dist/scripts/send-preview-emails.js",
     "verify:mapbox": "nest build && node dist/scripts/verify-mapbox.js",
+    "verify:mcp-server": "nest build && node dist/scripts/verify-mcp-server.js",
+    "mcp:travel-profile": "nest build && node dist/scripts/travel-profile-stdio.js",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",

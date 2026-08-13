@@ -105,10 +105,12 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 3 of 6 — *MCP integration* — is **in progress**, on
   [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
-  Stages 0 and 1 are complete — the agent consumes its first external MCP
-  server (Mapbox, over stdio), which is half the phase MVP. Stage 2 (the custom
-  `travel-profile-mcp` server) is next. Phase 2 is complete (phases are defined
-  in [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
+  Stages 0, 1 and 2 are complete: the agent consumes an external MCP server
+  (Mapbox, over stdio) **and** this project exposes one of its own
+  (`travel-profile`, all three primitives, Inspector-proven), which together are
+  the phase MVP. Stage 3 (the approval-gated `update_preferences` write path) is
+  next. Phase 2 is complete (phases are defined in
+  [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
 - **Completed plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md),
@@ -854,7 +856,7 @@ Facts stage 7 settled:
 |---|---|---|
 | 0 | Cleanup pass + MCP dependencies | **complete** |
 | 1 | MCP client foundation + Mapbox integration | **complete** |
-| 2 | Custom `travel-profile-mcp` server (tools + resources + prompts) | not started |
+| 2 | Custom `travel-profile-mcp` server (tools + resources + prompts) | **complete** |
 | 3 | Approval-gated `update_preferences` write path (HITL) | not started |
 | 4 | Frankfurter MCP twin: native-vs-MCP measurement | not started |
 | 5 | `trips` table + `TripsModule` | not started |
@@ -1029,6 +1031,118 @@ Facts stage 1 settled:
     disconnects on shutdown, which is the mitigation; confirming the ordering
     needs a POSIX host.
 
+Facts stage 2 settled:
+
+20. **The stdio path cannot serve real user data, and that is a property of the
+    module graph rather than a check.** An MCP request never carries identity:
+    `@mastra/mcp` builds a **fresh** `RequestContext` from the transport's
+    `extra` for every call (`dist/index.js:36511`), so
+    `MASTRA_RESOURCE_ID_KEY` is structurally unreachable there, and hard rule 4
+    forbids taking a user id from input instead. So the tool *definitions* are
+    written once and parameterised by a `TravelProfileSource`: the agent gets
+    `createUserProfileSource(users)`, the stdio entry point gets
+    `createDemoProfileSource()`, and the two live in **separate files** so the
+    stdio process has no import path to `UsersService`, Drizzle or `pg`.
+    `__tests__/stdio-entrypoint.spec.ts` walks that closure statically —
+    skipping `import type`, which TypeScript elides, or it would fail over
+    `user.dto.ts` naming `users.repository` as a type. Confirmed independently
+    against the compiled `require` graph. Reasoning and rejected alternatives in
+    [`docs/adr/0003`](docs/adr/0003-stdio-first-custom-mcp-server.md).
+21. **`requireApproval` is an agent-runtime concept and the MCP `tools/call`
+    path never reads it.** The handler validates arguments
+    (`@mastra/mcp/dist/index.js:35169`) and calls `execute` (`:35256`); the
+    field appears nowhere. So a write tool exposed over MCP is ungated by
+    construction, which is the second half of why stdio gets the demo document
+    — and why `update_preferences` is on the MCP server but **withheld from the
+    agent's toolset** until stage 3 can surface and resume an approval. A spec
+    asserts its absence, so switching it on is a visible change.
+22. **The server is not registered on the Mastra instance.** `new Mastra({
+    mcpServers })` only stores the object (`mastra-Qdk2LI3v.js:845`) — no
+    transport, and no route is possible since ADR-0002 removed `MastraModule`.
+    The plan's stated purpose for registering it ("so the agent consumes its
+    tools with `requestContext`") is a misreading: `Agent({ tools })` is what
+    gives the agent tools. Registering the real-data server would place an
+    ungated write tool in the runtime with no consumer. It becomes meaningful at
+    stage 7.
+23. **`new MCPServer({ id })` throws in CommonJS, and this backend is
+    CommonJS.** `MCPServerBase` slugifies a supplied id
+    (`@mastra/core/dist/mcp/index.cjs:121`) through
+    `__toESM(require('@sindresorhus/slugify'), 1)`; the package is ESM-only, so
+    `require()` already returns an `__esModule`-flagged namespace and the second
+    wrap moves the function to `.default.default`. The call is
+    `(0, slugify.default)(config.id)` → `TypeError`. Omit `id` and call the
+    public `server.setId(…)` afterwards, which assigns directly.
+24. **stdout is the protocol in a stdio server**, so the entry point redirects
+    `console.log`/`info`/`debug` onto `console.error` before anything else runs.
+    Not hypothetical: Mastra's `ConsoleLogger.info` *is* `console.info`
+    (`logger-B_aQzjbm.js:154`) and `startStdio()` logs through it after
+    connecting. Redirecting the three covers every library at once. It is also
+    why the entry point boots no NestJS container — pino writes to stdout.
+25. **A resource template is unreadable unless `listResources` enumerates it.**
+    `resources/read` re-calls `listResources` and rejects an unlisted URI with
+    `InvalidParams` *before* `getResourceContent` runs
+    (`dist/index.js:35366-35372`). So `traveler://trips/{id}` is **not**
+    advertised until stage 5 has rows to enumerate — an advertised capability
+    that always fails is worse than an absent one. The two resources that do
+    exist are `traveler://profile` and `traveler://preferences/schema`; the
+    plan's `traveler://preferences` would have duplicated the first, since
+    `travel_profiles` has held only the preferences document since migration
+    0002.
+26. **Prompts carry no `version`.** `MastraPrompt.version` is deprecated in
+    1.15.0 and never travels over the wire (`dist/server/types.d.ts:47-55`).
+    A second version of a prompt gets a second name.
+27. **Every caller validates a tool's input before `execute`, including the
+    normalisation.** Mastra's `Tool.execute` wrapper answers
+    `{ error: true, message }` without calling the body; `tools/call` and
+    `executeTool()` do the same. All three honour the `.refine()` that rejects
+    an empty patch and the `strictObject` that rejects `userId`, and the value
+    handed over is the *parsed* one — `currency: 'rsd'` arrives as `'RSD'`. A
+    re-parse inside `execute` was written first and removed: it could not fail.
+    What is **not** free is the never-throw rule — a source that rejects must be
+    caught in the tool, or the exception escapes into a reply that has already
+    begun streaming (§4.5.17).
+28. **The compliance claim is testable inside `npm test`, with no subprocess.**
+    `travel-profile.server.spec.ts` connects a real `@modelcontextprotocol/sdk`
+    `Client` to the real `MCPServer` over
+    `InMemoryTransport.createLinkedPair()`, so every request handler runs — the
+    `resources/read` re-list gate, the `prompts/list` cache, the server's own
+    required-argument validation. `npm run verify:mcp-server` makes the same
+    claim through MCP Inspector against a spawned process, and is the DoD
+    artifact.
+29. **The Inspector is pinned to `@modelcontextprotocol/inspector@1.0.1`**, npm's
+    `v1-latest` dist-tag, because it depends on
+    `@modelcontextprotocol/sdk@^1.25.2` — the same spec revision 2025-11-25 the
+    server speaks. It must **never** become a devDependency: the 2.x line
+    depends on all five v2 SDK packages directly and would fail
+    `mcp-sdk-boundary.spec.ts`. Run through `npx`, the lockfile never sees it.
+    The plan's claim that `--cli` is a 2.0 addition is wrong; all six methods
+    work on the v1 line, which npm does mark deprecated (security fixes only).
+30. **`createToolCallingMockModel` now decides from the prompt, not a call
+    counter.** A counter made the mock call its tool on the first turn and never
+    again, so any spec driving a second turn silently got a text-only answer and
+    failed somewhere unrelated. It now looks for a `tool-result` part in the
+    prompt, which is both turn-scoped and what a real model does.
+31. **Elicitation works, and it was confirmed interactively rather than
+    assumed.** `update_preferences` calls
+    `context.mcp?.elicitation.sendRequest(…)` before writing, and against the
+    pinned Inspector **1.0.1 UI** the confirmation form — a checkbox, "Save
+    these changes to the traveller profile?" — **is surfaced**, on 2026-08-13.
+    So plan 03 decision 4.5's "elicitation demonstrated at protocol level,
+    Inspector-proven" is delivered, and the thesis may list it under
+    *implemented* rather than *described*. The CLI cannot show this: it
+    advertises no elicitation capability, so `verify:mcp-server` exercises the
+    **degrade** branch instead — the write goes through unasked, exactly as
+    Mapbox's own server degrades against this project's client (§4.6.16). Both
+    branches therefore have evidence, from different clients, and the unit specs
+    cover accept, decline, cancel, an unchecked box and the rejection path.
+32. **The suite is 331 unit + 136 e2e = 467 specs**, green on 2026-08-13.
+    `openapi.json` is unchanged at 19 paths / 23 operations — stage 2 adds no
+    route, so neither export script was run. The pre-existing `tsc` error count
+    (§4.6.8) is still **12**; stage 2 added none. The e2e suite is ~55 s warm,
+    which is **not** a stage-2 regression — measured at 61 s with the new spec
+    file excluded, so the ~27 s in §4.5.37 has simply been stale for several
+    stages.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -1142,6 +1256,21 @@ npm run verify:mapbox             # spawns the real Mapbox MCP server over stdio
                                   # first npx download takes minutes, and it is
                                   # better paid here than on a first chat turn.
 
+# our own MCP server
+npm run mcp:travel-profile        # runs travel-profile over stdio, on the demo
+                                  # profile. What an MCP client is pointed at:
+                                  #   node dist/scripts/travel-profile-stdio.js
+npm run verify:mcp-server         # the stage 2 DoD artifact. Drives the server
+                                  # with the pinned MCP Inspector CLI (v1 line,
+                                  # same spec revision) through tools/list,
+                                  # resources/list + read, prompts/list + get and
+                                  # two tools/call, and reconciles what it
+                                  # advertises against the constants. Not part of
+                                  # `npm test`; first run downloads the Inspector.
+
+# the elicitation demo needs the interactive UI, not the CLI:
+#   npx @modelcontextprotocol/inspector@1.0.1 node dist/scripts/travel-profile-stdio.js
+
 # API documentation
 npm run openapi:export            # write openapi.json
 npm run postman:export            # regenerate postman/ from openapi.json
@@ -1193,7 +1322,8 @@ itinera/
 │  ├─ 07-agent-skills.md  # installing/committing skills; where they mislead
 │  ├─ adr/                # architecture decision records — see adr/README.md
 │  │  ├─ 0001-no-database-lookup-when-verifying-an-access-token.md
-│  │  └─ 0002-first-party-agent-http-surface.md
+│  │  ├─ 0002-first-party-agent-http-surface.md
+│  │  └─ 0003-stdio-first-custom-mcp-server.md
 │  └─ plans/
 │     ├─ 01-bootstrap-and-auth.md
 │     ├─ 02-agent-core.md
@@ -1204,6 +1334,7 @@ itinera/
 │  │  │  ├─ guardrails/   #       scope classifier, fixed refusals, eval set
 │  │  │  └─ tools/        #       native tools + the only outbound HTTP in src/
 │  │  ├─ mcp/             #     MCP clients: server definitions, allowlist, McpModule
+│  │  │  └─ travel-profile/ #     the server this project exposes — see adr/0003
 │  │  └─ modules/         #     auth/, users/, mail/, health/
 │  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file
 │  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin
