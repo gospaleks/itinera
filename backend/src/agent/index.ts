@@ -42,6 +42,13 @@ export {
   type AgentRequestContext,
   type AgentRequestContextValues,
 } from './request-context';
+export { ApprovalsService, type PendingApprovalRun } from './approvals.service';
+export {
+  THREAD_ID_HEADER,
+  prepareAgentStream,
+  sendAgentStream,
+  type SendAgentStreamOptions,
+} from './stream-response';
 export { ThreadsService } from './threads.service';
 export {
   CONVERT_CURRENCY_TOOL_ID,

@@ -523,11 +523,13 @@ covered by the global guards, the error envelope and the response serialiser.
 |---|---|---|---|---|
 | `GET` | `/agent/status` | Bearer | default | Identity the agent acts under, and the registered agents |
 | `POST` | `/agent/chat` | Bearer | 10 / minute | Send a message, stream the reply |
+| `POST` | `/agent/chat/approval` | Bearer | 10 / minute | Approve or decline a pending tool call, stream the rest |
 | `GET` | `/agent/threads` | Bearer | default | List the caller's conversations |
 | `POST` | `/agent/threads` | Bearer | default | Start a conversation |
 | `PATCH` | `/agent/threads/{id}` | Bearer | default | Rename a conversation |
 | `DELETE` | `/agent/threads/{id}` | Bearer | default | Delete a conversation and its messages |
 | `GET` | `/agent/threads/{id}/messages` | Bearer | default | Read one page of a conversation |
+| `GET` | `/agent/threads/{id}/pending-approval` | Bearer | default | Read the tool call this conversation is waiting on |
 
 The chat limit is stricter than the catch-all and is sized against the **model
 provider**, not this server: one turn is up to three upstream calls — the scope
@@ -538,8 +540,16 @@ Thread management carries no override because it costs a query, not a token.
 Note that the classifier is the *cheap* one of the three and it is what stops an
 out-of-scope turn from spending the other two.
 
+`/agent/chat/approval` carries the **same** limit for the same reason — resuming
+a suspended run calls the model — but it is a **separate counter**, because
+`ThrottlerGuard` keys per route. So a client can spend 10 turns and 10 approvals
+in a minute rather than 10 of both. That is deliberate: an approval is a reply to
+something the agent asked for, and making a user wait out the chat budget to
+answer a question the agent posed would be a worse failure than the extra calls.
+It costs no classifier call, because input processors do not run on a resume.
+
 **There is no `chats` table.** Conversations are Mastra memory threads in
-`mastra_threads` / `mastra_messages`, and these five routes are thin
+`mastra_threads` / `mastra_messages`, and these routes are thin
 authenticated wrappers over the Memory API
 ([`docs/plans/02-agent-core.md`](plans/02-agent-core.md) §4.1). The transcript is
 a conversation log, not the source of truth for structured trip data — that is
@@ -675,6 +685,23 @@ Two consequences a client has to know about:
   apart from real ones. Refusals *inside* an existing conversation change
   nothing: the thread is the user's, it keeps its title and its history, it
   reports its id as usual, and the next message carries on normally.
+
+**A turn can end in a question rather than a reply.** The agent may change the
+caller's saved travel profile, and that write is gated: when the model decides to
+call `update_preferences`, the run suspends *before* the tool executes and the
+stream ends with an approval request instead of an answer. Nothing has been
+written at that point, and nothing will be until the client answers with
+`POST /agent/chat/approval` (§6.9). Two parts carry it, and a client needs both:
+
+- **`tool-approval-request`** — the protocol-level part, with `approvalId` and
+  `toolCallId`. `approvalId` is `<runId>::<toolCallId>`; it exists for clients
+  rendering the AI SDK's own approval UI. **This API never reads it back.**
+- **`data-tool-call-approval`** — `{ runId, toolCallId, toolName, args }`, which
+  is what a confirmation dialog is built from: `args` is the exact change the
+  model proposed.
+
+A client that ignores both renders an assistant message with no text, so handling
+the approval flow is not optional once the agent has a gated tool.
 
 ### 6.3 `GET /agent/threads` — Bearer
 
@@ -817,6 +844,97 @@ load-bearing rather than defensive: Mastra's memory API does not enforce access
 control, and `listThreads`, `recall`, `updateThread` and `deleteThread` would all
 act on another user's thread if handed its id. §6.2's reserved-context-key
 guarantee constrains the *agent* path only.
+
+### 6.8 `GET /agent/threads/{id}/pending-approval` — Bearer
+
+Reports the tool call this conversation is waiting on, if any.
+
+```jsonc
+// 200 OK — PendingApprovalResponseSchema
+{
+  "pending": {
+    "toolCallId": "call_iQ8…",
+    "toolName": "update_preferences",
+    "args": { "budgetTier": "mid" },        // exactly what will run if approved
+    "suspendedAt": "2026-08-14T09:12:44.318Z"
+  }
+}
+
+// 200 OK — nothing is waiting
+{ "pending": null }
+```
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
+`RATE_LIMITED`.
+
+**200 either way, rather than a 200/204 split.** "Is anything waiting?" is one
+question and gets one response shape; a client parses the same body and branches
+on `pending` instead of on a status code. It is the same dense-document
+convention as §4.1: absence is `null`, never an absent field.
+
+**`args` comes from the run's stored snapshot, not from the client.** That is the
+point of the route. A browser that was reloaded, or that reconnected to a
+different instance after a redeploy, can re-render the confirmation dialog
+showing the change actually at stake — so the user approves what will run rather
+than what they were once told. It is also why this API needs no approval-signing
+secret and no argument fingerprint: the arguments never round-trip through the
+client, so there is nothing for a modified client to alter between the question
+and the answer.
+
+A conversation has at most one pending approval in practice, and when several
+runs are somehow suspended the most recently suspended one is reported.
+
+### 6.9 `POST /agent/chat/approval` — Bearer
+
+Answers the approval a chat turn suspended on, and streams the rest of that turn.
+
+```jsonc
+// request
+{
+  "threadId": "0199c0de-…",     // required
+  "approved": true,             // required; false declines
+  "toolCallId": "call_iQ8…"     // optional, verified when sent
+}
+```
+
+The response is the same AI SDK UI message stream `POST /agent/chat` produces —
+byte-for-byte the same format, because it is the *continuation* of the assistant
+message the client is already rendering, not a new one. `X-Thread-Id` is always
+present here: the thread existed before the request and is never withdrawn.
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN` (the thread belongs
+to another user), `NOT_FOUND` (no such thread, **or** nothing in it is waiting for
+an approval), `RATE_LIMITED`, `MODEL_UNAVAILABLE`.
+
+**There is no `runId` field, and that is the security design rather than an
+omission.** The client names a conversation; the server finds the suspended run
+itself, filtered by the resource id derived from the verified access token. So
+answering another user's approval is not *rejected*, it is unexpressible — there
+is no field through which another user's run could be named. This is the same
+move `get_traveler_profile` makes with its empty input schema (`CLAUDE.md` hard
+rule 4): make the hole unreachable rather than filtered. The `runId` does travel
+*outward* in the stream (§6.2); it is an identifier for a run the caller already
+owns, and what makes forgery impossible is that nothing ever reads it back.
+
+Because the lookup reads stored run snapshots rather than process memory, **an
+approval survives a restart** and can be answered by a different instance. There
+is no in-memory fast path to fall back on, so every approval exercises the same
+lookup and the recovery behaviour cannot rot.
+
+**Declining is not an error and does not end the conversation.** The model is
+told the call was not approved and carries on — usually by acknowledging it and
+offering something else. A caller-supplied decline *reason* is not accepted,
+because the installed runtime has nowhere to put one: `declineToolCall` takes
+only the run and the tool call.
+
+`toolCallId` is optional. Omitted, the most recently suspended call is answered,
+which is right when one thing is pending. Sending it closes the window in which a
+client shows one call to the user and a different one executes; a value that is
+not the pending call answers 404 rather than approving something else.
+
+A `NOT_FOUND` here is not necessarily a mistake: it is also what an already-
+answered approval looks like, because a finished run's snapshot is deleted. A
+client that is unsure should read §6.8 rather than retrying.
 
 ---
 

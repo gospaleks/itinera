@@ -292,12 +292,102 @@ Test strategy is constant across stages and matches the project's constraints: *
 
 **Settles for later stages.** The write path `trips` (Stage 5) reuses for itinerary edits.
 
+> **Departures from this stage as written, recorded 2026-08-14.**
+>
+> **1. `declineToolCall` takes no reason, so task 3's "feed the reason back to the
+> model" is dropped.** Both methods are one-line wrappers —
+> `approveToolCall(o) = resumeStream({ approved: true }, o)` and
+> `declineToolCall(o) = resumeStream({ approved: false }, o)`
+> (`@mastra/core/dist/agent-Dj30gJa3.js:35554`, `:35714`) — and their signature is
+> `{ runId, toolCallId?, …AgentExecutionOptions }`. A caller-supplied reason
+> exists only on `sendToolApproval`, which answers `{ accepted, runId }` rather
+> than a stream and therefore **cannot be piped back on the request carrying the
+> decision**. Mastra's built-in message is used instead. What the model actually
+> sees was not knowable from the types and is now asserted: a declined call
+> reaches it as a *resolved* tool call, not an unanswered one — the e2e's mock
+> answers with text only once a `tool-result` is in its prompt, and it answers.
+>
+> **2. The approval chunk becomes two AI SDK parts, not one, and the `runId` is on
+> the wire.** §5 and task 2 anticipate a single `tool-approval-request`. Under
+> `version: 'v6'` the translation emits **both** that part — with
+> `approvalId` = `` `${runId}::${toolCallId}` `` — **and** a
+> `data-tool-call-approval` part carrying `runId`, `toolName` and `args` in full
+> (`@mastra/ai-sdk/dist/index.js:9195-9211`). Recorded because it reads like a
+> contradiction of departure 4: the run identifier *does* leave the server. It is
+> an id for a run the caller already owns, and nothing reads it back.
+>
+> **3. `experimental_toolApprovalSecret` is inapplicable, and that is the recorded
+> anti-forgery decision.** Task 4 asks it to be considered. It exists in
+> `ai@6.0.244` (`dist/index.d.ts:1361`) but belongs to `generateText`/`streamText`
+> and their `validateApprovedToolApprovals` path
+> (`@mastra/core/dist/message-list-BM7m-E-v.cjs:3669`), which signs approvals
+> carried inside **client-supplied message history**. `Agent.stream()` →
+> `resumeStream` never goes through it, and this project's chat body is
+> `{ message, threadId }` and has never carried history. The channel the secret
+> defends does not exist here. The argument-drift concern it accompanies is
+> answered structurally instead — see departure 4.
+>
+> **4. The client never sends a `runId`, which is a stronger answer than task 3's.**
+> Task 3 says "resume via `agent.approveToolCall({ runId })`", implying the client
+> returns the id it was given. It does not: `POST /agent/chat/approval` takes
+> `{ threadId, approved, toolCallId? }` and the server finds the run through
+> `listSuspendedRuns({ threadId, resourceId })`, scoped by the JWT. Answering
+> another user's approval is therefore **unexpressible rather than rejected** —
+> the same move as `get_traveler_profile`'s empty input schema. Two things fall
+> out of it. The `listSuspendedRuns` path in task 3 stops being a restart-recovery
+> special case and becomes the *only* path, so every approval exercises it and it
+> cannot rot. And no argument fingerprint is needed: `GET .../pending-approval`
+> serves `args` out of the snapshot, so what the user confirms is what runs.
+>
+> **5. Input processors do not run on a resume**, which task 3 does not mention and
+> which is load-bearing in two directions. `createPrepareMemoryStep` guards the
+> call with `if (!isResume)` (`agent-Dj30gJa3.js:30008`, flag set at `:30193`). So
+> the scope classifier does not re-run — a resumed turn costs no lite-model call
+> and cannot be refused — and `withFixedRefusal` is a guaranteed pass-through on
+> that path. It is also why the approval route sets `X-Thread-Id`
+> unconditionally where the chat route must decide.
+>
+> **6. `requireApproval` is declared on the shared tool definition, where it is
+> inert on one of the two paths.** The alternative was a parameter on
+> `createTravelProfileTools`. Declaring it once is honest because ADR-0003 finding
+> 2 already proved `@mastra/mcp`'s `tools/call` never reads the field — and it
+> makes that finding visible in the code rather than only in a document.
+> `npm run verify:mcp-server` on 2026-08-14 still reports
+> `calls update_preferences against the demo profile — updated: pace`, i.e. the
+> MCP write goes through **ungated with the flag set**, which is the pair of
+> evidence the claim needs.
+>
+> **7. Gating one tool serialises tool calls for every turn, and no option undoes
+> it.** Found after the stage was otherwise finished, and neither §4.6 nor task 1
+> anticipates it. `effectiveToolSetRequiresSequentialExecution`
+> (`@mastra/core/dist/agent-Dj30gJa3.js:22650`) returns `true` if **any** tool in
+> the resolved set declares `requireApproval` or a suspend schema, and
+> `resolveToolCallConcurrency` is `? 1 : configuredConcurrency` (`:22661`) — the
+> predicate wins, so an explicit `toolCallConcurrency` is ignored. The travel
+> agent's set now always contains `update_preferences`, so **every** turn runs at
+> concurrency 1 instead of 10, and Mapbox's parallel fan-out within a step
+> serialises. Bounded by the per-turn budget of 6 and therefore small, but paid
+> by every user for a gate almost none of them trigger, and invisible: nothing
+> fails and nothing logs. It is also the direct answer to "should more tools be
+> gated?" — the *first* gated tool costs this, and each additional one costs
+> nothing more, so the question is per-tool UX rather than per-tool performance.
+> Thesis-relevant as a third instance of the ADR-0002/0003 theme: a
+> security-shaped framework setting whose real cost is systemic and untyped.
+>
+> **8. One thing the plan did not ask for was extracted:** `src/agent/stream-response.ts`.
+> There are now two routes that convert, peek, throw, set a header and pipe, and
+> the second must produce bytes indistinguishable from the first. It is two
+> functions rather than one — `prepareAgentStream` then `sendAgentStream` — because
+> the chat route has to read `output.tripwire` *between* them, and that field is
+> only set once the peek has moved the stream. Folding them together produces a
+> chat route that reads `undefined` and announces a thread it is about to delete.
+
 **DoD checklist.**
-- [ ] A preference-change prompt pauses before write; stream carries an approval request.
-- [ ] Approve → preferences updated (validated); decline(reason) → no write, model informed; both e2e-tested via `createTestApp`.
-- [ ] Suspended run survives a simulated restart and is rediscovered via `listSuspendedRuns`.
-- [ ] Model-supplied `userId` still impossible; write scoped to `requestContext` identity.
-- [ ] Approval part names verified against installed `@mastra/ai-sdk` types; anti-forgery secret decision recorded.
+- [x] A preference-change prompt pauses before write; stream carries an approval request — `tool-approval-request` **and** `data-tool-call-approval`, and `travel_profiles` is unchanged at that point.
+- [x] Approve → preferences updated (validated); decline → no write, model informed; both e2e-tested via `createTestApp` — `test/agent-approval.e2e-spec.ts`, 17 specs. Decline carries no reason; departure 1.
+- [x] Suspended run survives a simulated restart and is rediscovered via `listSuspendedRuns` — a **second** `createTestApp` against the same database reads the pending call and answers it. Not a special path: departure 4 makes it the only one.
+- [x] Model-supplied `userId` still impossible; write scoped to `requestContext` identity — the tool's `strictObject` rejects it, the request DTO's `strictObject` rejects it (400, asserted), and `resumeStream` re-resolves the caller from the context this project's one identity function built.
+- [x] Approval part names verified against installed `@mastra/ai-sdk` types; anti-forgery secret decision recorded — departures 2 and 3.
 
 ---
 
@@ -389,7 +479,7 @@ Test strategy is constant across stages and matches the project's constraints: *
 | 5 | Frankfurter MCP twin transport/schema drift (SSE→Streamable HTTP already happened once) | Medium | Medium | Client auto-negotiates Streamable HTTP→SSE; seam isolates tests; `[API DRIFT]` re-verified before the eval run. |
 | 6 | Wrong Frankfurter server (v1, no RSD) chosen, breaking parity | Low | High (invalidates experiment) | Explicitly use official `lineofflight` v2 server; assert RSD present in the eval harness. |
 | 7 | Elicitation live-chat wiring underestimated | Medium | Low | Descoped to protocol-level demo (Decision 4.5); approval covers user-facing HITL. |
-| 8 | Approval stream part names differ from assumption in `@mastra/ai-sdk@1.7.2` | Medium | Medium | `[verify at install]` against installed types (Stage 3); adapt controller mapping. |
+| 8 | ~~Approval stream part names differ from assumption in `@mastra/ai-sdk@1.7.2`~~ | ~~Medium~~ **Occurred, mildly** | Low | **Closed, Stage 3.** The name was right and the *count* was wrong: one `tool-call-approval` chunk becomes **two** v6 parts, the second carrying `runId`/`toolName`/`args`. Verified against the installed bundle rather than adapted after a failure; stage 3 departure 2. |
 | 9 | Part-time budget overrun across Stages 3–5 | High | Medium | `trips` (Stage 5) is the pre-designated cut to Phase 5 (Decision 4.4); Stage 7 is already optional. |
 | 10 | Tool-poisoning / injection demo overreaches into unfinished mitigation work | Low | Low | Minimal demo in Phase 3; full chapter in Phase 6 (Stage 6). |
 

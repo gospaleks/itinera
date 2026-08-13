@@ -376,6 +376,39 @@ ChatService.run(context, message, threadId?)
    → TitlesService.ensureTitle(...)  (unawaited, skipped when refused)        src/agent/titles.service.ts
 ```
 
+A turn that calls the one **write** tool does not finish there. `update_preferences`
+declares `requireApproval`, so Mastra suspends the run before `execute` and the
+stream ends in an approval request; the rest of the turn happens on a second
+request:
+
+```
+POST /agent/chat/approval { threadId, approved, toolCallId? }
+   → createAgentRequestContext(user)                                          the same one function
+   → ThreadsService.requireOwned(context, threadId)                           403 / 404
+   → agent.listSuspendedRuns({ threadId, resourceId })                        src/agent/approvals.service.ts
+        → read from mastra_workflow_snapshot, not from process memory
+   → agent.approveToolCall | declineToolCall({ runId, toolCallId,
+                                               requestContext })
+        → resumeStream({ approved }, …) — input processors do NOT re-run
+   → update_preferences' execute() finally runs, reading the same reserved key
+   → prepareAgentStream → sendAgentStream                                     src/agent/stream-response.ts
+```
+
+**The client never names the run**, and that is the identity argument rather than
+a convenience. It names a conversation, and the lookup is filtered by the
+`resourceId` the JWT produced — so answering somebody else's approval has no
+field to travel through, exactly as `get_traveler_profile` has no field through
+which a user could be named. The `runId` does reach the browser inside the
+stream, because a client rendering the AI SDK's own approval UI needs it; nothing
+reads it back.
+
+Two consequences worth stating. Because the lookup is storage-backed, a pending
+approval survives a redeploy and can be answered by a different instance — and
+since there is no in-memory fast path, every approval exercises that. And because
+`requestContext` is passed to the resume, identity re-enters through the *same*
+one function on the second request as on the first; omitting it would leave the
+tool unable to identify a caller, which is safe but silently saves nothing.
+
 **The peek is where the last error envelope is still possible.** `agent.stream()`
 returns before the provider has been called, so a quota rejection does not
 surface from the `await` — it surfaces while the stream is being piped, by which

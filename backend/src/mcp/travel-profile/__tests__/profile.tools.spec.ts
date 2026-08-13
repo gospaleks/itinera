@@ -127,6 +127,31 @@ describe('createTravelProfileTools', () => {
     }
   });
 
+  it('declares the approval gate on the write tool and on nothing else', () => {
+    // **This flag protects one of the two paths this definition serves**, and
+    // the spec is written to keep that honest rather than to celebrate it. On
+    // the agent path Mastra pauses before `execute` and emits a
+    // `tool-call-approval` chunk. On the MCP path it is inert: the `tools/call`
+    // handler validates arguments (`@mastra/mcp/dist/index.js:35169`) and calls
+    // `execute` (`:35256`) without ever reading the field — which is half the
+    // argument for binding the stdio server to a demo document rather than to
+    // real user rows (ADR-0003, finding 2).
+    //
+    // `travel-profile.server.spec.ts` is the other half of the pair: it drives a
+    // real MCP client against this same tool and watches the write go through
+    // *ungated*. Both are needed, because either one alone reads as a claim
+    // about the whole system.
+    const tools = createTravelProfileTools(createDemoProfileSource());
+
+    expect(tools[UPDATE_PREFERENCES_TOOL_ID].requireApproval).toBe(true);
+
+    // `false`, not `undefined`: `createTool` normalises an unset flag rather
+    // than leaving the property off. Asserted exactly, because a loose
+    // `toBeFalsy` would keep passing if a later version started returning
+    // something else falsy for a tool that had quietly become gated.
+    expect(tools[GET_TRAVELER_PROFILE_TOOL_ID].requireApproval).toBe(false);
+  });
+
   describe('identity', () => {
     it('reads the caller from the reserved request-context key', async () => {
       const { source, reads } = recordingSource();

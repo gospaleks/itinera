@@ -4,7 +4,10 @@ import { MASTRA_RESOURCE_ID_KEY } from '@mastra/core/request-context';
 import { Memory } from '@mastra/memory';
 
 import type { McpToolLoader } from '../../mcp/mcp.types';
-import { GET_TRAVELER_PROFILE_TOOL_ID } from '../../mcp/travel-profile/travel-profile.constants';
+import {
+  GET_TRAVELER_PROFILE_TOOL_ID,
+  UPDATE_PREFERENCES_TOOL_ID,
+} from '../../mcp/travel-profile/travel-profile.constants';
 import { createTravelProfileTools } from '../../mcp/travel-profile/profile.tools';
 import type { TravelProfileSource } from '../../mcp/travel-profile/travel-profile.types';
 import {
@@ -66,6 +69,10 @@ Reply in the language the user wrote in — Serbian to Serbian, English to Engli
   long to stay, what to pack, local customs, rough costs.
 - Use the tools listed below to look things up rather than guessing.
 - Use the traveller profile the user has saved, when there is one.
+- Save changes to that profile when the user tells you something lasting about
+  how they travel. Propose the change once and plainly: it is shown to them for
+  confirmation before anything is written, so do not ask for permission first
+  and do not claim it is saved until the tool says so.
 - Answer questions about yourself and what you can do, using this list and the
   tools section below.
 
@@ -226,13 +233,18 @@ export function createTravelAgent(
   const { loadPreferences, loadMcpTools, profileSource, toolHttp = {} } = deps;
 
   // Built once, outside the `tools` function below, because that function runs
-  // once per model *step* (CLAUDE.md §4.6.10) and this factory builds both
-  // profile tools to hand over only one. The write tool is deliberately dropped:
-  // it is exposed on the MCP server, but giving it to the agent before stage 3
-  // can surface an approval request and resume the run would suspend a turn with
-  // no way for the user to answer it.
-  const { [GET_TRAVELER_PROFILE_TOOL_ID]: getTravelerProfile } =
-    createTravelProfileTools(profileSource);
+  // once per model *step* (CLAUDE.md §4.6.10) and rebuilding two tools per step
+  // is waste with no upside.
+  //
+  // **Both are handed over since stage 3.** Until then the write tool was
+  // deliberately dropped: `requireApproval` suspends the run and emits a
+  // `tool-call-approval` chunk, and the controller could neither surface nor
+  // resume one, so a turn that triggered it would have hung with no way for the
+  // user to answer. `POST /agent/chat/approval` is what made it safe to offer.
+  const {
+    [GET_TRAVELER_PROFILE_TOOL_ID]: getTravelerProfile,
+    [UPDATE_PREFERENCES_TOOL_ID]: updatePreferences,
+  } = createTravelProfileTools(profileSource);
 
   return new Agent({
     id: TRAVEL_AGENT_ID,
@@ -320,11 +332,14 @@ export function createTravelAgent(
      */
     tools: async () => ({
       ...createTravelTools(toolHttp),
-      // Not wrapped by `wrapMcpTools`, and that is correct rather than an
+      // Neither is wrapped by `wrapMcpTools`, and that is correct rather than an
       // oversight: the wrapper exists for tools reached over a transport that
-      // can hang, fail or bill us. This one is an in-process call into
+      // can hang, fail or bill us. These are in-process calls into
       // `UsersService`, on the same connection pool as every HTTP route.
       [GET_TRAVELER_PROFILE_TOOL_ID]: getTravelerProfile,
+      // Gated by `requireApproval` on the definition itself — the only tool here
+      // that changes stored state, and the only one that can suspend a turn.
+      [UPDATE_PREFERENCES_TOOL_ID]: updatePreferences,
       ...wrapMcpTools(await loadMcpTools()),
     }),
     memory: new Memory({

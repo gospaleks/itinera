@@ -823,6 +823,58 @@
           }
         },
         {
+          "name": "Approve or decline a tool call the agent is waiting on",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"threadId\": \"{{threadId}}\",\n  \"approved\": \"{{approved}}\",\n  \"toolCallId\": \"{{toolCallId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/agent/chat/approval",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "chat",
+                "approval"
+              ]
+            },
+            "description": "Answers the approval a chat turn suspended on and streams the continuation in the same AI SDK UI message format, so a client appends it to the assistant message it was already rendering. The run is found from the thread and the caller — there is no `runId` field, and answering another user's approval is therefore not expressible rather than merely rejected. Because the lookup reads stored run snapshots rather than process memory, an approval survives a restart and can be answered by a different instance. Declining tells the model the call was not approved and lets it continue; nothing is written either way until this is answered with `approved: true`."
+          }
+        },
+        {
           "name": "List the caller's conversations",
           "event": [
             {
@@ -1037,6 +1089,45 @@
               ]
             },
             "description": "Returns one page of messages in the AI SDK UI format — the same shape `POST /agent/chat` streams, so a client renders history and live replies through one type. **Page 0 is the newest page** and higher pages go further back, while messages within a page read chronologically: open a conversation on page 0, then fetch page 1 when the user scrolls up."
+          }
+        },
+        {
+          "name": "Read the tool call this conversation is waiting on",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/agent/threads/{id}/pending-approval",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "threads",
+                "{id}",
+                "pending-approval"
+              ]
+            },
+            "description": "Answers 200 either way: `pending` is null when nothing is waiting, and otherwise carries the tool name and the exact arguments that will run if the call is approved. Those arguments come from the run’s stored snapshot rather than from the client, so a browser that was reloaded — or that reconnected to a different instance after a restart — can re-render the confirmation dialog showing the real change at stake. Answer it with POST /agent/chat/approval."
           }
         }
       ]

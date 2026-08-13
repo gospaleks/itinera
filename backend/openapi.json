@@ -901,7 +901,7 @@
         },
         "responses": {
           "200": {
-            "description": "An AI SDK UI message stream. `X-Thread-Id` names the conversation — absent on the one turn that both started a conversation and was refused as out of scope, because the thread created for it is withdrawn again. Treat the header as present when the turn produced a conversation, and send no `threadId` on the next message when it is missing.",
+            "description": "An AI SDK UI message stream. `X-Thread-Id` names the conversation — absent on the one turn that both started a conversation and was refused as out of scope, because the thread created for it is withdrawn again. Treat the header as present when the turn produced a conversation, and send no `threadId` on the next message when it is missing. A turn may also end in a `tool-approval-request` part instead of a reply, when the agent wants to change the saved travel profile; answer it with POST /agent/chat/approval, which streams the continuation.",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -935,6 +935,62 @@
           }
         ],
         "summary": "Send a message to the travel agent and stream the reply",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/chat/approval": {
+      "post": {
+        "description": "Answers the approval a chat turn suspended on and streams the continuation in the same AI SDK UI message format, so a client appends it to the assistant message it was already rendering. The run is found from the thread and the caller — there is no `runId` field, and answering another user's approval is therefore not expressible rather than merely rejected. Because the lookup reads stored run snapshots rather than process memory, an approval survives a restart and can be answered by a different instance. Declining tells the model the call was not approved and lets it continue; nothing is written either way until this is answered with `approved: true`.",
+        "operationId": "ChatController_chatApproval_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatApprovalRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "An AI SDK UI message stream carrying the rest of the turn. `X-Thread-Id` names the conversation, always — the thread already existed and is never withdrawn here.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "description": "NOT_FOUND — the thread does not exist, or nothing in it is waiting for an approval (never raised, already answered, or the run has finished and its snapshot was deleted)."
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          },
+          "503": {
+            "description": "MODEL_UNAVAILABLE — the language-model provider refused or failed the resumed turn before producing anything."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Approve or decline a tool call the agent is waiting on",
         "tags": [
           "agent"
         ]
@@ -1199,6 +1255,60 @@
           }
         ],
         "summary": "Read a conversation",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/threads/{id}/pending-approval": {
+      "get": {
+        "description": "Answers 200 either way: `pending` is null when nothing is waiting, and otherwise carries the tool name and the exact arguments that will run if the call is approved. Those arguments come from the run’s stored snapshot rather than from the client, so a browser that was reloaded — or that reconnected to a different instance after a restart — can re-render the confirmation dialog showing the real change at stake. Answer it with POST /agent/chat/approval.",
+        "operationId": "ThreadsController_pendingApproval_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingApprovalResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Read the tool call this conversation is waiting on",
         "tags": [
           "agent"
         ]
@@ -1766,6 +1876,28 @@
           "message"
         ]
       },
+      "ChatApprovalRequestDto": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "approved": {
+            "type": "boolean"
+          },
+          "toolCallId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "threadId",
+          "approved"
+        ],
+        "additionalProperties": false
+      },
       "ThreadListResponseDto": {
         "type": "object",
         "properties": {
@@ -1928,6 +2060,41 @@
           "page",
           "perPage",
           "hasMore"
+        ]
+      },
+      "PendingApprovalResponseDto": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "object",
+            "properties": {
+              "toolCallId": {
+                "type": "string"
+              },
+              "toolName": {
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "additionalProperties": {}
+              },
+              "suspendedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              }
+            },
+            "required": [
+              "toolCallId",
+              "toolName",
+              "args",
+              "suspendedAt"
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "pending"
         ]
       }
     }

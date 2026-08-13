@@ -286,6 +286,28 @@ export function createTravelProfileTools(source: TravelProfileSource) {
         'with an empty array, and anything not sent keeps its stored value.',
       inputSchema: UpdatePreferencesRequestSchema,
       outputSchema: UpdateOutputSchema,
+      /**
+       * The human-in-the-loop gate — **and it protects only one of the two paths
+       * this definition serves.**
+       *
+       * On the agent path it is real: Mastra pauses before `execute`, emits a
+       * `tool-call-approval` chunk carrying the proposed `args`, and waits for
+       * `approveToolCall`/`declineToolCall` (stage 3).
+       *
+       * On the MCP path it is **inert**, and that is verified rather than
+       * assumed: `@mastra/mcp`'s `tools/call` handler validates arguments
+       * (`dist/index.js:35169`) and calls `execute` (`:35256`) without ever
+       * reading this field. A write tool reached over MCP is ungated whatever it
+       * declares — which is half the argument for binding the stdio server to a
+       * demo document instead of real user rows (ADR-0003, finding 2). The other
+       * half is that stdio identifies nobody.
+       *
+       * So do not read this line as "the write is gated everywhere". It is gated
+       * where an approval can actually be surfaced and answered, and the stdio
+       * server compensates by having nothing worth gating. `confirmWrite` below
+       * is the MCP path's own, weaker answer.
+       */
+      requireApproval: true,
       execute: async (input: UpdatePreferencesRequest, context) => {
         // `input` arrives **already validated and already normalised**, and this
         // function deliberately does not re-parse it. Verified against the

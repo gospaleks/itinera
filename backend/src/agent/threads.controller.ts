@@ -29,6 +29,7 @@ import { CurrentUser, type RequestUser } from '../common';
 import { ACCESS_TOKEN_SECURITY } from '../swagger';
 import {
   CreateThreadRequestDto,
+  PendingApprovalResponseDto,
   RenameThreadRequestDto,
   ThreadIdParamDto,
   ThreadListResponseDto,
@@ -38,10 +39,12 @@ import {
   toThreadListResponse,
   toThreadMessagesResponse,
   toThreadResponse,
+  type PendingApprovalResponse,
   type ThreadListResponse,
   type ThreadMessagesResponse,
   type ThreadResponse,
 } from './dto';
+import { ApprovalsService } from './approvals.service';
 import { createAgentRequestContext } from './request-context';
 import { ThreadsService } from './threads.service';
 
@@ -54,7 +57,10 @@ import { ThreadsService } from './threads.service';
 @ApiTooManyRequestsResponse({ description: 'RATE_LIMITED' })
 @Controller('agent/threads')
 export class ThreadsController {
-  constructor(private readonly threads: ThreadsService) {}
+  constructor(
+    private readonly threads: ThreadsService,
+    private readonly approvals: ApprovalsService,
+  ) {}
 
   @Get()
   @ZodSerializerDto(ThreadListResponseDto)
@@ -170,5 +176,41 @@ export class ThreadsController {
         query.perPage,
       ),
     );
+  }
+
+  @Get(':id/pending-approval')
+  @ZodSerializerDto(PendingApprovalResponseDto)
+  @ApiOperation({
+    summary: 'Read the tool call this conversation is waiting on',
+    description:
+      'Answers 200 either way: `pending` is null when nothing is waiting, and ' +
+      'otherwise carries the tool name and the exact arguments that will run ' +
+      'if the call is approved. Those arguments come from the run’s stored ' +
+      'snapshot rather than from the client, so a browser that was reloaded — ' +
+      'or that reconnected to a different instance after a restart — can ' +
+      're-render the confirmation dialog showing the real change at stake. ' +
+      'Answer it with POST /agent/chat/approval.',
+  })
+  @ApiOkResponse({ type: PendingApprovalResponseDto })
+  @ApiBadRequestResponse({ description: 'VALIDATION_FAILED' })
+  @ApiForbiddenResponse({ description: 'FORBIDDEN' })
+  @ApiNotFoundResponse({ description: 'NOT_FOUND' })
+  async pendingApproval(
+    @CurrentUser() user: RequestUser,
+    @Param() params: ThreadIdParamDto,
+  ): Promise<PendingApprovalResponse> {
+    const pending = await this.approvals.findPending(
+      createAgentRequestContext(user),
+      params.id,
+    );
+
+    return {
+      pending: pending && {
+        toolCallId: pending.toolCallId,
+        toolName: pending.toolName,
+        args: pending.args,
+        suspendedAt: pending.suspendedAt.toISOString(),
+      },
+    };
   }
 }

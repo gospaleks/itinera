@@ -105,11 +105,12 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 3 of 6 — *MCP integration* — is **in progress**, on
   [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
-  Stages 0, 1 and 2 are complete: the agent consumes an external MCP server
-  (Mapbox, over stdio) **and** this project exposes one of its own
-  (`travel-profile`, all three primitives, Inspector-proven), which together are
-  the phase MVP. Stage 3 (the approval-gated `update_preferences` write path) is
-  next. Phase 2 is complete (phases are defined in
+  Stages 0, 1, 2 and 3 are complete: the agent consumes an external MCP server
+  (Mapbox, over stdio), this project exposes one of its own (`travel-profile`,
+  all three primitives, Inspector-proven), and the one write tool is gated by a
+  human approval that streams out and is answered on its own route. That is the
+  phase MVP plus its HITL requirement. Stage 4 (the Frankfurter twin and the
+  native-vs-MCP measurement) is next. Phase 2 is complete (phases are defined in
   [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
@@ -857,7 +858,7 @@ Facts stage 7 settled:
 | 0 | Cleanup pass + MCP dependencies | **complete** |
 | 1 | MCP client foundation + Mapbox integration | **complete** |
 | 2 | Custom `travel-profile-mcp` server (tools + resources + prompts) | **complete** |
-| 3 | Approval-gated `update_preferences` write path (HITL) | not started |
+| 3 | Approval-gated `update_preferences` write path (HITL) | **complete** |
 | 4 | Frankfurter MCP twin: native-vs-MCP measurement | not started |
 | 5 | `trips` table + `TripsModule` | not started |
 | 6 | Security demonstration prep | not started |
@@ -1142,6 +1143,93 @@ Facts stage 2 settled:
     which is **not** a stage-2 regression — measured at 61 s with the new spec
     file excluded, so the ~27 s in §4.5.37 has simply been stale for several
     stages.
+
+Facts stage 3 settled:
+
+33. **`requireApproval` works, and the whole approval API named in plan 03 exists
+    in 1.57.0** — the one place this phase's plan turned out to be broadly right.
+    A tool-level `requireApproval: true` (`@mastra/core/dist/tools/tool.d.ts:105`)
+    suspends the run before `execute` and emits a `tool-call-approval` chunk;
+    `approveToolCall` / `declineToolCall` / `listSuspendedRuns` are all present
+    (`agent/agent.d.ts:1458`, `:1497`, `:1235`). Snapshots go to
+    `mastra_workflow_snapshot`, which `storage.init()` already creates, so **no
+    migration and no new table**.
+34. **`approveToolCall` and `declineToolCall` return a new stream, so answering an
+    approval is a second HTTP request.** They are one-line wrappers over
+    `resumeStream({ approved })` (`agent-Dj30gJa3.js:35554`, `:35714`). Hence
+    `POST /agent/chat/approval`, which pipes the continuation exactly as
+    `POST /agent/chat` pipes the opening. **`declineToolCall` takes no reason** —
+    plan 03 stage 3 task 3 assumed one. `sendToolApproval` has `declineContext`
+    but answers `{ accepted, runId }` rather than a stream, so it cannot serve a
+    route that has to stream the continuation back.
+35. **The client never sends a `runId`, and that is the identity design.**
+    `POST /agent/chat/approval` takes `{ threadId, approved, toolCallId? }`; the
+    server finds the run through `listSuspendedRuns({ threadId, resourceId })`,
+    scoped by the JWT. Answering somebody else's approval is therefore
+    **unexpressible**, not rejected — the same shape as `get_traveler_profile`'s
+    empty input schema. Three things follow. `experimental_toolApprovalSecret`
+    (real in `ai@6.0.244`, `dist/index.d.ts:1361`) is **inapplicable**: it signs
+    approvals carried in *client-supplied message history*
+    (`message-list-BM7m-E-v.cjs:3669`), and `Agent.stream()` → `resumeStream`
+    never touches that path while this API has never accepted history. No
+    argument fingerprint is needed either, because
+    `GET /agent/threads/{id}/pending-approval` serves `args` **out of the
+    snapshot** — what the user confirms is what runs. And restart-survival stops
+    being a recovery branch: it is the only path, so every approval exercises it.
+36. **`resumeStream` honours `requestContext`, and passing it is mandatory.** It
+    is merged into the resumed options and reaches `#execute` and `getLLM`
+    (`agent-Dj30gJa3.js:35355`), so dynamic instructions and tools re-resolve and
+    `update_preferences` reads `MASTRA_RESOURCE_ID_KEY` off it. Omit it and hard
+    rule 4 still holds — the tool identifies nobody and declines — but the
+    feature silently saves nothing while looking like it works.
+37. **Input processors do not run on a resume.** `createPrepareMemoryStep` guards
+    the call with `if (!isResume)` (`agent-Dj30gJa3.js:30008`). So the scope
+    classifier does not re-run, a resumed turn costs no lite-model call and
+    cannot be refused, `withFixedRefusal` is a guaranteed pass-through there, and
+    the approval route can set `X-Thread-Id` unconditionally where the chat route
+    must decide.
+38. **One `tool-call-approval` chunk becomes *two* AI SDK v6 parts**
+    (`@mastra/ai-sdk/dist/index.js:9195-9211`): `tool-approval-request`, with
+    `approvalId` = `` `${runId}::${toolCallId}` ``, and `data-tool-call-approval`
+    carrying `runId`, `toolName` and `args` in full. So the run identifier *does*
+    reach the browser — which reads like a contradiction of §4.6.35 and is not:
+    it names a run the caller already owns, and nothing reads it back. A client
+    ignoring both parts renders an empty assistant message.
+39. **`requireApproval` is declared on the tool definition the MCP server also
+    exposes, where it is inert.** Deliberate rather than sloppy: ADR-0003 finding
+    2 already proved `@mastra/mcp`'s `tools/call` never reads the field
+    (`dist/index.js:35169`, `:35256`), and declaring it makes that finding visible
+    in the code. The pair of evidence is kept current — `npm run verify:mcp-server`
+    on 2026-08-14 still reports the MCP write going through **ungated with the
+    flag set**, while `travel.agent.spec.ts` asserts the agent's copy is gated.
+40. **`src/agent/stream-response.ts` is two functions, not one, and the seam
+    matters.** `prepareAgentStream` converts and peeks (throwing
+    `ModelUnavailableException`); `sendAgentStream` sets the header and pipes. They
+    are separate because the chat route must read `output.tripwire` *between*
+    them, and that field is only set once the peek has moved the stream — folded
+    together, the chat route reads `undefined` and announces a thread it is about
+    to withdraw.
+41. **One gated tool serialises every tool call in every turn, and it cannot be
+    configured back.** `effectiveToolSetRequiresSequentialExecution`
+    (`agent-Dj30gJa3.js:22650`) returns `true` when **any** tool in the resolved
+    set carries `requireApproval` or a suspend schema, and
+    `resolveToolCallConcurrency` is then `? 1 : configuredConcurrency`
+    (`:22661`) — so the predicate wins and passing `toolCallConcurrency: 10`
+    changes nothing. Since stage 3 the travel agent's set always contains
+    `update_preferences`, so `toolCallConcurrency` is **1 rather than the
+    default 10 on every turn**, including turns that never touch it. What that
+    actually costs here is Mapbox's parallel fan-out within a step: several
+    geocodes that used to run together now run one after another. The per-turn
+    budget of 6 bounds it, so the worst case is small and bounded, but it is a
+    real latency cost paid by every user for a gate almost none of them will
+    trigger. Not a bug and not avoidable while the tool is in the set — Mastra
+    resolves `tools` before the model chooses one, so it cannot know the turn
+    will not need it. Recorded because it is invisible: nothing fails, nothing
+    logs, turns are just slower. **The same trap as ADR-0002's and ADR-0003's:
+    a security-shaped setting with a systemic cost the types do not show.**
+42. **The suite is 339 unit + 153 e2e = 492 specs**, green on 2026-08-14.
+    `openapi.json` is now **21 paths / 25 operations** and both export scripts
+    were run. The pre-existing `tsc` error count (§4.6.8) is still **12**.
 
 ---
 

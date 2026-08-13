@@ -85,6 +85,23 @@ const agentWith = (
 ) =>
   createTravelAgent(MODELS, { loadPreferences, loadMcpTools, profileSource });
 
+/**
+ * The ids of the tools that pause for a human before they run.
+ *
+ * Read defensively rather than through the type, and that is honest rather than
+ * lazy: `listTools()` returns a union covering Vercel and provider-defined tools
+ * as well as Mastra's own, and `requireApproval` is only declared on the last of
+ * those. A tool arriving from a third-party MCP server genuinely might not have
+ * the property, so the check has to survive its absence.
+ */
+const gatedIds = (tools: Record<string, unknown>): string[] =>
+  Object.entries(tools)
+    .filter(
+      ([, tool]) =>
+        (tool as { requireApproval?: unknown }).requireApproval === true,
+    )
+    .map(([id]) => id);
+
 describe('travel agent', () => {
   const agent = createTravelAgent(MODELS, {
     loadPreferences: () => Promise.resolve(emptyPreferences()),
@@ -123,21 +140,44 @@ describe('travel agent', () => {
         CONVERT_CURRENCY_TOOL_ID,
         GET_WEATHER_FORECAST_TOOL_ID,
         GET_TRAVELER_PROFILE_TOOL_ID,
+        UPDATE_PREFERENCES_TOOL_ID,
       ].sort(),
     );
   });
 
-  it('withholds the profile write tool until stage 3 can gate it', async () => {
-    // `update_preferences` exists and is exposed on the travel-profile MCP
-    // server; what it must not have yet is a path through the *agent*.
-    // `requireApproval` pauses a run and emits a `tool-call-approval` chunk, and
-    // `chat.controller.ts` cannot surface or resume one until stage 3 — so
-    // handing the model this tool now would suspend a turn with no way for the
-    // user to answer it. When stage 3 lands, this assertion inverts, which is
-    // the point of writing it.
+  it('offers the profile write tool, and only behind an approval gate', async () => {
+    // **This assertion is the inversion of stage 2's**, and the inversion is the
+    // point. Until stage 3 the write tool was deliberately withheld: nothing in
+    // `chat.controller.ts` could surface a `tool-call-approval` chunk or resume
+    // the run it suspends, so handing the model this tool would have hung a turn
+    // with no way for the user to answer. `POST /agent/chat/approval` is what
+    // changed, and the tool arrived in the same commit as the route.
+    //
+    // The gate is asserted on the tool the *agent* holds rather than on the
+    // factory's output, because that is the object Mastra reads the flag off. A
+    // tool that reached the agent with the flag lost would write silently.
+    // (`profile.tools.spec.ts` asserts the typed declaration; this asserts what
+    // survived the trip through `Agent`.)
     const tools = await agent.listTools();
 
-    expect(Object.keys(tools)).not.toContain(UPDATE_PREFERENCES_TOOL_ID);
+    expect(Object.keys(tools)).toContain(UPDATE_PREFERENCES_TOOL_ID);
+    expect(gatedIds(tools)).toEqual([UPDATE_PREFERENCES_TOOL_ID]);
+  });
+
+  it('gates nothing else, so an ordinary lookup is never interrupted', async () => {
+    // The complement of the assertion above, on the agent that also holds MCP
+    // tools: a stray `requireApproval` — on a read tool, or on something a
+    // third-party server advertised — would suspend an ordinary turn and hand
+    // the user a confirmation dialog for looking up the weather.
+    const withMaps = createTravelAgent(MODELS, {
+      loadPreferences: () => Promise.resolve(emptyPreferences()),
+      loadMcpTools: someMcpTools,
+      profileSource,
+    });
+
+    expect(gatedIds(await withMaps.listTools())).toEqual([
+      UPDATE_PREFERENCES_TOOL_ID,
+    ]);
   });
 
   it('adds the MCP tools under the keys the server namespaced them with', async () => {
@@ -157,6 +197,7 @@ describe('travel agent', () => {
         CONVERT_CURRENCY_TOOL_ID,
         GET_WEATHER_FORECAST_TOOL_ID,
         GET_TRAVELER_PROFILE_TOOL_ID,
+        UPDATE_PREFERENCES_TOOL_ID,
         ...MAPBOX_KEYS,
       ].sort(),
     );

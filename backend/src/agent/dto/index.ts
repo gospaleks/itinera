@@ -4,6 +4,16 @@ export {
   type ChatRequest,
 } from './chat.dto';
 export {
+  ChatApprovalRequestDto,
+  ChatApprovalRequestSchema,
+  PendingApprovalResponseDto,
+  PendingApprovalResponseSchema,
+  PendingApprovalSchema,
+  type ChatApprovalRequest,
+  type PendingApproval,
+  type PendingApprovalResponse,
+} from './approval.dto';
+export {
   AgentStatusResponseDto,
   AgentStatusResponseSchema,
   toAgentStatusResponse,

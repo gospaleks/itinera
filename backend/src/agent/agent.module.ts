@@ -10,6 +10,7 @@ import { McpModule } from '../mcp';
 import { UsersModule } from '../modules/users';
 import { AgentController } from './agent.controller';
 import { AgentService } from './agent.service';
+import { ApprovalsService } from './approvals.service';
 import { ChatController } from './chat.controller';
 import { ChatService } from './chat.service';
 import { MASTRA_INSTANCE, mastraProvider } from './mastra.provider';
@@ -33,6 +34,7 @@ import { TitlesService } from './titles.service';
   providers: [
     mastraProvider,
     AgentService,
+    ApprovalsService,
     ChatService,
     ThreadsService,
     TitlesService,
