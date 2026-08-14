@@ -55,7 +55,7 @@ This plan is written to be defended orally. Every non-obvious decision below car
 2. **External MCP server consumption — Mapbox** — the agent consumes the official `@mapbox/mcp-server` (geocoding, POI/Search Box search, directions, matrix, isochrone, static map, map matching, optimization) via `MCPClient` (stdio via `npx` in dev; hosted Streamable HTTP endpoint as an alternative).
 3. **Custom `travel-profile-mcp` server** — a Mastra `MCPServer` exposing **tools** (`get_traveler_profile`, `update_preferences`), **resources** (`traveler://…` URIs), and **prompts** (`plan_trip`, `refine_itinerary`). Registered in-process on the Mastra instance for the agent, and exposable over **stdio** for MCP Inspector / interop demos.
 4. **Approval-gated `update_preferences` write path (HITL)** — `requireApproval: true` on the tool, surfaced through the AI SDK v6 UI message stream and resumed from the first-party controller.
-5. **Native-vs-MCP measurement (primary experiment)** — the Frankfurter MCP twin (`https://mcp.frankfurter.dev/`) reached over MCP versus the Phase 2 native `convert_currency` REST tool, holding the upstream service constant so transport is the only variable. Data source: `mastra_ai_spans`.
+5. **Native-vs-MCP measurement (primary experiment)** — the Frankfurter MCP twin (`https://mcp.frankfurter.dev/`) reached over MCP versus the Phase 2 native `convert_currency` REST tool, holding the upstream service constant so transport is the only variable. Data source: `mastra_ai_spans` — **for the token and span-type halves**; latency is taken at the tool boundary instead, for the reasons in ADR-0004. The twin is registered by the measurement harness and is deliberately **not** part of the shipped toolset (stage 4 departure 1).
 6. **`trips` table + `TripsModule`** — durable structured itinerary output; the database (not the transcript) is the source of truth.
 7. **Security demonstration prep** — a prompt-injection seed in simulated supply data and a tool-poisoning discussion, positioned for the Phase 6 defence demo.
 
@@ -103,7 +103,7 @@ Everything below was checked against current npm/official docs, not old blog pos
 **`@mastra/mcp` (MCPClient):**
 - Latest `1.15.0`. `MCPClient({ id?, servers, timeout? })`. Transport auto-detected: `command` ⇒ stdio; `url` ⇒ **tries Streamable HTTP first, falls back to legacy SSE**. `[API DRIFT]` older `@mastra/mcp` docs used `getTools()`/`getToolsets()`; current 1.x methods are **`listTools()`** (static, pass to `Agent({ tools })`), **`listToolsets()`** (dynamic per-user, pass to `agent.stream(prompt, { toolsets })`), plus `listToolsWithErrors()` and cacheable `listToolDefinitions()`/`toolsFromDefinitions()`. The deprecated `MastraMCPClient` / `MCPConfiguration` classes were **removed** in the v1 upgrade — use `MCPClient` only. Connections are lazy (opened on first `listTools()`).
 - stdio server config: `{ command, args, env, inheritDefaultEnv?, timeout? }`. **[API DRIFT / security]** stdio subprocesses do **not** inherit the full parent env — only a curated whitelist (`HOME`, `PATH`, `SHELL`, `USER`, … on POSIX) plus explicit `env`. Secrets (e.g., `MAPBOX_ACCESS_TOKEN`) must be passed explicitly in `env`; `inheritDefaultEnv: false` restricts the subprocess to only the listed vars.
-- HTTP server config: `{ url, requestInit?, eventSourceInit?, fetch?, authProvider?, allowedHosts?, requireToolApproval? }`. A custom `fetch(url, init, requestContext)` receives a third `requestContext` arg for per-request auth forwarding.
+- HTTP server config: `{ url, requestInit?, eventSourceInit?, fetch?, authProvider?, ~~allowedHosts?~~, requireToolApproval? }`. A custom `fetch(url, init, requestContext)` receives a third `requestContext` arg for per-request auth forwarding. **[Corrected, Stage 4]** `allowedHosts` has **zero occurrences** in `@mastra/mcp@1.15.0` — the same class of drift as `inheritDefaultEnv` on the stdio arm. The option that does exist and matters is **`connectTimeout`** (HTTP-only, default **3 000 ms**), distinct from the client-wide `timeout`: it is the window in which Streamable HTTP is tried before falling back to SSE, so it sits inside any cold-call latency figure.
 - `requireToolApproval: boolean | (fn)` on a server definition gates *external* MCP tools through the same HITL flow.
 - `.resources` (`list`, `templates`, `read`, `subscribe`, `onUpdated`), `.prompts` (`list`, `get`), `.elicitation.onRequest`, `.progress.onUpdate`, `.tools.onListChanged` properties all present in 1.x.
 - OAuth: `MCPOAuthClientProvider` + `authProvider` (for consuming *protected* remote servers — relevant only if we consume Mapbox's hosted OAuth endpoint; see below).
@@ -126,10 +126,10 @@ Everything below was checked against current npm/official docs, not old blog pos
 
 **Frankfurter MCP server (the twin):**
 - Official `lineofflight/frankfurter-mcp`, hosted at **`https://mcp.frankfurter.dev/`**, transport **Streamable HTTP** (`POST /`) — **[API DRIFT]** older material described SSE; the current official server is Streamable HTTP. Self-hostable via npm/Docker (`PORT`, `FRANKFURTER_API_URL`).
-- Tools: `convert` (primary; returns a `{ amount, currency }` money object rounded to the target's minor units), `get_rates`, `list_currencies`, `list_providers`. Thin **stateless** proxy over Frankfurter **v2** blended reference rates ⇒ **includes RSD**, matching the native tool. Daily reference rates, no API key, soft fair-use limits.
+- Tools: `convert` (primary; returns a `{ amount, currency }` money object rounded to the target's minor units), `get_rates`, `list_currencies`, ~~`list_providers`~~. Thin **stateless** proxy over Frankfurter **v2** blended reference rates ⇒ **includes RSD**, matching the native tool. Daily reference rates, no API key, soft fair-use limits. **[Corrected, Stage 4 — measured, 2026-08-14]** the live server advertises **three** tools, not four: `list_providers` is not advertised. `convert` sends its money object as **text**, not as `structuredContent`, so `@mastra/mcp`'s `structuredContent` branch never fires for this server and a consumer parses `content[0].text` itself. The "soft fair-use limits" are real and progressive rather than a 429: repeated failing requests are answered in ~130 ms at first and then stalled for 13–25 s (departure 8).
 
 **MCP spec 2025-11-25 — what the thesis can claim:**
-- **Demonstrated (implemented):** tools, resources, prompts (all three primitives on the custom server); stdio transport; Streamable HTTP transport (consumed from Mapbox/Frankfurter); HITL approval; elicitation at protocol level (Inspector-proven).
+- **Demonstrated (implemented):** tools, resources, prompts (all three primitives on the custom server); stdio transport; Streamable HTTP transport (consumed from ~~Mapbox/~~**Frankfurter**); HITL approval; elicitation at protocol level (Inspector-proven). **[Corrected, Stage 4]** this line was *false* until stage 4 — Mapbox runs over stdio and risk 3 closed by never needing its hosted OAuth endpoint, so nothing in this project had spoken Streamable HTTP. Frankfurter is the first, and it is what makes the claim true.
 - **Described (not implemented):** OAuth authorization (OpenID Connect Discovery, Client ID Metadata Documents, incremental scope consent via `WWW-Authenticate`, Protected Resource Metadata), experimental **Tasks**, **Sampling** (incl. sampling-with-tools, SEP-1577). Elicitation *as a live-chat feature*.
 - Streamable HTTP session semantics: sessions keyed by `mcp-session-id`; stateless/serverless mode disables sessions and therefore elicitation/subscriptions.
 
@@ -408,11 +408,107 @@ Test strategy is constant across stages and matches the project's constraints: *
 
 **Settles for later stages.** The measurement methodology reused for any further MCP-vs-native discussion.
 
+> **Departures from this stage as written, recorded 2026-08-14.**
+>
+> **1. The twin is registered by the harness, never by the application** — task 1
+> says "expose its `convert` tool to the agent … alongside the native
+> `convert_currency`". It is not shipped, and the measurement is what justifies
+> that rather than taste. The twin is strictly worse at the same job: MCP
+> `convert` answers `{ amount, currency }` pre-rounded to the target's minor
+> units and has nowhere to report that Frankfurter rolled the date back over a
+> weekend, which the native tool does report (§4.5.44). It costs **~594 prompt
+> tokens on every turn**. And with both in the set the model chose the **native**
+> tool on 4 turns out of 4 — so shipping both would buy the user nothing, cost
+> them tokens, and remove the experiment's control over which path a conversion
+> takes. `buildMcpServers` is untouched; `McpService` never learns about a second
+> server, which also avoids a real refactor (it holds one `cached` set and one
+> `retryAfter`, so a second server would let one outage disable the other).
+> ADR-0004.
+>
+> **2. The tool is `frankfurter_convert`, not `convert_currency_mcp`.** Task 1's
+> suggested name would require re-keying, and `selectMapboxTools`' own comment
+> plus `mcp.constants.ts:22-27` already record why that is wrong: the record key
+> *is* the wire `toolName`, the transcript entry and the `mastra_ai_spans` row
+> (§4.5.40). Re-keying would also detach the tool from the server the measurement
+> must attribute it to.
+>
+> **3. Latency is measured at the tool boundary, not from spans — and that is
+> ADR-0004.** Task 3 names `mastra_ai_spans` as the source for latency. Three
+> facts make it the wrong primary source: an agent turn is dominated by the
+> model, the free tier allows **5 chat requests a minute and 20 a day** (measured,
+> and three times tighter than the lite quota `eval:scope` paces for), and the
+> table has no duration column — latency is `endedAt - startedAt` at millisecond
+> resolution against a ~78 ms effect. Spans are still read, and they carry what
+> only they can: `usage.inputTokens` from the provider's own tokeniser, and the
+> **span type**, which separates the arms for free.
+>
+> **4. `mcp_tool_call` is a distinct span type, and nothing in this plan
+> anticipated it.** `@mastra/core` chooses it over `tool_call` purely on the
+> presence of `tool.mcpMetadata` (`dist/utils-CCbB2dG1.js:444`), which
+> `@mastra/mcp` stamps on every tool it builds (`dist/index.js:32280`), and
+> records `attributes.mcpServer` alongside. So the discriminator the experiment
+> needs was free. It survives `wrapMcpTools`'s object spread only because the
+> property is own and enumerable — asserted, not assumed, and confirmed end to
+> end by a live turn.
+>
+> **5. Task 2's "schema mapping" turned out to be the most interesting result,
+> and it is a *fidelity* finding rather than a mapping one.** The values agree
+> exactly (RSD both directions, a cross pair, a historical date). What differs is
+> what each arm can *say*: the twin cannot report the rollback date, rounds to the
+> target's minor units upstream (so EUR→JPY differs by 0.0577), and passes the
+> upstream's raw body through on failure — `Error: Frankfurter API 422:
+> {"status":422,"message":"invalid currency: XYZ"}` where the native tool
+> produces a sentence naming the codes.
+>
+> **6. §5's tool list is stale, and `allowedHosts` does not exist.** The live
+> server advertises **three** tools — `convert`, `get_rates`, `list_currencies`
+> — not four; `list_providers` is not advertised. Separately,
+> `allowedHosts`, which §5 lists on the HTTP server config, has **zero
+> occurrences** in `@mastra/mcp@1.15.0`; the real option in that area is
+> `connectTimeout` (HTTP-only, default 3 000 ms, distinct from `timeout`). Both
+> are the same class of drift as `inheritDefaultEnv` on the stdio arm.
+>
+> **7. §5's "Streamable HTTP transport (consumed from Mapbox/Frankfurter)" was
+> false until this stage.** Mapbox runs over stdio and risk 3 was closed by never
+> needing the hosted OAuth endpoint, so nothing in this project had spoken
+> Streamable HTTP. Frankfurter is the first, which is what moves that line of the
+> thesis's *Demonstrated* list from aspiration to fact — and it is also what
+> finally makes `fetch?: MastraFetchLike` reachable, so
+> `frankfurter-client.spec.ts` drives a **real `MCPClient`** through a full
+> handshake with no network. That was flagged as the stage's one implementation
+> risk and it did not materialise.
+>
+> **8. The first run measured a fair-use policy and would have reported it as
+> transport latency.** Driving the deliberately-invalid case ten times taught
+> Frankfurter to stall: the unwrapped MCP arm's last calls took 13.0, 13.5, 18.0
+> and **25.3 s**, and the stalling bled into three neighbouring valid calls. Error
+> cases are now measured **once**, repetitions cover only cases expected to
+> succeed, and iterations are paced. Two things fall out. The corrected run has
+> zero unexpected failures. And the per-call deadline earned its keep in a live
+> run rather than only in a unit spec — the wrapped arm was abandoned at 8 s
+> exactly where the unwrapped one waited 25.
+>
+> **9. `estimateTokens` understates a tool definition by ~2.5×, which makes every
+> token figure this project has published a floor.** 929 chars of extra tool
+> definition cost **~594 tokens** — 1.57 chars per token, against the 4.0 the
+> helper assumes. A JSON Schema is braces, quotes and keywords, not prose. So
+> `verify:mapbox`'s "~328 tokens per turn" for the Mapbox allowlist is nearer 800.
+> The helper is left at 4 for continuity; `docs/02-tech-stack.md` §3.9 and §5 now
+> say to read its output as a floor.
+>
+> **10. `agent.stream()` swallows a mid-stream 429, so counting exceptions
+> reports a degraded run as clean.** The first reporter printed a confident
+> "0.66 chars per token" from a median over one turn against a median over two,
+> with a tick beside it. The harness now counts *usable* turns and withholds the
+> comparison entirely rather than publishing a degraded one — the same lesson
+> `eval:scope` records, in a different service.
+
 **DoD checklist.**
-- [ ] Both tools convert EUR↔RSD correctly and agree within reference-rate tolerance.
-- [ ] `mastra_ai_spans` yields latency + token-overhead numbers for both paths.
-- [ ] `npm run eval:mcp` produces a reproducible results table; protocol documented.
-- [ ] `npm test` remains network-free (measurement is separate).
+- [x] Both tools convert EUR↔RSD correctly and agree within reference-rate tolerance — exactly, in both directions, plus a cross pair and a historical date. The only value divergence is EUR→JPY (Δ 0.0577), from the twin's upstream rounding to zero minor units.
+- [x] `mastra_ai_spans` yields latency + token-overhead numbers for both paths — token overhead from `usage.inputTokens` (native 3 141.5 vs MCP 3 735 for one extra tool); span-sourced tool latency and the `tool_call`/`mcp_tool_call` discriminator confirmed on a live turn. Latency's *primary* source is the tool boundary, per departure 3 and ADR-0004.
+- [x] `npm run eval:mcp` produces a reproducible results table; protocol documented — `docs/eval/native-vs-mcp.md` + `.csv` generated, protocol and interpretation in `docs/eval/README.md`, methodology in ADR-0004.
+- [x] `npm test` remains network-free (measurement is separate) — and the coverage went *up*: `frankfurter-client.spec.ts` runs a real `MCPClient` over an injected `fetch`.
+- [x] Full suite green — **537** (384 unit + 153 e2e), 2026-08-14. `openapi.json` unchanged at 21 paths / 25 operations: stage 4 adds no HTTP route. Pre-existing `tsc` error count still **12**.
 
 ---
 
@@ -476,8 +572,8 @@ Test strategy is constant across stages and matches the project's constraints: *
 | 2 | A v2 SDK package is pulled in, silently moving off spec 2025-11-25 | ~~Medium~~ **Occurred** | High (violates hard rule) | **Mitigated, Stage 0**, and it was not hoisting — `@mastra/mcp@1.16.0` depends on the five v2 packages *directly*, so `latest` is off-spec. Pinned to `1.15.0` exact plus an explicit `@modelcontextprotocol/sdk@1.30.0`; `src/mcp/__tests__/mcp-sdk-boundary.spec.ts` fails the suite on any v2 package at any lockfile depth. Residual risk: `@mastra/mcp` is frozen, so later fixes in it are unreachable. |
 | 3 | ~~Mapbox hosted endpoint requires OAuth; dev friction / no per-user token~~ | — | — | **Closed, Stage 1.** stdio with a token works; the hosted OAuth endpoint was never needed. |
 | 4 | Mapbox has no hard spending cap; agent loop runs up cost | Low | Medium | **Mitigated, Stage 1**, by three independent bounds: `MAPBOX_CALLS_PER_TURN = 6` enforced per turn (not per step — see departure 2); `THROTTLE_CHAT` at 10 turns/min per IP, so ≤ 60 calls/min; and Mastra's own default `stopWhen: stepCountIs(5)`, which caps *sequential* calls at four regardless. A fourth, outside the code: the Mapbox account carries **no payment method**, so exceeding the free tier suspends the service instead of billing it — the only genuinely hard cap available, since Mapbox offers none. |
-| 5 | Frankfurter MCP twin transport/schema drift (SSE→Streamable HTTP already happened once) | Medium | Medium | Client auto-negotiates Streamable HTTP→SSE; seam isolates tests; `[API DRIFT]` re-verified before the eval run. |
-| 6 | Wrong Frankfurter server (v1, no RSD) chosen, breaking parity | Low | High (invalidates experiment) | Explicitly use official `lineofflight` v2 server; assert RSD present in the eval harness. |
+| 5 | ~~Frankfurter MCP twin transport/schema drift (SSE→Streamable HTTP already happened once)~~ | — | — | **Closed, Stage 4.** Re-verified 2026-08-14: Streamable HTTP on `POST /` (a `GET /` answers 405). Drift did occur, but in the *tool list* rather than the transport — three tools advertised, not four; `list_providers` absent. The `fetch` seam isolates tests, and `--probe` re-checks the live contract on demand. |
+| 6 | ~~Wrong Frankfurter server (v1, no RSD) chosen, breaking parity~~ | — | — | **Closed, Stage 4.** The official `lineofflight` v2 server is used and pinned in `FRANKFURTER_URL`; RSD converts correctly **in both directions**, and both arms agree exactly. `mcp-config.spec.ts` asserts the URL, and the rejection of the v1-wrapping `anirbanbasu` server is recorded in the constant's own doc comment. |
 | 7 | Elicitation live-chat wiring underestimated | Medium | Low | Descoped to protocol-level demo (Decision 4.5); approval covers user-facing HITL. |
 | 8 | ~~Approval stream part names differ from assumption in `@mastra/ai-sdk@1.7.2`~~ | ~~Medium~~ **Occurred, mildly** | Low | **Closed, Stage 3.** The name was right and the *count* was wrong: one `tool-call-approval` chunk becomes **two** v6 parts, the second carrying `runId`/`toolName`/`args`. Verified against the installed bundle rather than adapted after a failure; stage 3 departure 2. |
 | 9 | Part-time budget overrun across Stages 3–5 | High | Medium | `trips` (Stage 5) is the pre-designated cut to Phase 5 (Decision 4.4); Stage 7 is already optional. |
@@ -491,7 +587,8 @@ Test strategy is constant across stages and matches the project's constraints: *
 | MCP client integration / interoperability | 1, 4 | Consuming an external third-party server (Mapbox) and an official twin (Frankfurter) |
 | Transport & identity under MCP | 2, 4, 7 | stdio vs Streamable HTTP; the per-request identity problem and the in-process resolution (ADR-0003) |
 | Human-in-the-loop | 3 | Approval-gated write path mapped to AI SDK v6 stream parts |
-| Empirical evaluation | 4 | Native-vs-MCP latency + token-overhead measurement (transport isolated) |
+| Empirical evaluation | 4 | Native-vs-MCP latency + token-overhead measurement (transport isolated). **Delivered:** MCP costs ~3.6× a native REST call (29.8 → 108.0 ms warm median) and ~594 prompt tokens a turn for one tool; the values agree but the twin loses the rate's date and leaks the upstream's raw error body. Methodology in ADR-0004, results in `docs/eval/` |
+| Measurement methodology | 4 | Why the stopwatch goes at the tool boundary rather than across an agent turn (ADR-0004), and the secondary result that a chars-per-token heuristic understates a serialised tool definition by ~2.5× |
 | Durable agent output | 5 | `trips` as source of truth for itineraries |
 | Security of agentic MCP systems | 6 | Indirect prompt injection + tool poisoning, with mitigations |
 | Further work | 3.2, 7, 9 | OAuth authorization, tasks, sampling, v2 SDK / 2026-07-28 spec, HTTP-exposed custom server, live elicitation |
@@ -510,7 +607,7 @@ Test strategy is constant across stages and matches the project's constraints: *
 - [ ] The agent consumes **one external MCP server** (Mapbox) and one **custom MCP server** (`travel-profile-mcp`), satisfying the MVP.
 - [ ] The custom server demonstrates **all three MCP primitives** (tools, resources, prompts) and is proven standard-compliant **independent of the agent** via MCP Inspector.
 - [ ] **HITL approval** gates the `update_preferences` write path end-to-end through the AI SDK v6 stream and first-party controller; hard rule 4 holds everywhere.
-- [ ] The **native-vs-MCP measurement** (Frankfurter twin) is reproducible via `npm run eval:mcp` and yields latency + token-overhead numbers from `mastra_ai_spans`.
+- [x] The **native-vs-MCP measurement** (Frankfurter twin) is reproducible via `npm run eval:mcp` and yields latency + token-overhead numbers from `mastra_ai_spans` — token overhead and the span-type discriminator from the table; latency's primary source is the tool boundary instead, per [ADR-0004](../adr/0004-measure-mcp-overhead-at-the-tool-boundary.md). Results in [`docs/eval/`](../eval/README.md).
 - [ ] `trips` + `TripsModule` persist durable itineraries (or the cut to Phase 5 is recorded with rationale).
 - [ ] Security demo seed + tool-poisoning note exist; Phase-3/Phase-6 split recorded.
 - [ ] MCP stays on spec **2025-11-25** and SDK **`^1.x`**; lockfile-guard proves no v2 packages present.

@@ -40,6 +40,7 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Complete.** Read it for how the agent was built and why — Mastra runtime, streaming chat, memory threads, native tools, scope guardrail, tracing. Every stage records its departures from the written plan, and several correct it. |
 | [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | **Active.** The current plan. MCP client and servers, HITL approval, the native-vs-MCP measurement. Read its §2 and §5 before touching anything MCP — §5 records which API facts were verified and which are still flagged `[verify at install]`. |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Before adding an agent skill, and before trusting one. How they are installed and committed, and the table of where their generic advice is wrong for this repository. |
+| [`docs/eval/README.md`](docs/eval/README.md) | Before citing any measured number, and before changing a measurement script. What has been measured, at which boundary, and what the figures do **not** support. The tables beside it are generated — never hand-edit them. |
 
 **The `mastra` skill is installed** and is the right way to look up Mastra APIs —
 its own rule is to read the embedded docs of the *installed* version before
@@ -105,12 +106,16 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 3 of 6 — *MCP integration* — is **in progress**, on
   [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
-  Stages 0, 1, 2 and 3 are complete: the agent consumes an external MCP server
-  (Mapbox, over stdio), this project exposes one of its own (`travel-profile`,
-  all three primitives, Inspector-proven), and the one write tool is gated by a
-  human approval that streams out and is answered on its own route. That is the
-  phase MVP plus its HITL requirement. Stage 4 (the Frankfurter twin and the
-  native-vs-MCP measurement) is next. Phase 2 is complete (phases are defined in
+  Stages 0, 1, 2, 3 and 4 are complete: the agent consumes an external MCP
+  server (Mapbox, over stdio), this project exposes one of its own
+  (`travel-profile`, all three primitives, Inspector-proven), the one write tool
+  is gated by a human approval that streams out and is answered on its own
+  route, and the native-vs-MCP measurement is reproducible via
+  `npm run eval:mcp` with its results in [`docs/eval/`](docs/eval/README.md).
+  That is the phase MVP, its HITL requirement and its headline experiment.
+  Stage 5 (`trips` + `TripsModule`) is next — and it is the pre-designated cut to
+  phase 5 if the budget runs short (plan 03 decision 4.4). Phase 2 is complete
+  (phases are defined in
   [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
@@ -859,7 +864,7 @@ Facts stage 7 settled:
 | 1 | MCP client foundation + Mapbox integration | **complete** |
 | 2 | Custom `travel-profile-mcp` server (tools + resources + prompts) | **complete** |
 | 3 | Approval-gated `update_preferences` write path (HITL) | **complete** |
-| 4 | Frankfurter MCP twin: native-vs-MCP measurement | not started |
+| 4 | Frankfurter MCP twin: native-vs-MCP measurement | **complete** |
 | 5 | `trips` table + `TripsModule` | not started |
 | 6 | Security demonstration prep | not started |
 | 7 | *(stretch)* Streamable HTTP exposure of the custom server | not started |
@@ -1231,6 +1236,109 @@ Facts stage 3 settled:
     `openapi.json` is now **21 paths / 25 operations** and both export scripts
     were run. The pre-existing `tsc` error count (§4.6.8) is still **12**.
 
+Facts stage 4 settled:
+
+43. **`mcp_tool_call` is its own span type, and it is the measurement's
+    discriminator for free.** `@mastra/core` chooses it over `tool_call` purely
+    on the presence of `tool.mcpMetadata`
+    (`dist/utils-CCbB2dG1.js:444`), which `@mastra/mcp` stamps on every tool it
+    builds (`dist/index.js:32280`), recording `attributes.mcpServer` and
+    `serverVersion` beside it. So native and MCP calls separate themselves in
+    `mastra_ai_spans` with no name matching. It survives `wrapMcpTools`'s
+    `{ ...tool, execute }` spread only because the property is own and
+    enumerable — asserted in a unit spec and confirmed end to end by a live
+    turn, because if it silently stopped being true the experiment would compare
+    `tool_call` against `tool_call` and nothing would fail.
+44. **The Frankfurter twin is registered by the eval harness and never by the
+    application.** `buildMcpServers` is unchanged, so no deployment connects to
+    it and `McpService` still knows one server. Three measured reasons, in
+    [`docs/adr/0004`](docs/adr/0004-measure-mcp-overhead-at-the-tool-boundary.md):
+    it cannot report the rollback date the native tool reports (§4.5.44), it
+    costs **~594 prompt tokens every turn**, and with both tools in the set the
+    model chose the **native** one on 4 turns out of 4. Keeping `McpService`
+    single-server also dodges a real refactor — it holds one `cached` set and one
+    `retryAfter`, so a second server would let one outage disable the other.
+45. **The wire name is `frankfurter_convert`, not the plan's
+    `convert_currency_mcp`.** `selectAllowedTools` matches the namespaced key
+    `${serverName}_${toolName}` and never re-keys, because the record key *is*
+    the wire `toolName`, the transcript entry and the `mastra_ai_spans` row
+    (§4.5.40). Re-keying would also detach the tool from the server the
+    measurement must attribute it to.
+46. **Everything user-visible in `wrapMcpTools` is now per-server, and it was
+    literally `'map'` before.** A failed currency conversion would have told the
+    user the *map* service could not answer. The labels resolve from the tool's
+    server prefix through `serviceLabelFor`, and Frankfurter's label is
+    deliberately the same word the native `convert_currency` tool already passes
+    to `describeUpstreamFailure`, so both arms fail in identical wording. **The
+    strings must stay byte-identical for Mapbox** — they stream as
+    `data-agent-step` chunks and `test/agent-mcp-tool-turn.e2e-spec.ts` asserts
+    them on the wire; a first draft wrote "Looking *up* the map…" and broke it.
+    The per-turn budget is likewise keyed on `(RequestContext, serverName)`
+    rather than the context alone, or a free currency lookup would spend a paid
+    map lookup.
+47. **`renderToolGuidance` decides `hasMaps` from a `mapbox_` prefix, not from
+    `mcpToolIds.length > 0`.** The old test was a safe reading of "any MCP tool
+    means Mapbox" only while Mapbox was the only server. A load that resolves the
+    currency twin but not Mapbox — the harness's ordinary state, and any run with
+    no token — would otherwise produce a prompt claiming map capability the agent
+    does not have, and the agent answers capability questions *from that list*.
+48. **The measurement is three layers, and latency is taken at the tool boundary
+    rather than across a turn** (ADR-0004). Warm medians on 2026-08-14:
+    **native 29.8 ms, MCP 108.0 ms** — ~3.6×, +78 ms a lookup — with the
+    project's own wrapper costing nothing detectable (`mcp` 108.0 vs `mcp-raw`
+    109.0). Values agree exactly except EUR→JPY (Δ 0.0577, the twin rounding to
+    zero minor units upstream). Protocol and interpretation in
+    [`docs/eval/README.md`](docs/eval/README.md); generated tables in the same
+    directory, and they carry a "do not hand-edit" header.
+49. **`estimateTokens` understates a *tool definition* by ~2.5×, so every token
+    figure this project has published is a floor.** 929 chars of extra tool
+    definition cost ~594 real tokens — **1.57** chars per token against the 4.0
+    the helper assumes, because a serialised JSON Schema is braces, quotes and
+    keywords rather than prose. `verify:mapbox`'s "~328 tokens per turn" for the
+    Mapbox allowlist is nearer 800. The helper is left at 4 for continuity across
+    already-published figures, and `docs/02-tech-stack.md` §3.9/§5 now say so.
+50. **The chat model's free tier is 5 requests a minute and 20 a day**, measured
+    — three times tighter than the lite model's 15/min that `eval:scope` paces
+    for. A script written against the lite figure exhausts the chat quota. Worse,
+    **`agent.stream()` swallows a mid-stream 429**: the turn returns without
+    throwing, so counting caught exceptions reports a degraded run as clean. The
+    first reporter printed a confident "0.66 chars per token" from a median over
+    one turn against a median over two, with a tick beside it. `eval-mcp.ts` now
+    counts *usable* turns and withholds the comparison rather than publishing a
+    degraded one.
+51. **Repeated failing requests to Frankfurter are stalled, not refused**, and
+    the first run measured that and would have reported it as transport latency.
+    Invalid-currency calls answer in ~130 ms at first, then take 13–25 s. Error
+    cases are now run **once**, repetitions cover only cases expected to succeed,
+    and iterations are paced. It also produced live evidence for a
+    previously-only-unit-tested decision: the unwrapped MCP call held a request
+    open for **25.3 s** where the wrapped one was abandoned at 8.
+52. **`src/mcp/eval/spans.ts` is the only code in `src/` that reads
+    `mastra_ai_spans`,** and its location is load-bearing:
+    `mastra-boundary.spec.ts` scans `src/database/` and forbids any mention of a
+    `mastra_` table there, so the obvious home would fail the suite. It is
+    imported by no module — only by `src/scripts/eval-mcp.ts`.
+53. **A real `MCPClient` now runs inside `npm test`, with no network.** The HTTP
+    arm's `fetch?: MastraFetchLike` is the only transport seam `@mastra/mcp`
+    offers, and stage 1's stdio server could not reach it — so JSON-RPC framing,
+    transport negotiation and the conversion of an advertised JSON Schema into a
+    Mastra tool had never been covered. `src/mcp/__tests__/mcp-http-stub.ts`
+    answers the four messages a `listTools()`/`callTool()` cycle sends; three
+    details came out of the SDK rather than a guess (a notification must answer
+    **202**; the standalone SSE stream is declined with **405**; a request may be
+    answered with plain `application/json`).
+54. **§5's "Streamable HTTP transport (consumed from Mapbox/Frankfurter)" was
+    false until this stage.** Mapbox is stdio and the hosted OAuth endpoint was
+    never needed (risk 3), so nothing had spoken Streamable HTTP. Frankfurter is
+    the first, which is what moves that line of the thesis's *Demonstrated* list
+    from aspiration to fact.
+55. **The suite is 384 unit + 153 e2e = 537 specs**, green on 2026-08-14.
+    `openapi.json` is unchanged at 21 paths / 25 operations — stage 4 adds no
+    route, so neither export script was run. The pre-existing `tsc` error count
+    (§4.6.8) is still **12**. `npm run verify:mapbox` and
+    `npm run verify:mcp-server` both still pass, which matters because stage 4
+    changed the wrapper and the allowlist selector they both depend on.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -1251,6 +1359,7 @@ the next session reads the right file and finds nothing. Route it deliberately.
 | Progress through the active plan | `CLAUDE.md` §4 checklist, **and** the plan's own Definition of Done boxes |
 | A significant decision that spans documents, or that **reverses** an earlier one | `docs/adr/NNNN-<slug>.md` — see `docs/adr/README.md` |
 | Work belonging to a later phase | A new `docs/plans/NN-<slug>.md`, written when the previous plan completes — not before |
+| A measured result, or a change to how something is measured | `docs/eval/README.md` — the protocol, the boundary it was taken at, and what it does not support. The tables and CSVs beside it are **generated**; regenerate them, never edit them |
 | A finding true only for this session (a debugging detail, a temporary workaround) | Nowhere in `docs/`. Report it in the reply |
 
 ### 5.2 When to create a new document
@@ -1266,6 +1375,7 @@ Documents already anticipated — create them when their phase begins, not befor
 | `docs/05-security-model.md` | Phase 3, with the first MCP server | Threat model for the agentic surface: prompt injection, tool poisoning, the `userId` trust boundary, approval gating. Phase 1's auth security stays in `01`/`03` |
 | `docs/06-frontend-conventions.md` | Phase 4, with the first frontend code | Frontend structure, state, the generated API client |
 | ~~`docs/plans/03-<slug>.md`~~ | **Created** — [`03-mcp-integration.md`](docs/plans/03-mcp-integration.md), active | MCP servers and clients, the approval-gated `update_preferences` tool, the `trips` table, the native-vs-MCP measurement |
+| ~~`docs/eval/`~~ | **Created** — plan 03 stage 4 | Measured results and their protocols. `README.md` is written; everything else in it is generated by an eval script and carries a "do not hand-edit" header |
 
 Creating a document is not finished until it is **registered**: add it to §2
 above, add it to the repository map in §8, and link to it from whichever document
@@ -1273,10 +1383,19 @@ previously owned that content.
 
 ### 5.3 What never goes in `docs/`
 
-Secrets or real credentials; generated artefacts other than `openapi.json`;
-narration of work already visible in git history; and speculative design for
-phases that have not started — that belongs in the plan for that phase, written
-when the phase begins.
+Secrets or real credentials; narration of work already visible in git history;
+and speculative design for phases that have not started — that belongs in the
+plan for that phase, written when the phase begins.
+
+**Generated artefacts are the exception, and there are exactly two kinds.**
+`backend/openapi.json` is one. The other is `docs/eval/` — the measured results
+and their raw samples, written by the eval scripts. Both are committed for the
+same reason: an artefact that has to be regenerated to be read is one nobody
+checks, and a thesis result that exists only on the machine that produced it is
+not a result. Both carry a "do not hand-edit" header, and editing one instead of
+re-running its generator is the mistake the header exists to prevent — the
+numbers would then disagree with the script that claims to produce them, which is
+worse than having no numbers.
 
 ---
 
@@ -1336,6 +1455,20 @@ npm run mail:preview -- you@example.com   # render every template into Mailpit
 npm run eval:scope                # scope-classifier accuracy over the labelled
                                   # set, against the REAL lite model (~2.3 min,
                                   # paced for the free tier). Not part of `npm test`.
+npm run eval:mcp                  # the native-vs-MCP measurement (plan 03 stage
+                                  # 4): the SAME upstream (Frankfurter v2) as a
+                                  # native REST call and over MCP, so transport
+                                  # is the only variable. Writes docs/eval/.
+                                  #   -- --probe       reconnaissance only: live
+                                  #                    tool list, token costs,
+                                  #                    raw success/failure shapes
+                                  #   -- --skip-agent  layers 1 and 3 only: no
+                                  #                    model, no quota, no key
+                                  #   -- --reps=N      layer 1 repetitions (10)
+                                  # The full run needs db:migrate and daily model
+                                  # quota — the chat tier is 5/min and 20/day, so
+                                  # layer 2 is the part that will refuse to
+                                  # report. Not part of `npm test`.
 npm run verify:mapbox             # spawns the real Mapbox MCP server over stdio:
                                   # lists its tools with token costs, reconciles
                                   # the allowlist, runs a geocode and a directions
@@ -1411,7 +1544,12 @@ itinera/
 │  ├─ adr/                # architecture decision records — see adr/README.md
 │  │  ├─ 0001-no-database-lookup-when-verifying-an-access-token.md
 │  │  ├─ 0002-first-party-agent-http-surface.md
-│  │  └─ 0003-stdio-first-custom-mcp-server.md
+│  │  ├─ 0003-stdio-first-custom-mcp-server.md
+│  │  └─ 0004-measure-mcp-overhead-at-the-tool-boundary.md
+│  ├─ eval/              # measured results — README.md is written, the rest
+│  │  ├─ README.md       #   is generated by npm run eval:mcp and not hand-edited
+│  │  ├─ native-vs-mcp.md
+│  │  └─ native-vs-mcp.csv
 │  └─ plans/
 │     ├─ 01-bootstrap-and-auth.md
 │     ├─ 02-agent-core.md
@@ -1421,7 +1559,8 @@ itinera/
 │  │  ├─ agent/           #     Mastra instance, identity contract, /api/v1/agent
 │  │  │  ├─ guardrails/   #       scope classifier, fixed refusals, eval set
 │  │  │  └─ tools/        #       native tools + the only outbound HTTP in src/
-│  │  ├─ mcp/             #     MCP clients: server definitions, allowlist, McpModule
+│  │  ├─ mcp/             #     MCP clients: server definitions, allowlists, McpModule
+│  │  │  ├─ eval/         #       the native-vs-MCP measurement's fixture + span reader
 │  │  │  └─ travel-profile/ #     the server this project exposes — see adr/0003
 │  │  └─ modules/         #     auth/, users/, mail/, health/
 │  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file

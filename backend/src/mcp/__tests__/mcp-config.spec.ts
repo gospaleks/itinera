@@ -6,8 +6,16 @@ import {
   type AppConfiguration,
 } from '../../config/configuration';
 import { validateEnv } from '../../config/env.schema';
-import { buildMcpServers, selectMapboxTools } from '../mcp.config';
 import {
+  buildFrankfurterServer,
+  buildMcpServers,
+  selectFrankfurterTools,
+  selectMapboxTools,
+} from '../mcp.config';
+import {
+  FRANKFURTER_SERVER_NAME,
+  FRANKFURTER_TOOLS,
+  FRANKFURTER_URL,
   MAPBOX_PACKAGE,
   MAPBOX_SERVER_NAME,
   MAPBOX_TOOLS,
@@ -202,5 +210,82 @@ describe('the Mapbox allowlist', () => {
     // do last week.
     expect(missing).toEqual([dropped]);
     expect(tools).not.toHaveProperty(dropped);
+  });
+});
+
+/**
+ * The Frankfurter server — the stage 4 measurement instrument.
+ *
+ * It is not a capability the agent ships with, so there is nothing here about
+ * `buildMcpServers`: the harness composes this definition into a client of its
+ * own. What these assertions defend is that it stays the *twin* of the native
+ * `convert_currency` tool, because the whole experiment rests on both arms
+ * reaching the same upstream service.
+ */
+describe('buildFrankfurterServer', () => {
+  it('is the HTTP arm, not stdio', () => {
+    const server = buildFrankfurterServer();
+
+    // The two arms of `MastraMCPServerDefinition` are mutually exclusive by
+    // construction, and only the HTTP one carries a `fetch` seam.
+    expect(server.url).toBeInstanceOf(URL);
+    expect(server).not.toHaveProperty('command');
+  });
+
+  it('points at the official v2 twin, which is what preserves RSD parity', () => {
+    // The unofficial `anirbanbasu/frankfurtermcp` wraps v1 by default: ~31 ECB
+    // currencies, no dinar, and an unknown code dropped silently with a 200. A
+    // v1 twin would not be a twin, and the comparison would be invalid rather
+    // than merely different.
+    expect(buildFrankfurterServer().url.href).toBe(FRANKFURTER_URL);
+    expect(FRANKFURTER_URL).toContain('frankfurter.dev');
+  });
+
+  it('needs no credential of any kind', () => {
+    // Unlike Mapbox. This is why it can be registered by a harness on a
+    // machine that has configured nothing.
+    const server = buildFrankfurterServer();
+
+    expect(server).not.toHaveProperty('env');
+    expect(server.requestInit).toBeUndefined();
+    expect(server.authProvider).toBeUndefined();
+  });
+
+  it('carries the same three safety settings as the Mapbox definition', () => {
+    const server = buildFrankfurterServer();
+
+    // A tool failure must not throw into a stream that has already begun; a
+    // third-party server's instructions must not reach our system prompt; and
+    // elicitation is not advertised because there is no way to surface a form
+    // mid-turn.
+    expect(server.onToolError).toBe('return');
+    expect(server.forwardInstructions).toBe(false);
+    expect(server).not.toHaveProperty('capabilities');
+  });
+
+  it('accepts a fetch seam, which is how it runs with no network', () => {
+    const fetch = () => Promise.resolve(new Response('{}'));
+
+    expect(buildFrankfurterServer({ fetch }).fetch).toBe(fetch);
+  });
+
+  it('takes only `convert`, so the token measurement prices only the twin', () => {
+    // `get_rates`, `list_currencies` and `list_providers` have no native
+    // counterpart. Including them would quietly inflate "the MCP twin's token
+    // overhead" with three unrelated tools.
+    expect(FRANKFURTER_TOOLS).toEqual(['convert']);
+  });
+
+  it('selects the twin under the namespaced key the span will record', () => {
+    const key = `${FRANKFURTER_SERVER_NAME}_convert`;
+    const { tools, missing } = selectFrankfurterTools({
+      [key]: fakeTool(key),
+      frankfurter_get_rates: fakeTool('frankfurter_get_rates'),
+    });
+
+    // Not `convert_currency_mcp`, which plan 03 stage 4 suggests: the record
+    // key is the wire name, the transcript name and the `mastra_ai_spans` name.
+    expect(Object.keys(tools)).toEqual([key]);
+    expect(missing).toEqual([]);
   });
 });

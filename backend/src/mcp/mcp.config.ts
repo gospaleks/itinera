@@ -2,6 +2,9 @@ import type { MastraMCPServerDefinition } from '@mastra/mcp';
 
 import type { AppConfiguration } from '../config';
 import {
+  FRANKFURTER_SERVER_NAME,
+  FRANKFURTER_TOOLS,
+  FRANKFURTER_URL,
   MAPBOX_PACKAGE,
   MAPBOX_SERVER_NAME,
   MAPBOX_TOOLS,
@@ -33,17 +36,27 @@ import type { McpToolSet } from './mcp.types';
 type StdioServer = Extract<MastraMCPServerDefinition, { command: string }>;
 
 /**
- * Per-server substitutions, for tests and for later stages.
+ * The HTTP arm of `MastraMCPServerDefinition`, derived for the same two reasons
+ * the stdio arm is: `HttpServerDefinition` is not re-exported from the package
+ * entry point, and the union's two arms are mutually exclusive by construction
+ * (`command?: never` here, `url?: never` there), so a function returning the
+ * union could not be assigned an HTTP object built by spreading in overrides.
+ */
+type HttpServer = Extract<MastraMCPServerDefinition, { url: URL }>;
+
+/**
+ * Per-server substitutions, for tests and for the stage 4 measurement.
  *
- * Empty of useful options today, and shaped now rather than later because
- * stage 4's Frankfurter server is reached over **HTTP**, where `@mastra/mcp`
- * offers a genuine `fetch?: MastraFetchLike` seam. That is the one transport
- * injection point the library actually has, and it will let a real `MCPClient`
- * run inside `npm test` with no network. stdio has no equivalent, which is why
- * stage 1's seam is one level up (`McpToolLoader`).
+ * The `frankfurter` arm is the one that carries a real transport seam:
+ * `fetch?: MastraFetchLike` exists on the HTTP arm alone
+ * (`@mastra/mcp/dist/client/types.d.ts`, where the stdio arm declares
+ * `fetch?: never`), which is what lets a **real `MCPClient`** run inside
+ * `npm test` with no network. stdio has no equivalent, which is why stage 1's
+ * Mapbox seam had to be one level up, at `McpToolLoader`.
  */
 export interface McpServerOverrides {
   mapbox?: Partial<StdioServer>;
+  frankfurter?: Partial<HttpServer>;
 }
 
 /**
@@ -114,6 +127,51 @@ export function buildMapboxServer(
 }
 
 /**
+ * The Frankfurter server, over Streamable HTTP.
+ *
+ * **Not registered by `buildMcpServers`, deliberately — this is a measurement
+ * instrument, not a capability.** The agent already converts currency through
+ * the native `convert_currency` tool, and the MCP twin is strictly worse at it:
+ * `convert` answers `{ amount, currency }` pre-rounded to the target's minor
+ * units, with no way to say that the rate it used is from an earlier date than
+ * the one asked for. The native tool reports exactly that (§4.5.44), because
+ * Frankfurter rolls back over weekends and holidays and a silently stale figure
+ * is worse than a labelled one. Shipping both would put two tools for one job in
+ * every prompt, cost every user the twin's description on every turn, and leave
+ * the model to pick between them arbitrarily — which would also destroy the
+ * experiment, since the point is to control which path a conversion takes.
+ *
+ * So the stage 4 harness builds this definition into its own `MCPClient` and
+ * injects the resulting tool through the same `McpToolLoader` seam the agent
+ * already takes. Production's server registry is untouched, and a checkout with
+ * no Mapbox token still constructs no MCP client at all.
+ *
+ * **On the two timeouts.** `timeout` is `@mastra/mcp`'s single number for both
+ * `connect()` and every `callTool`; `connectTimeout` is HTTP-only and defaults
+ * to 3 000 ms — it is the window in which the client tries Streamable HTTP and
+ * falls back to SSE. Both are stated rather than defaulted because the stage 4
+ * measurement reports cold and warm calls separately, and the negotiation window
+ * is inside the cold number. Note that `allowedHosts`, which plan 03 §5 lists
+ * for this arm, **does not exist** in 1.15.0 — the same class of drift as
+ * `inheritDefaultEnv` on the stdio arm.
+ *
+ * `onToolError`, `forwardInstructions`, `enableServerLogs` and the absent
+ * `capabilities` carry the same reasoning as the Mapbox definition above.
+ */
+export function buildFrankfurterServer(
+  overrides: Partial<HttpServer> = {},
+): HttpServer {
+  return {
+    url: new URL(FRANKFURTER_URL),
+    timeout: MCP_CONNECT_TIMEOUT_MS,
+    onToolError: 'return',
+    forwardInstructions: false,
+    enableServerLogs: false,
+    ...overrides,
+  };
+}
+
+/**
  * Every configured MCP server, or none.
  *
  * Returns `{}` when no Mapbox token is configured, which is what makes the
@@ -154,21 +212,25 @@ export interface ToolSelection {
 }
 
 /**
- * Narrows a server's advertised tools to the allowlist.
+ * Narrows a server's advertised tools to an allowlist.
  *
  * Matches on the **namespaced** key `${serverName}_${toolName}`, because that is
  * how `MCPClient.listTools()` returns them and — more importantly — that is the
  * name Mastra will put on the wire and into the transcript (§4.5.40). Matching
  * on the bare name and re-keying would silently rename the tools.
  *
- * Pure, so the allowlist can be asserted against a fixture without a client.
+ * Pure, so an allowlist can be asserted against a fixture without a client.
  */
-export function selectMapboxTools(advertised: McpToolSet): ToolSelection {
+export function selectAllowedTools(
+  serverName: string,
+  allowlist: readonly string[],
+  advertised: McpToolSet,
+): ToolSelection {
   const tools: McpToolSet = {};
   const missing: string[] = [];
 
-  for (const name of MAPBOX_TOOLS) {
-    const key = `${MAPBOX_SERVER_NAME}_${name}`;
+  for (const name of allowlist) {
+    const key = `${serverName}_${name}`;
     const tool = advertised[key];
 
     if (tool) {
@@ -179,4 +241,18 @@ export function selectMapboxTools(advertised: McpToolSet): ToolSelection {
   }
 
   return { tools, missing };
+}
+
+/** The production selection: the four allowlisted Mapbox tools. */
+export function selectMapboxTools(advertised: McpToolSet): ToolSelection {
+  return selectAllowedTools(MAPBOX_SERVER_NAME, MAPBOX_TOOLS, advertised);
+}
+
+/** The stage 4 selection: `frankfurter_convert` and nothing else. */
+export function selectFrankfurterTools(advertised: McpToolSet): ToolSelection {
+  return selectAllowedTools(
+    FRANKFURTER_SERVER_NAME,
+    FRANKFURTER_TOOLS,
+    advertised,
+  );
 }

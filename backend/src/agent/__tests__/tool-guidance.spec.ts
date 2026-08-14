@@ -1,3 +1,4 @@
+import { FRANKFURTER_SERVER_NAME } from '../../mcp/mcp.constants';
 import { renderToolGuidance, withToolGuidance } from '../context/tool-guidance';
 import {
   CONVERT_CURRENCY_TOOL_ID,
@@ -76,6 +77,38 @@ describe('renderToolGuidance', () => {
       expect(prompt).toContain(GET_WEATHER_FORECAST_TOOL_ID);
       expect(prompt).toContain(CONVERT_CURRENCY_TOOL_ID);
     }
+  });
+
+  describe('with MCP tools from a server that is not Mapbox', () => {
+    // The stage 4 state, and the ordinary state of the measurement harness:
+    // the Frankfurter twin resolved, Mapbox did not. `hasMaps` used to be
+    // `mcpToolIds.length > 0`, which was a safe reading of "any MCP tool means
+    // Mapbox" only while Mapbox was the only server this client ever reached.
+    const prompt = renderToolGuidance([`${FRANKFURTER_SERVER_NAME}_convert`]);
+
+    it('claims no map capability', () => {
+      // The prompt promises that everything claimed in it is true today, and
+      // the agent answers capability questions *from this list* — so a wrong
+      // sentence here is repeated verbatim to a user who asks what it can do.
+      expect(prompt).not.toContain('map');
+    });
+
+    it('keeps the live-data sentence honest', () => {
+      expect(prompt).toContain(
+        'Weather forecasts and exchange rates are the only live data you can see.',
+      );
+    });
+
+    it('still turns the map section on when Mapbox is among them', () => {
+      const both = renderToolGuidance([
+        ...MAP_TOOLS,
+        `${FRANKFURTER_SERVER_NAME}_convert`,
+      ]);
+
+      expect(both).toContain(
+        'Weather forecasts, exchange rates and map data are the only live data you can see.',
+      );
+    });
   });
 });
 

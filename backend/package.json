@@ -18,6 +18,7 @@
     "db:seed": "nest build && node dist/scripts/seed.js",
     "db:studio": "drizzle-kit studio",
     "eval:scope": "nest build && node dist/scripts/eval-scope-classifier.js",
+    "eval:mcp": "nest build && node dist/scripts/eval-mcp.js",
     "mail:preview": "nest build && node dist/scripts/send-preview-emails.js",
     "verify:mapbox": "nest build && node dist/scripts/verify-mapbox.js",
     "verify:mcp-server": "nest build && node dist/scripts/verify-mcp-server.js",

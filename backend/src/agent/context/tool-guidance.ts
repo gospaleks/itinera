@@ -1,3 +1,7 @@
+// Deep imports rather than the `../../mcp` barrel, for the reason
+// `agent/tools/mcp-tools.ts` records: the barrel exports `McpModule`, which
+// pulls `MCPClient` and its transports into every module that renders a prompt.
+import { MAPBOX_SERVER_NAME, serverNameOf } from '../../mcp/mcp.constants';
 import { GET_TRAVELER_PROFILE_TOOL_ID } from '../../mcp/travel-profile/travel-profile.constants';
 import {
   CONVERT_CURRENCY_TOOL_ID,
@@ -86,18 +90,29 @@ function liveDataSentence(hasMaps: boolean): string {
  * Renders the `## Tools` section for the tools that resolved this turn.
  *
  * `mcpToolIds` is the namespaced keys `MCPClient` produced
- * (`mapbox_directions_tool`, …). Only their presence is read, not their names —
- * a partial Mapbox outage that leaves two of four tools should not produce a
- * prompt that enumerates which two survived.
+ * (`mapbox_directions_tool`, …). *Which* Mapbox tools survived is still not
+ * read — a partial outage that leaves two of four should not produce a prompt
+ * that enumerates which two — but *which server* they came from now is, and
+ * that is a correction rather than a refinement.
  *
- * **It stays a Mapbox-only list even though stage 2 added a tool from
- * `src/mcp`.** `get_traveler_profile` is not discovered through `McpToolLoader`;
- * it is constructed from a source this application owns and handed to the agent
- * directly. So it never appears here, `hasMaps` keeps meaning what it says, and
- * this signature did not have to grow a capability object to stay honest.
+ * **`hasMaps` used to be `mcpToolIds.length > 0`**, which was a safe reading of
+ * "any MCP tool implies Mapbox" only while Mapbox was the only server this
+ * client connected to. Stage 4 adds a Frankfurter server, and a load that
+ * resolves the currency twin but not Mapbox — the ordinary state of the
+ * measurement harness, and of any run with no Mapbox token — would have
+ * produced a prompt claiming map capability the agent did not have. Since the
+ * prompt promises that everything claimed in it is true today, and the agent is
+ * told to answer capability questions *from this list*, that sentence would
+ * have been repeated verbatim to a user who asked what the assistant can do.
+ *
+ * **`get_traveler_profile` still never appears here** even though it lives under
+ * `src/mcp`: it is not discovered through `McpToolLoader`, it is constructed
+ * from a source this application owns and handed to the agent directly.
  */
 export function renderToolGuidance(mcpToolIds: readonly string[]): string {
-  const hasMaps = mcpToolIds.length > 0;
+  const hasMaps = mcpToolIds.some(
+    (id) => serverNameOf(id) === MAPBOX_SERVER_NAME,
+  );
 
   return [
     '## Tools',

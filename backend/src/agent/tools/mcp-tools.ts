@@ -8,6 +8,9 @@ import type { ToolAction, ToolExecutionContext } from '@mastra/core/tools';
 import {
   MAPBOX_CALLS_PER_TURN,
   MCP_TOOL_TIMEOUT_MS,
+  callBudgetFor,
+  serverNameOf,
+  serviceLabelFor,
 } from '../../mcp/mcp.constants';
 import type { McpToolSet } from '../../mcp/mcp.types';
 import { UpstreamError, describeUpstreamFailure } from './http';
@@ -86,10 +89,11 @@ export function createCallBudget(
 }
 
 /**
- * One budget per conversational turn, keyed by the turn's `RequestContext`.
+ * One budget per conversational turn **per server**, keyed by the turn's
+ * `RequestContext`.
  *
- * **This is the second design, and the first one was wrong in a way only a run
- * could show.** The budget began as a closure created inside the agent's
+ * **This is the third design, and the first two were each wrong in a way only a
+ * run could show.** The budget began as a closure created inside the agent's
  * dynamic `tools` function, on the reading that Mastra resolves that field once
  * per `agent.stream()` — `prepare-tools-step` is a single step of the
  * prepare-stream workflow, which is what the bundle looks like. It is not what
@@ -99,8 +103,16 @@ export function createCallBudget(
  * `test/agent-mcp-tool-turn.e2e-spec.ts` drives three calls against a budget of
  * two and is what caught it.
  *
- * `RequestContext` is the right key because it is exactly one turn's worth of
- * identity: `createAgentRequestContext(user)` builds one per HTTP request in
+ * The second design fixed that by keying on the `RequestContext` alone, which
+ * was right while Mapbox was the only server and wrong the moment a second one
+ * appeared: every MCP tool in the turn drew on one counter, so a currency
+ * conversion would spend a map lookup. The two servers have unrelated cost
+ * models — Mapbox bills per call with no hard cap, Frankfurter is free and
+ * keyless — so one number could not be correct for both. Hence the inner map,
+ * keyed by server name.
+ *
+ * `RequestContext` is the right outer key because it is exactly one turn's worth
+ * of identity: `createAgentRequestContext(user)` builds one per HTTP request in
  * `ChatController` and hands it to `agent.stream()`, and Mastra threads that
  * same instance down to every tool execution in the run.
  *
@@ -110,16 +122,18 @@ export function createCallBudget(
  * into every `mastra_ai_spans` row (§4.5.31), and a call counter is not
  * something to persist with every trace.
  */
-const turnBudgets = new WeakMap<object, McpCallBudget>();
+const turnBudgets = new WeakMap<object, Map<string, McpCallBudget>>();
 
 /**
- * The budget for this turn, created on first use.
+ * The budget for this turn and this server, created on first use.
  *
  * Falls back to `fallback` when there is no `RequestContext` at all — a tool
- * executed outside a turn, which in practice means a unit spec.
+ * executed outside a turn, which in practice means a unit spec or the stage 4
+ * measurement harness, both of which supply their own counter.
  */
 function budgetForTurn(
   requestContext: object | undefined,
+  serverName: string,
   limit: number,
   fallback: McpCallBudget,
 ): McpCallBudget {
@@ -127,14 +141,21 @@ function budgetForTurn(
     return fallback;
   }
 
-  const existing = turnBudgets.get(requestContext);
+  let perServer = turnBudgets.get(requestContext);
+
+  if (!perServer) {
+    perServer = new Map<string, McpCallBudget>();
+    turnBudgets.set(requestContext, perServer);
+  }
+
+  const existing = perServer.get(serverName);
 
   if (existing) {
     return existing;
   }
 
   const budget = createCallBudget(limit);
-  turnBudgets.set(requestContext, budget);
+  perServer.set(serverName, budget);
 
   return budget;
 }
@@ -174,11 +195,20 @@ const failure = (reason: string): McpToolFailure => ({ ok: false, reason });
  * more precision than the transport gives would produce confident wrong
  * sentences; `verify:mapbox` prints raw error shapes so this can be tightened
  * against evidence rather than against a guess.
+ *
+ * **`service` used to be the literal string `'map'`**, which was true while
+ * Mapbox was the only MCP server and became a lie the moment a currency server
+ * appeared: a failed conversion would have told the user the map service could
+ * not answer. It is now resolved from the tool's server prefix, and for
+ * Frankfurter it resolves to `'exchange rate'` — the same word the *native*
+ * `convert_currency` tool already passes to `describeUpstreamFailure`. So the
+ * two arms of the stage 4 comparison fail in identical words.
  */
 export function classifyMcpError(
   error: unknown,
   callerSignal: AbortSignal | undefined,
   deadline: AbortSignal,
+  service: string,
 ): UpstreamError {
   if (callerSignal?.aborted) {
     throw error;
@@ -189,14 +219,24 @@ export function classifyMcpError(
   }
 
   if (deadline.aborted) {
-    return new UpstreamError('timeout', 'the map service did not respond');
+    return new UpstreamError(
+      'timeout',
+      `the ${service} service did not respond`,
+    );
   }
 
   const status = statusOf(error);
 
   return status === undefined
-    ? new UpstreamError('network', 'the map service could not be reached')
-    : new UpstreamError('http', `the map service responded ${status}`, status);
+    ? new UpstreamError(
+        'network',
+        `the ${service} service could not be reached`,
+      )
+    : new UpstreamError(
+        'http',
+        `the ${service} service responded ${status}`,
+        status,
+      );
 }
 
 /**
@@ -223,7 +263,10 @@ export function classifyMcpError(
  * process shutting down would hit. An explicit timer can be cleared the moment
  * the call returns.
  */
-function createDeadline(timeoutMs: number): {
+function createDeadline(
+  timeoutMs: number,
+  service: string,
+): {
   signal: AbortSignal;
   promise: Promise<never>;
   dispose: () => void;
@@ -235,7 +278,12 @@ function createDeadline(timeoutMs: number): {
     controller.signal.addEventListener(
       'abort',
       () =>
-        reject(new UpstreamError('timeout', 'the map service did not respond')),
+        reject(
+          new UpstreamError(
+            'timeout',
+            `the ${service} service did not respond`,
+          ),
+        ),
       { once: true },
     );
   });
@@ -298,8 +346,45 @@ function errorTextOf(result: unknown): string | undefined {
   return text === '' ? undefined : text;
 }
 
+/**
+ * The user-visible wording for one server, built from its service label.
+ *
+ * Every string here was a Mapbox literal until stage 4, and each one still
+ * renders **byte for byte** as it did for `'map'` — the point of the change is
+ * that `'exchange rate'` now renders as sensible English too, rather than a
+ * currency tool announcing that it is looking at a map.
+ *
+ * That byte-for-byte requirement is not fussiness: these labels stream to the
+ * client as `data-agent-step` chunks, and `test/agent-mcp-tool-turn.e2e-spec.ts`
+ * asserts them on the wire. A first draft of this function wrote "Looking *up*
+ * the map…", which reads no worse and broke that spec — a reminder that a
+ * refactor of a template is still a change to a user-visible string.
+ */
+function phrasesFor(service: string) {
+  const Sentence = service.charAt(0).toUpperCase() + service.slice(1);
+
+  return {
+    fetching: `Looking at the ${service}…`,
+    done: `${Sentence} data received`,
+    failed: `The ${service} lookup failed`,
+    refused: `The ${service} service could not answer`,
+    capped: `${Sentence} lookup limit reached for this message`,
+    overBudget: (limit: number) =>
+      `The ${service} service was already consulted ${limit} times for ` +
+      'this message, which is the limit. Answer with what is already ' +
+      `known, and say that the ${service} lookups were capped.`,
+  };
+}
+
 export interface WrapMcpToolsOptions {
-  /** Calls allowed per turn. Defaults to `MAPBOX_CALLS_PER_TURN`. */
+  /**
+   * Calls allowed per turn, overriding the per-server default.
+   *
+   * Left unset in production, where each server gets its own budget from
+   * `callBudgetFor` — the two have unrelated cost models. Set by specs and by
+   * the stage 4 harness, which needs a budget larger than any conversational
+   * turn would use.
+   */
   limit?: number;
   /** Per-call deadline. Defaults to `MCP_TOOL_TIMEOUT_MS`. */
   timeoutMs?: number;
@@ -323,28 +408,40 @@ export interface WrapMcpToolsOptions {
  * trusting it, because if it were ever false the symptom would be Mastra
  * silently treating these as Vercel tools and re-validating their output.
  *
- * One budget is shared across every tool in the set, and across every model
- * step of the turn. Both halves matter: a budget per tool would not bound a
- * model reaching for three *different* Mapbox tools, and a budget per step
- * would not bound a loop — which is the case that actually runs up a bill, and
- * the one the first implementation got wrong.
+ * One budget is shared across every tool **from one server** in the set, and
+ * across every model step of the turn. All three halves matter: a budget per
+ * tool would not bound a model reaching for three *different* Mapbox tools, a
+ * budget per step would not bound a loop — which is the case that actually runs
+ * up a bill, and the one the first implementation got wrong — and a budget
+ * shared across *servers* would let a free currency lookup spend a paid map
+ * lookup, which is what the second implementation did.
  */
 export function wrapMcpTools(
   tools: McpToolSet,
   options: WrapMcpToolsOptions = {},
 ): McpToolSet {
-  const limit = options.limit ?? MAPBOX_CALLS_PER_TURN;
   const timeoutMs = options.timeoutMs ?? MCP_TOOL_TIMEOUT_MS;
 
   // Used only when a tool runs with no `RequestContext` to key a turn on, and
-  // shared across this wrapping so the behaviour degrades to the old
+  // shared per server across this wrapping so the behaviour degrades to a
   // per-wrapping budget rather than to no budget at all.
-  const fallback = options.budget ?? createCallBudget(limit);
-
+  const fallbacks = new Map<string, McpCallBudget>();
   const wrapped: McpToolSet = {};
 
   for (const [key, tool] of Object.entries(tools)) {
+    const serverName = serverNameOf(key);
+    const limit = options.limit ?? callBudgetFor(serverName);
+
+    let fallback = options.budget ?? fallbacks.get(serverName);
+
+    if (!fallback) {
+      fallback = createCallBudget(limit);
+      fallbacks.set(serverName, fallback);
+    }
+
     wrapped[key] = wrapMcpTool(key, tool, {
+      serverName,
+      service: serviceLabelFor(serverName),
       limit,
       timeoutMs,
       explicit: options.budget,
@@ -356,6 +453,8 @@ export function wrapMcpTools(
 }
 
 interface WrappedToolConfig {
+  serverName: string;
+  service: string;
   limit: number;
   timeoutMs: number;
   /** Overrides the per-turn resolution entirely. */
@@ -368,7 +467,8 @@ function wrapMcpTool(
   tool: ToolAction<any, any, any>,
   config: WrappedToolConfig,
 ): ToolAction<any, any, any> {
-  const { timeoutMs } = config;
+  const { timeoutMs, service } = config;
+  const phrases = phrasesFor(service);
   const original = tool.execute?.bind(tool);
 
   if (!original) {
@@ -384,7 +484,12 @@ function wrapMcpTool(
       // model *step*, while the budget has to span the whole turn.
       const budget =
         config.explicit ??
-        budgetForTurn(context?.requestContext, config.limit, config.fallback);
+        budgetForTurn(
+          context?.requestContext,
+          config.serverName,
+          config.limit,
+          config.fallback,
+        );
 
       // Checked before anything else, so an exhausted budget costs no upstream
       // call at all — which is the entire point of having one.
@@ -392,24 +497,20 @@ function wrapMcpTool(
         await emitProgress(writer, {
           tool: key,
           status: 'failed',
-          label: 'Map lookup limit reached for this message',
+          label: phrases.capped,
         });
 
-        return failure(
-          `The map service was already consulted ${budget.limit} times for ` +
-            'this message, which is the limit. Answer with what is already ' +
-            'known, and say that the map lookups were capped.',
-        );
+        return failure(phrases.overBudget(budget.limit));
       }
 
       await emitProgress(writer, {
         tool: key,
         status: 'fetching',
-        label: 'Looking at the map…',
+        label: phrases.fetching,
       });
 
       const callerSignal = context?.abortSignal;
-      const timeout = createDeadline(timeoutMs);
+      const timeout = createDeadline(timeoutMs, service);
       const signal = callerSignal
         ? AbortSignal.any([callerSignal, timeout.signal])
         : timeout.signal;
@@ -433,32 +534,35 @@ function wrapMcpTool(
           await emitProgress(writer, {
             tool: key,
             status: 'failed',
-            label: 'The map service could not answer',
+            label: phrases.refused,
           });
 
-          return failure(
-            errorTextOf(result) ?? 'The map service could not answer that.',
-          );
+          return failure(errorTextOf(result) ?? `${phrases.refused} that.`);
         }
 
         await emitProgress(writer, {
           tool: key,
           status: 'done',
-          label: 'Map data received',
+          label: phrases.done,
         });
 
         return result;
       } catch (error) {
         // Rethrows a caller abort; everything else becomes a sentence.
-        const upstream = classifyMcpError(error, callerSignal, timeout.signal);
+        const upstream = classifyMcpError(
+          error,
+          callerSignal,
+          timeout.signal,
+          service,
+        );
 
         await emitProgress(writer, {
           tool: key,
           status: 'failed',
-          label: 'The map lookup failed',
+          label: phrases.failed,
         });
 
-        return failure(describeUpstreamFailure(upstream, 'map'));
+        return failure(describeUpstreamFailure(upstream, service));
       } finally {
         timeout.dispose();
       }

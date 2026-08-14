@@ -432,8 +432,15 @@ that, four arguments:
    uses the global `fetch`.
 
 Revisit only if a later phase needs retries, interceptors, or a growing number
-of HTTP integrations. Phase 3's Mapbox integration is **MCP**, a different
-transport entirely, so it does not count toward that.
+of HTTP integrations. Phase 3's MCP integrations do not count toward that, and
+for two different reasons. Mapbox runs over **stdio**, a different transport
+entirely. Stage 4's Frankfurter twin *is* HTTP — but it is spoken by
+`@mastra/mcp`'s own Streamable HTTP transport, not by anything in
+`src/agent/tools/http.ts`, and the seam it exposes is
+`fetch?: MastraFetchLike`. So argument 3 above got stronger rather than weaker:
+the library's single injection point is a `fetch`, which is what lets
+`src/mcp/__tests__/frankfurter-client.spec.ts` drive a **real `MCPClient`**
+through a full JSON-RPC handshake with no network at all.
 
 ### 3.9 External services used by the agent tools
 
@@ -509,7 +516,55 @@ off the account rather than an oversight.
 *On what the tools cost the prompt.* 29 tools are advertised, ~2 400 tokens of
 descriptions in total; the four-tool allowlist costs ~328 tokens per turn.
 Measured by `npm run verify:mapbox` on 2026-08-13, and re-runnable — it prints
-the table.
+the table. **Read those two figures as a floor, not as estimates.** They come
+from `estimateTokens`, which assumes 4 characters per token; stage 4 measured
+the real ratio for a *serialised tool definition* at **1.57**, against the
+provider's own tokeniser (`docs/eval/README.md` §2.4). A JSON Schema is braces,
+quotes and keywords, most of them a token each — nothing like prose. The
+allowlist's true cost is therefore nearer **800** tokens a turn and the full set
+nearer **6 000**. The heuristic is left at 4 for continuity across the figures
+already published, not because it is right.
+
+#### Frankfurter over MCP — the measurement twin
+
+Stage 4 adds a **second** external MCP server, and it is the first this project
+reaches over **Streamable HTTP** rather than stdio. It exists to be measured
+against the native `convert_currency` tool, not to be used.
+
+| | |
+|---|---|
+| Server | `lineofflight/frankfurter-mcp`, hosted at `https://mcp.frankfurter.dev/` |
+| Transport | **Streamable HTTP**, `POST /`. Verified 2026-08-14: a `GET /` answers 405 |
+| Upstream | Frankfurter **v2** — the same API version and the same host the native tool calls, which is the entire point |
+| Credential | none |
+| Registered by | the **eval harness only**. `buildMcpServers` does not return it, so no deployment connects to it |
+
+*Why it is not shipped.* The twin is strictly worse than the native tool at the
+same job: MCP `convert` answers `{ amount, currency }` pre-rounded to the target
+currency's minor units, with nowhere to report that Frankfurter rolled the date
+back over a weekend — which the native tool does report (CLAUDE.md §4.5.44).
+Shipping both would put two tools for one job in every prompt at ~594 tokens a
+turn, and the measurement found the model choosing the *native* one on 4 turns
+out of 4. Reasoning and rejected alternatives in
+[ADR-0004](adr/0004-measure-mcp-overhead-at-the-tool-boundary.md).
+
+*The unofficial `anirbanbasu/frankfurtermcp` must not be substituted.* It
+defaults to wrapping **v1**, which serves ~31 ECB currencies, excludes RSD, and
+drops an unsupported code silently with a 200. A v1 twin would not be a twin: it
+would compare two different services and lose the dinar.
+
+*What was measured.* Warm median **29.8 ms** native against **108.0 ms** over
+MCP — about 3.6×, or +78 ms a lookup — with this project's own wrapper costing
+nothing detectable. Values agree exactly except where the twin's upstream
+rounding differs; it also passes the upstream's raw 422 body through to the
+model where the native tool produces a sentence. Full protocol, tables and
+caveats in [`docs/eval/README.md`](eval/README.md).
+
+*One live-behaviour note.* The server advertises **three** tools — `convert`,
+`get_rates`, `list_currencies` — not the four plan 03 §5 lists;
+`list_providers` is not advertised. Same class of drift as the "Mapbox has 9
+tools" figure, and from the same cause: the list came from documentation rather
+than from the server.
 
 ---
 
@@ -593,7 +648,11 @@ is to document what remains rather than to game the scanner:
 | Express 5 wildcard syntax | Bare `*` routes throw "Missing parameter name" | Use named wildcards (`/*splat`) |
 | MCP SDK package rename | Silent major-version drift | Depend on `@modelcontextprotocol/sdk` only, pinned `^1.x` |
 | AI SDK v5 versus v6 stream format | Streamed parts silently missing in the UI | Pin one major; match `@mastra/ai-sdk` |
-| LLM free-tier quota | Demo fails with HTTP 429 mid-presentation | Agentic loops spend one request per step; switch to a paid key before the defence |
+| LLM free-tier quota | Demo fails with HTTP 429 mid-presentation | Agentic loops spend one request per step; switch to a paid key before the defence. **Measured 2026-08-14:** `gemini-3.6-flash` allows **5 requests a minute and 20 a day** — three times tighter than the lite model's 15/min that `eval:scope` paces for, so a script written against the lite figure exhausts the chat quota |
+| `agent.stream()` swallows a mid-stream provider failure | A turn that hit a 429 returns without throwing, so a script counting caught exceptions reports zero failures and a degraded sample looks like a clean one | Count *usable results* rather than absent exceptions. `eval-mcp.ts` compares turns that produced a token figure against turns attempted, and withholds the comparison rather than publishing a median over one turn against a median over two |
+| `estimateTokens` (4 chars per token) applied to a **tool definition** | Understates by ~2.5×: a serialised JSON Schema is braces, quotes and keywords, most of them a token each. Measured ratio for a tool definition is **1.57** chars per token | Fine for prose and for relative comparisons; read every absolute tool-cost figure it produces as a floor. The measured method is `usage.inputTokens` on a `model_generation` span — `docs/eval/README.md` §2.4 |
+| `allowedHosts` on an `@mastra/mcp` HTTP server definition | Silently ignored — the option **does not exist** in 1.15.0, despite older material listing it. Same class as `inheritDefaultEnv` on the stdio arm | Nothing to do but know it. `connectTimeout` (HTTP-only, default 3 000 ms) is the real option in that area, and is separate from the client-wide `timeout` |
+| Repeated failing requests to Frankfurter | Progressive stalling, not a 429: the first invalid-currency calls answer in ~130 ms and later ones take 13–25 s. A measurement loop reports it as transport latency | Measure error cases once rather than N times, and pace the loop. The per-call deadline in `wrapMcpTools` bounds the damage — an unwrapped call held for 25 s where the wrapped one was abandoned at 8 |
 | Handlebars templates absent from `dist/` | Emails fail only in the container | Avoided entirely — templates are TypeScript |
 | pgvector below 0.8.2 | CVE-2026-3172 | Pin 0.8.2 or later in the Docker image |
 | `class-validator` creeping in alongside Zod | Two parallel schema systems | Zod plus `nestjs-zod` only |

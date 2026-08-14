@@ -2,7 +2,13 @@ import { RequestContext } from '@mastra/core/request-context';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 
+import {
+  FRANKFURTER_CALLS_PER_TURN,
+  FRANKFURTER_SERVER_NAME,
+  serviceLabelFor,
+} from '../../mcp/mcp.constants';
 import type { McpToolSet } from '../../mcp/mcp.types';
+import { UpstreamError, describeUpstreamFailure } from '../tools/http';
 import {
   createCallBudget,
   wrapMcpTools,
@@ -168,7 +174,7 @@ describe('wrapMcpTools', () => {
       await expect(run(wrapped)).resolves.toMatchObject({ ok: false });
     });
 
-    it('is shared across every tool in the set', async () => {
+    it('is shared across every tool from one server', async () => {
       // The case that actually costs money: a model reaching for two different
       // Mapbox tools in one step. A budget per tool would bound neither.
       const first = fakeMcpTool();
@@ -176,8 +182,8 @@ describe('wrapMcpTools', () => {
       const budget = createCallBudget(1);
       const wrapped = wrapMcpTools(
         {
-          a_tool: first.tool as McpToolSet[string],
-          b_tool: second.tool as McpToolSet[string],
+          mapbox_directions_tool: first.tool as McpToolSet[string],
+          mapbox_isochrone_tool: second.tool as McpToolSet[string],
         },
         { budget },
       );
@@ -189,8 +195,8 @@ describe('wrapMcpTools', () => {
           }
         ).execute({} as never, {} as never);
 
-      await call('a_tool');
-      const refused = (await call('b_tool')) as McpToolFailure;
+      await call('mapbox_directions_tool');
+      const refused = (await call('mapbox_isochrone_tool')) as McpToolFailure;
 
       expect(refused.ok).toBe(false);
       expect(second.calls).toHaveLength(0);
@@ -421,6 +427,135 @@ describe('wrapMcpTools', () => {
       });
 
       await expect(run(wrapped)).resolves.toEqual({ route: 'ok' });
+    });
+  });
+
+  /**
+   * Stage 4 puts a second server behind this wrapper, and everything the user
+   * can see used to be the literal word "map".
+   */
+  describe('with more than one server', () => {
+    const CURRENCY_KEY = `${FRANKFURTER_SERVER_NAME}_convert`;
+
+    const callTool = (
+      tools: McpToolSet,
+      key: string,
+      context: Record<string, unknown> = {},
+    ) =>
+      (
+        tools[key] as { execute: (i: never, c: never) => Promise<unknown> }
+      ).execute({ from: 'EUR', to: 'RSD' } as never, context as never);
+
+    it('names the failing service correctly for each server', async () => {
+      // The defect this replaces: a failed currency conversion told the user
+      // that the *map* service could not be reached, because the wrapper was
+      // written when Mapbox was the only server it would ever see.
+      const map = fakeMcpTool(() => Promise.reject(new Error('fetch failed')));
+      const money = fakeMcpTool(() =>
+        Promise.reject(new Error('fetch failed')),
+      );
+
+      const wrapped = wrapMcpTools({
+        [KEY]: map.tool as McpToolSet[string],
+        [CURRENCY_KEY]: money.tool as McpToolSet[string],
+      });
+
+      expect(((await callTool(wrapped, KEY)) as McpToolFailure).reason).toBe(
+        'The map service could not be reached.',
+      );
+      expect(
+        ((await callTool(wrapped, CURRENCY_KEY)) as McpToolFailure).reason,
+      ).toBe('The exchange rate service could not be reached.');
+    });
+
+    it('fails in the same words as the native tool it is the twin of', () => {
+      // Load-bearing for stage 4 rather than cosmetic. The measurement compares
+      // the native `convert_currency` against this server, and "the two arms
+      // are indistinguishable to the user when they fail" is one of its
+      // results — so the sentence has to come out of the same function with the
+      // same service word the native tool already passes.
+      expect(
+        describeUpstreamFailure(
+          new UpstreamError('timeout', 'irrelevant'),
+          serviceLabelFor(FRANKFURTER_SERVER_NAME),
+        ),
+      ).toBe('The exchange rate service did not respond in time.');
+    });
+
+    it('gives each server its own per-turn budget', async () => {
+      // Otherwise a chatty currency loop spends the map lookups the user is
+      // actually waiting on — and the two servers' costs are unrelated: Mapbox
+      // bills per call with no hard cap, Frankfurter is free and keyless.
+      const map = fakeMcpTool();
+      const money = fakeMcpTool();
+      const context = new RequestContext();
+
+      const wrapped = wrapMcpTools(
+        {
+          [KEY]: map.tool as McpToolSet[string],
+          [CURRENCY_KEY]: money.tool as McpToolSet[string],
+        },
+        { limit: 1 },
+      );
+
+      await callTool(wrapped, CURRENCY_KEY, { requestContext: context });
+      const mapResult = await callTool(wrapped, KEY, {
+        requestContext: context,
+      });
+
+      // The currency call spent the currency budget and nothing else.
+      expect(mapResult).toEqual({ route: 'ok' });
+      expect(map.calls).toHaveLength(1);
+      expect(money.calls).toHaveLength(1);
+    });
+
+    it('defaults each server to its own configured limit', async () => {
+      // With no explicit `limit`, Mapbox gets its spend guard and Frankfurter
+      // its looser loop guard, rather than both getting whichever number
+      // happened to be the module default.
+      const money = fakeMcpTool();
+      const wrapped = wrapMcpTools({
+        [CURRENCY_KEY]: money.tool as McpToolSet[string],
+      });
+      const context = new RequestContext();
+
+      for (let i = 0; i < FRANKFURTER_CALLS_PER_TURN; i += 1) {
+        await callTool(wrapped, CURRENCY_KEY, { requestContext: context });
+      }
+
+      const refused = (await callTool(wrapped, CURRENCY_KEY, {
+        requestContext: context,
+      })) as McpToolFailure;
+
+      expect(money.calls).toHaveLength(FRANKFURTER_CALLS_PER_TURN);
+      expect(refused.ok).toBe(false);
+      expect(refused.reason).toContain('exchange rate');
+      expect(refused.reason).toContain(String(FRANKFURTER_CALLS_PER_TURN));
+    });
+
+    it('preserves `mcpMetadata`, which is what makes the two paths tell apart', () => {
+      // Not decoration. `@mastra/core` chooses `spanType: 'mcp_tool_call'` over
+      // `'tool_call'` purely on the presence of `tool.mcpMetadata`
+      // (`dist/utils-CCbB2dG1.js:444`), and `@mastra/mcp` stamps it on every
+      // tool it builds (`dist/index.js:32280`). That flag is the whole
+      // discriminator the stage 4 measurement reads out of `mastra_ai_spans`,
+      // and this wrapper returns `{ ...tool, execute }` — so it survives only
+      // because the property is own and enumerable. If that ever stopped being
+      // true, the experiment would silently compare `tool_call` against
+      // `tool_call` and nothing would fail.
+      const { tool } = fakeMcpTool();
+      const withMeta = Object.assign(tool, {
+        mcpMetadata: { serverName: FRANKFURTER_SERVER_NAME },
+      });
+
+      const wrapped = wrapMcpTools({
+        [CURRENCY_KEY]: withMeta as McpToolSet[string],
+      })[CURRENCY_KEY];
+
+      expect(wrapped).toHaveProperty(
+        'mcpMetadata.serverName',
+        FRANKFURTER_SERVER_NAME,
+      );
     });
   });
 });

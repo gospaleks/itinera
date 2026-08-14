@@ -42,6 +42,7 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 | `npm run db:studio` | Browse the data |
 | `npm run mail:preview -- you@example.com` | Render every email template into Mailpit |
 | `npm run eval:scope` | Score the scope classifier against the labelled set |
+| `npm run eval:mcp` | Measure the native REST tool against the same service over MCP |
 | `npm run verify:mapbox` | Spawn the real Mapbox MCP server and exercise it |
 | `npm run mcp:travel-profile` | Run this project's own MCP server over stdio |
 | `npm run verify:mcp-server` | Prove that server standards-compliant with MCP Inspector |
@@ -106,12 +107,30 @@ from the model. `docs/adr/0003-stdio-first-custom-mcp-server.md` is the full
 argument; the short version is that the stdio process has no import path to
 `UsersService` at all, and a test walks the import graph to keep it that way.
 
-`eval:scope` is the one script here that calls a **real** language model. It runs
-30 labelled queries through `AGENT_MODEL_LITE` and reports accuracy, the two
-error kinds separately, and whether the detected language was right. It is
-deliberately not part of `npm test`: thirty live calls per suite run would be
-non-deterministic and would exhaust the free tier. It paces itself at one request
-every 4.5 seconds for that reason and takes about two and a half minutes.
+`eval:scope` calls a **real** language model. It runs 30 labelled queries through
+`AGENT_MODEL_LITE` and reports accuracy, the two error kinds separately, and
+whether the detected language was right. It is deliberately not part of
+`npm test`: thirty live calls per suite run would be non-deterministic and would
+exhaust the free tier. It paces itself at one request every 4.5 seconds for that
+reason and takes about two and a half minutes.
+
+`eval:mcp` is the phase-3 measurement: the **same** upstream service —
+Frankfurter v2 — reached as a native REST call and over MCP, so that transport is
+the only variable. It has three layers, and only the middle one needs a model:
+
+```bash
+npm run eval:mcp -- --probe        # what the live server advertises, what its
+                                   # successes and failures look like on the wire
+npm run eval:mcp -- --skip-agent   # latency and parity — no model, no API key
+npm run eval:mcp                   # all three layers; needs db:migrate first
+```
+
+It writes `docs/eval/native-vs-mcp.md` and `.csv`, which are generated and must
+not be hand-edited; `docs/eval/README.md` is the written companion that says what
+the numbers mean. The full run is the one that will refuse to report: the chat
+model's free tier allows 5 requests a minute and 20 a day, and the harness
+withholds the token comparison rather than publishing one computed from a
+rate-limited run.
 
 Regenerating `openapi.json` is part of the definition of done for any endpoint
 change — it is committed, so a contract change shows up as a diff in review. The

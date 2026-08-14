@@ -193,10 +193,13 @@ backend/
 │  │  │  └─ *.tool.ts             #     get_weather_forecast, convert_currency
 │  │  └─ dto/
 │  └─ mcp/                        # MCP: clients out, and one server of our own
-│     ├─ mcp.constants.ts         #   server names, allowlist, budgets, timeouts
+│     ├─ mcp.constants.ts         #   server names, allowlists, budgets, timeouts
 │     ├─ mcp.config.ts            #   server definitions (pure, testable)
 │     ├─ mcp.service.ts           #   the MCPClient, lazily connected
 │     ├─ mcp.module.ts            #   exports MCP_TOOL_LOADER, owns shutdown
+│     ├─ eval/                    #   the native-vs-MCP measurement's inputs
+│     │  ├─ currency-eval-set.ts  #     the labelled set behind npm run eval:mcp
+│     │  └─ spans.ts              #     reads mastra_ai_spans; the only reader in src/
 │     └─ travel-profile/          #   the server this project exposes
 │        ├─ travel-profile.constants.ts  # tool ids, resource URIs, prompt names
 │        ├─ travel-profile.types.ts      # TravelProfileSource — the data seam
@@ -290,10 +293,22 @@ is no HTTP request at all.
   The server is deliberately **not** registered on the Mastra instance: that
   attaches no transport and mounts no route, and the agent gets its tools from
   `Agent({ tools })` regardless.
+- **`mcp/eval/` is inputs and readers for a measurement, not a runtime
+  concern.** `currency-eval-set.ts` is a labelled fixture in the same spirit as
+  `agent/guardrails/eval/`; `spans.ts` is the **only code in `src/` that reads
+  `mastra_ai_spans`**. It is here rather than under `src/database/` for a
+  reason that is easy to trip over: `mastra-boundary.spec.ts` scans
+  `src/database/` and forbids any mention of a `mastra_` table there, so putting
+  a span reader in the obvious place would fail the suite. Neither file is
+  imported by any module; both are reached only from `src/scripts/eval-mcp.ts`.
 - **`agent/tools/` is the backend's only outbound HTTP**, added in stage 5. It
   calls two keyless third-party services (Open-Meteo, Frankfurter) and no
   internal one; a tool that needs application data goes through the owning
-  module's service exactly as a controller would. The transport lives in one
+  module's service exactly as a controller would. Since stage 4, Frankfurter is
+  reachable a *second* way — over MCP, through `@mastra/mcp`'s own transport —
+  but that path does not go through this directory at all, and the twin is
+  registered only by the measurement harness, never by `buildMcpServers`
+  ([ADR-0004](adr/0004-measure-mcp-overhead-at-the-tool-boundary.md)). The transport lives in one
   file, `tools/http.ts`, which uses the runtime's own `fetch` and takes it as a
   **parameter** so specs run with no network. Two rules bind anything added
   here:
@@ -444,10 +459,20 @@ written under this project's rules. Three of them matter:
   calls one turn may make is enforced here. The counter is keyed on the turn's
   `RequestContext` rather than held in a closure, because the agent's `tools`
   field is resolved once per *model step* — a closure bounds a step, which for
-  a looping agent bounds nothing.
+  a looping agent bounds nothing. It is keyed **per server** as well as per
+  turn: the servers have unrelated cost models, and one shared counter would let
+  a free currency lookup spend a paid map lookup.
 - **It must be able to be absent.** No Mapbox token means no server, no tools,
   and a system prompt that stops claiming the capability. That is the state the
   whole test suite runs in.
+- **It must say which service failed.** Every user-visible string the wrapper
+  produces — the progress labels, the budget refusal, the failure sentences — is
+  resolved from the tool's server prefix rather than written literally. It was
+  literal (`'map'`) while Mapbox was the only server, which would have had a
+  failed currency conversion telling the user the *map* service could not
+  answer. The currency label is deliberately the same word the native
+  `convert_currency` tool already passes to `describeUpstreamFailure`, so the
+  two arms of the stage 4 comparison fail in identical wording.
 
 **Why the refusal is written at the very end of that chain and not where it is
 decided.** An input processor cannot emit into the stream: Mastra passes it no
