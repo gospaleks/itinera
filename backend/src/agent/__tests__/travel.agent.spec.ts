@@ -10,8 +10,11 @@ import type { TravelProfileLoader } from '../context/profile-injection';
 
 import {
   GET_TRAVELER_PROFILE_TOOL_ID,
+  LIST_PAST_TRIPS_TOOL_ID,
+  SAVE_TRIP_TOOL_ID,
   UPDATE_PREFERENCES_TOOL_ID,
   createDemoProfileSource,
+  createDemoTripSource,
 } from '../../mcp/travel-profile';
 import { emptyPreferences, type TravelPreferences } from '../../modules/users';
 import { TRAVEL_AGENT_ID, createTravelAgent } from '../agents/travel.agent';
@@ -73,17 +76,24 @@ const someMcpTools: McpToolLoader = () =>
   );
 
 /**
- * The demo source, because this file asserts the agent's *shape* and never runs
- * a tool. Production binds `profileSource` to `UsersService`; a spec that wanted
- * to prove that binding would need a database, which is `test/`'s job.
+ * The demo sources, because this file asserts the agent's *shape* and never runs
+ * a tool. Production binds these to `UsersService` and `TripsService`; a spec
+ * that wanted to prove those bindings would need a database, which is `test/`'s
+ * job.
  */
 const profileSource = createDemoProfileSource();
+const tripSource = createDemoTripSource();
 
 const agentWith = (
   loadPreferences: TravelProfileLoader,
   loadMcpTools: McpToolLoader = noMcpTools,
 ) =>
-  createTravelAgent(MODELS, { loadPreferences, loadMcpTools, profileSource });
+  createTravelAgent(MODELS, {
+    loadPreferences,
+    loadMcpTools,
+    profileSource,
+    tripSource,
+  });
 
 /**
  * The ids of the tools that pause for a human before they run.
@@ -107,6 +117,7 @@ describe('travel agent', () => {
     loadPreferences: () => Promise.resolve(emptyPreferences()),
     loadMcpTools: noMcpTools,
     profileSource,
+    tripSource,
   });
 
   it('is registered under the id the chat service resolves', () => {
@@ -141,11 +152,13 @@ describe('travel agent', () => {
         GET_WEATHER_FORECAST_TOOL_ID,
         GET_TRAVELER_PROFILE_TOOL_ID,
         UPDATE_PREFERENCES_TOOL_ID,
+        LIST_PAST_TRIPS_TOOL_ID,
+        SAVE_TRIP_TOOL_ID,
       ].sort(),
     );
   });
 
-  it('offers the profile write tool, and only behind an approval gate', async () => {
+  it('offers both write tools, and only behind an approval gate', async () => {
     // **This assertion is the inversion of stage 2's**, and the inversion is the
     // point. Until stage 3 the write tool was deliberately withheld: nothing in
     // `chat.controller.ts` could surface a `tool-call-approval` chunk or resume
@@ -161,7 +174,13 @@ describe('travel agent', () => {
     const tools = await agent.listTools();
 
     expect(Object.keys(tools)).toContain(UPDATE_PREFERENCES_TOOL_ID);
-    expect(gatedIds(tools)).toEqual([UPDATE_PREFERENCES_TOOL_ID]);
+    expect(Object.keys(tools)).toContain(SAVE_TRIP_TOOL_ID);
+    // Both, and exactly both. `save_trip` joined in stage 5 and cost nothing to
+    // gate — the turn already ran at `toolCallConcurrency` 1 because
+    // `update_preferences` was in the set (plan 03 stage 3, departure 7).
+    expect(gatedIds(tools).sort()).toEqual(
+      [UPDATE_PREFERENCES_TOOL_ID, SAVE_TRIP_TOOL_ID].sort(),
+    );
   });
 
   it('gates nothing else, so an ordinary lookup is never interrupted', async () => {
@@ -173,11 +192,12 @@ describe('travel agent', () => {
       loadPreferences: () => Promise.resolve(emptyPreferences()),
       loadMcpTools: someMcpTools,
       profileSource,
+      tripSource,
     });
 
-    expect(gatedIds(await withMaps.listTools())).toEqual([
-      UPDATE_PREFERENCES_TOOL_ID,
-    ]);
+    expect(gatedIds(await withMaps.listTools()).sort()).toEqual(
+      [UPDATE_PREFERENCES_TOOL_ID, SAVE_TRIP_TOOL_ID].sort(),
+    );
   });
 
   it('adds the MCP tools under the keys the server namespaced them with', async () => {
@@ -185,6 +205,7 @@ describe('travel agent', () => {
       loadPreferences: () => Promise.resolve(emptyPreferences()),
       loadMcpTools: someMcpTools,
       profileSource,
+      tripSource,
     });
 
     const tools = await withMaps.listTools();
@@ -198,6 +219,8 @@ describe('travel agent', () => {
         GET_WEATHER_FORECAST_TOOL_ID,
         GET_TRAVELER_PROFILE_TOOL_ID,
         UPDATE_PREFERENCES_TOOL_ID,
+        LIST_PAST_TRIPS_TOOL_ID,
+        SAVE_TRIP_TOOL_ID,
         ...MAPBOX_KEYS,
       ].sort(),
     );
@@ -221,6 +244,8 @@ describe('travel agent', () => {
     expect(instructions).toContain(GET_WEATHER_FORECAST_TOOL_ID);
     expect(instructions).toContain(CONVERT_CURRENCY_TOOL_ID);
     expect(instructions).toContain(GET_TRAVELER_PROFILE_TOOL_ID);
+    expect(instructions).toContain(LIST_PAST_TRIPS_TOOL_ID);
+    expect(instructions).toContain(SAVE_TRIP_TOOL_ID);
   });
 
   it('names threads with the lite model, from the top-level option', async () => {
@@ -278,13 +303,27 @@ describe('travel agent', () => {
 
     it('claims no capability the agent does not have', () => {
       // The DoD's "without inventing features", as an assertion rather than a
-      // reading. Saved trips are the live risk: they are phase 3, they are the
-      // obvious next thing to promise, and a prompt that offers them produces
-      // an agent that cheerfully remembers plans it drops on the floor.
+      // reading. Booking is what remains: no price is ever checked and no
+      // reservation is ever made, and both are the obvious next things for a
+      // travel assistant to imply.
       expect(prompt).toContain('Never claim to have booked anything');
-      expect(prompt).toContain('to have saved or remembered a trip for later');
       expect(prompt).toContain('cannot browse the web');
       expect(prompt).not.toMatch(/\bbook (a |the )?(flight|hotel)/i);
+    });
+
+    it('no longer denies the capability stage 5 gave it', () => {
+      // The regression this file most needs, because it fails *silently* in
+      // production rather than loudly here. Until stage 5 the honesty block
+      // read "…or to have saved or remembered a trip for later", which was
+      // exactly right while there was no `trips` table. `save_trip` made it
+      // false — and the prompt above tells the agent to answer capability
+      // questions from this block, so the stale sentence would have been
+      // repeated verbatim to a user asking whether their plan could be kept.
+      //
+      // Asserted as an absence rather than trusted to the diff: the sentence is
+      // in a string constant nobody reads when adding a tool.
+      expect(prompt).not.toContain('saved or remembered a trip');
+      expect(prompt).toContain('their saved trips');
     });
 
     it('claims no map capability when no MCP server answered', () => {
@@ -306,6 +345,7 @@ describe('travel agent', () => {
         loadPreferences: () => Promise.resolve(emptyPreferences()),
         loadMcpTools: someMcpTools,
         profileSource,
+        tripSource,
       }).getInstructions({ requestContext: new RequestContext() });
     });
 

@@ -143,24 +143,33 @@ profile, saved places, past trips with ratings, and semantic search over free-te
 travel history. Exposed through a project-owned MCP server as tools, resources,
 and prompts.
 
-The preferences half is built and is exposed by the `travel-profile` MCP server —
-two tools, two resources, two prompts. Saved places, past trips and semantic
-search are later phases. One boundary is worth knowing before reading that
-server's code: over stdio it serves a **demo** profile and never a real user's,
-because a stdio connection carries no per-request identity. The agent reads the
-signed-in caller's own row through the same tools, bound to a different data
-source. [`docs/adr/0003`](adr/0003-stdio-first-custom-mcp-server.md) is the
-argument.
+The preferences half and the past-trips half are built, and both are exposed by
+the `travel-profile` MCP server — four tools, two resources plus one templated
+family, two prompts. Saved places, trip ratings and semantic search are later
+phases. One boundary is worth knowing before reading that server's code: over
+stdio it serves a **demo** profile and demo trips, never a real user's, because a
+stdio connection carries no per-request identity. The agent reads the signed-in
+caller's own rows through the same tools, bound to different data sources.
+[`docs/adr/0003`](adr/0003-stdio-first-custom-mcp-server.md) is the argument.
 
 ### 4.4 Travel supply *(later phase, exposed over MCP)*
 
 A simulated catalogue of flights, stays, and activities with deterministic
 pricing and availability, plus a booking flow that never touches real money.
 
-### 4.5 Itinerary output *(later phase)*
+### 4.5 Itinerary output *(persistence built in phase 3; the views are phase 4)*
 
 Day-by-day plans with a map view, timeline, cost breakdown against budget, and
 persistence so plans can be reopened and refined.
+
+**The persistence half exists.** A `trips` table holds each saved plan as one
+closed, versioned document — days, stops, times, coordinates and costs — and the
+agent writes to it through an approval-gated `save_trip` tool: it proposes the
+plan, the user confirms, and only then is anything stored. That is what makes
+"the database, not the transcript, is the source of truth for itineraries" a
+statement about the system rather than an intention. The map, timeline and
+budget *views* over that document are phase 4, and the coordinates the map will
+need are already in it.
 
 ---
 

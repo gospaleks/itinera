@@ -1,11 +1,27 @@
+import type { Trip } from '../../../database/schema/trips';
+import {
+  TripAccessDeniedException,
+  TripNotFoundException,
+} from '../../../modules/trips/exceptions';
+import type { TripsService } from '../../../modules/trips';
+import { ItinerarySchema } from '../../../modules/trips/dto/itinerary.schema';
 import type { UsersService } from '../../../modules/users';
 import {
   emptyPreferences,
   type TravelPreferences,
   type UpdatePreferencesRequest,
 } from '../../../modules/users/dto';
-import { createUserProfileSource } from '../travel-profile.source';
-import { DEMO_PROFILE, createDemoProfileSource } from '../travel-profile.demo';
+import { TRIP_LIST_LIMIT } from '../travel-profile.constants';
+import {
+  createUserProfileSource,
+  createUserTripSource,
+} from '../travel-profile.source';
+import {
+  DEMO_PROFILE,
+  DEMO_TRIPS,
+  createDemoProfileSource,
+  createDemoTripSource,
+} from '../travel-profile.demo';
 
 /**
  * The two data sources behind one interface.
@@ -164,5 +180,190 @@ describe('createDemoProfileSource', () => {
     await expect(source.read(undefined)).resolves.toMatchObject({
       homeCity: DEMO_PROFILE.homeCity,
     });
+  });
+});
+
+/** The three `TripsService` methods the trip adapter is allowed to reach for. */
+function fakeTrips(
+  behaviour: {
+    get?: () => Promise<{
+      trip: Trip;
+      itinerary: ReturnType<typeof itinerary>;
+    }>;
+  } = {},
+): {
+  trips: TripsService;
+  calls: { method: string; userId: string; arg?: unknown }[];
+} {
+  const calls: { method: string; userId: string; arg?: unknown }[] = [];
+
+  return {
+    calls,
+    trips: {
+      list: (userId: string, limit: number) => {
+        calls.push({ method: 'list', userId, arg: limit });
+        return Promise.resolve([]);
+      },
+      get: (userId: string, tripId: string) => {
+        calls.push({ method: 'get', userId, arg: tripId });
+
+        return behaviour.get
+          ? behaviour.get()
+          : Promise.resolve({ trip: tripRow(userId), itinerary: itinerary() });
+      },
+      create: (userId: string, input: unknown) => {
+        calls.push({ method: 'create', userId, arg: input });
+        return Promise.resolve(tripRow(userId));
+      },
+    } as unknown as TripsService,
+  };
+}
+
+const itinerary = () => ItinerarySchema.parse({ destination: 'Rome' });
+
+const tripRow = (userId: string): Trip => ({
+  id: '0198f2c1-4a10-7b3e-9c22-6f1d4a8e0001',
+  userId,
+  title: 'Rim',
+  status: 'draft',
+  itinerary: itinerary(),
+  createdAt: new Date('2026-04-02T09:15:00.000Z'),
+  updatedAt: new Date('2026-04-02T09:15:00.000Z'),
+});
+
+describe('createUserTripSource', () => {
+  it('lists through the service, bounded by the model’s budget', async () => {
+    // `TRIP_LIST_LIMIT`, not `TRIP_LIST_LIMIT_HTTP`. The two exist because they
+    // are bounded by different things — a person scrolls a list, a model pays
+    // for it — and passing the wrong one here would put a hundred trip
+    // summaries into every prompt that asks about past plans.
+    const { trips, calls } = fakeTrips();
+
+    await createUserTripSource(trips).list(USER);
+
+    expect(calls).toEqual([
+      { method: 'list', userId: USER, arg: TRIP_LIST_LIMIT },
+    ]);
+  });
+
+  it('reads one trip through the service, which is where ownership is checked', async () => {
+    const { trips, calls } = fakeTrips();
+
+    const trip = await createUserTripSource(trips).read(USER, 'trip-id');
+
+    expect(calls).toEqual([{ method: 'get', userId: USER, arg: 'trip-id' }]);
+    expect(trip).toMatchObject({ id: tripRow(USER).id, title: 'Rim' });
+  });
+
+  it('collapses "no such trip" and "not yours" into one null', async () => {
+    // **Deliberate, and different from the HTTP route's answer.** `/trips/{id}`
+    // distinguishes 404 from 403 because a person needs a legible error. A
+    // resource read has no such vocabulary and is reachable by a *model*, so
+    // telling the two apart would turn it into a probe for the existence of
+    // another user's trips.
+    for (const error of [
+      new TripNotFoundException(),
+      new TripAccessDeniedException(),
+    ]) {
+      const { trips } = fakeTrips({ get: () => Promise.reject(error) });
+
+      await expect(
+        createUserTripSource(trips).read(USER, 'trip-id'),
+      ).resolves.toBeNull();
+    }
+  });
+
+  it('lets a genuine failure through rather than reporting "no such trip"', async () => {
+    // The catch is narrow on purpose. A database fault reported as a missing
+    // trip would tell the user their plan is gone; letting it reach the tool's
+    // own catch produces "could not be read just now", which is true.
+    const { trips } = fakeTrips({
+      get: () => Promise.reject(new Error('the database is on fire')),
+    });
+
+    await expect(
+      createUserTripSource(trips).read(USER, 'trip-id'),
+    ).rejects.toThrow('on fire');
+  });
+
+  it('saves through the service, which validates before storing', async () => {
+    const { trips, calls } = fakeTrips();
+    const input = { title: 'Rim', itinerary: itinerary() };
+
+    const saved = await createUserTripSource(trips).save(USER, input);
+
+    expect(calls).toEqual([{ method: 'create', userId: USER, arg: input }]);
+    expect(saved).toMatchObject({ title: 'Rim' });
+  });
+
+  it('answers null for an unidentified caller, and asks nothing', async () => {
+    // The same fail-closed rule the profile source keeps, on all three methods.
+    const { trips, calls } = fakeTrips();
+    const source = createUserTripSource(trips);
+
+    await expect(source.list(undefined)).resolves.toBeNull();
+    await expect(source.read(undefined, 'trip-id')).resolves.toBeNull();
+    await expect(
+      source.save(undefined, { title: 'Rim', itinerary: itinerary() }),
+    ).resolves.toBeNull();
+
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('createDemoTripSource', () => {
+  it('serves trips, not an empty list', async () => {
+    // An empty demo set would make the resource template a capability that
+    // always fails: `resources/read` matches against what `listResources`
+    // enumerated, so with no trips there would be nothing readable behind
+    // `traveler://trips/{id}`.
+    await expect(createDemoTripSource().list(undefined)).resolves.toHaveLength(
+      DEMO_TRIPS.length,
+    );
+  });
+
+  it('reads one back by the id it advertised', async () => {
+    const first = DEMO_TRIPS[0]!;
+
+    await expect(
+      createDemoTripSource().read(undefined, first.id),
+    ).resolves.toMatchObject({ id: first.id, title: first.title });
+  });
+
+  it('answers null for a trip it does not have', async () => {
+    await expect(
+      createDemoTripSource().read(undefined, 'does-not-exist'),
+    ).resolves.toBeNull();
+  });
+
+  it('stores a save as a draft, whatever else it was told', async () => {
+    // The column defaults to `draft` and nothing in the create path may set a
+    // status, so a demo that could produce a state the real write cannot is a
+    // demo that misleads.
+    const source = createDemoTripSource();
+
+    const saved = await source.save(undefined, {
+      title: 'Ohrid',
+      itinerary: ItinerarySchema.parse({ destination: 'Ohrid' }),
+    });
+
+    expect(saved).toMatchObject({ title: 'Ohrid', status: 'draft' });
+    await expect(source.read(undefined, saved!.id)).resolves.toMatchObject({
+      title: 'Ohrid',
+    });
+  });
+
+  it('gives each instance its own list', async () => {
+    const first = createDemoTripSource();
+    const second = createDemoTripSource();
+
+    await first.save(undefined, {
+      title: 'Ohrid',
+      itinerary: ItinerarySchema.parse({ destination: 'Ohrid' }),
+    });
+
+    await expect(second.list(undefined)).resolves.toHaveLength(
+      DEMO_TRIPS.length,
+    );
   });
 });

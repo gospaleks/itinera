@@ -22,10 +22,13 @@ import { DRIZZLE, schema, type DrizzleDatabase } from '../../src/database';
 import {
   MCP_TOOL_LOADER,
   createUserProfileSource,
+  createUserTripSource,
   emptyMcpToolLoader,
   type McpToolLoader,
   type TravelProfileSource,
+  type TravelTripSource,
 } from '../../src/mcp';
+import { TripsService } from '../../src/modules/trips';
 import { UsersService } from '../../src/modules/users';
 import { createMockModel } from './mock-model';
 
@@ -121,6 +124,17 @@ export interface TestAppOptions {
    * point's, not the suite's.
    */
   profileSource?: TravelProfileSource;
+
+  /**
+   * Replaces where `list_past_trips` and `save_trip` read and write.
+   *
+   * Same default as `profileSource`, for the same reason: unset means the
+   * **real** source over the container's `TripsService` and the real `trips`
+   * table, because the assertions worth making are that a saved plan lands in a
+   * row owned by the signed-in caller and that another user's trips are
+   * invisible. A fake would prove neither.
+   */
+  tripSource?: TravelTripSource;
 }
 
 export interface TestApp {
@@ -168,7 +182,8 @@ export async function createTestApp(
     options.classifierModel ||
     options.toolHttp ||
     options.mcpTools ||
-    options.profileSource
+    options.profileSource ||
+    options.tripSource
   ) {
     // `useFactory`, not `useValue`: the instance needs `UsersService` to read the
     // caller's travel profile, and only the container can supply it. A `useValue`
@@ -176,8 +191,8 @@ export async function createTestApp(
     // spec with an unpersonalised prompt — a substitution no assertion about
     // threads or streaming would notice.
     builder.overrideProvider(MASTRA_INSTANCE).useFactory({
-      inject: [UsersService],
-      factory: (users: UsersService) =>
+      inject: [UsersService, TripsService],
+      factory: (users: UsersService, trips: TripsService) =>
         createMastra(
           loadConfiguration(),
           {
@@ -185,9 +200,10 @@ export async function createTestApp(
             // The same loader the provider override above installs, so the
             // agent and the container cannot disagree about which tools exist.
             loadMcpTools,
-            // The real source by default — see `profileSource` on the options.
+            // The real sources by default — see the two options above.
             profileSource:
               options.profileSource ?? createUserProfileSource(users),
+            tripSource: options.tripSource ?? createUserTripSource(trips),
           },
           {
             model: options.agentModel,

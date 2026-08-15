@@ -106,15 +106,17 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 3 of 6 — *MCP integration* — is **in progress**, on
   [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
-  Stages 0, 1, 2, 3 and 4 are complete: the agent consumes an external MCP
+  Stages 0 through 5 are complete: the agent consumes an external MCP
   server (Mapbox, over stdio), this project exposes one of its own
-  (`travel-profile`, all three primitives, Inspector-proven), the one write tool
-  is gated by a human approval that streams out and is answered on its own
-  route, and the native-vs-MCP measurement is reproducible via
-  `npm run eval:mcp` with its results in [`docs/eval/`](docs/eval/README.md).
-  That is the phase MVP, its HITL requirement and its headline experiment.
-  Stage 5 (`trips` + `TripsModule`) is next — and it is the pre-designated cut to
-  phase 5 if the budget runs short (plan 03 decision 4.4). Phase 2 is complete
+  (`travel-profile`, all three primitives, Inspector-proven), both write tools
+  are gated by a human approval that streams out and is answered on its own
+  route, the native-vs-MCP measurement is reproducible via
+  `npm run eval:mcp` with its results in [`docs/eval/`](docs/eval/README.md),
+  and `trips` makes "the database, not the transcript, is the source of truth for
+  itineraries" literally true. That is the phase MVP, its HITL requirement, its
+  headline experiment and its durable-output deliverable. Stage 5 was **not**
+  cut, so decision 4.4's hedge was never spent. Stage 6 (security demonstration
+  prep) is next; stage 7 remains optional. Phase 2 is complete
   (phases are defined in
   [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
@@ -164,7 +166,10 @@ configuration with security floors, the `ERROR_CODES` vocabulary and
 probe reporting `database` and `smtp`. Specifically:
 
 - `UsersModule` owning `users` **and** `travel_profiles`, exporting only
-  `UsersService`, with `GET`/`PATCH /users/me`
+  `UsersService`, with `GET`/`PATCH /users/me`. (`trips` is *not* here: plan 03
+  stage 5 gave it its own `TripsModule`, because the argument that keeps profiles
+  inside `UsersModule` is the registration transaction and nothing writes a user
+  and a trip together.)
 - `AuthModule` with `AuthService`, `AuthController`, `JwtStrategy`,
   `JwtRefreshStrategy`, `JwtAuthGuard` (global) and `JwtRefreshGuard`
 - eleven auth routes; thirteen paths and fourteen operations in `openapi.json`
@@ -865,7 +870,7 @@ Facts stage 7 settled:
 | 2 | Custom `travel-profile-mcp` server (tools + resources + prompts) | **complete** |
 | 3 | Approval-gated `update_preferences` write path (HITL) | **complete** |
 | 4 | Frankfurter MCP twin: native-vs-MCP measurement | **complete** |
-| 5 | `trips` table + `TripsModule` | not started |
+| 5 | `trips` table + `TripsModule` | **complete** |
 | 6 | Security demonstration prep | not started |
 | 7 | *(stretch)* Streamable HTTP exposure of the custom server | not started |
 
@@ -1339,6 +1344,110 @@ Facts stage 4 settled:
     `npm run verify:mcp-server` both still pass, which matters because stage 4
     changed the wrapper and the allowlist selector they both depend on.
 
+Facts stage 5 settled:
+
+56. **A resource template does not make anything readable, and that is the
+    stage's central finding.** `resources/read` matches the requested URI against
+    whatever `listResources` last returned and answers `InvalidParams` otherwise,
+    *before* `getResourceContent` runs (`@mastra/mcp/dist/index.js:35366-35372`);
+    `resourceTemplates` is a **separate** handler
+    (`ListResourceTemplatesRequestSchema`, `:35409-35416`) that the read path
+    never consults. So `traveler://trips/{id}` needs **both** — the template, for
+    the honest protocol surface, and a `listResources` that enumerates one
+    concrete `traveler://trips/<id>` per trip. Declaring only the template
+    publishes a URI shape no client can ever read, which is exactly why stage 2
+    withheld it. Consequence: `listResources` runs once per *read* as well as per
+    list, so this is a query per read rather than a cached list — deliberate,
+    because a cache can serve a trip deleted a second ago, and the source is
+    bounded at `TRIP_LIST_LIMIT`.
+57. **`trips` has no `destination`, `start_date` or `end_date` columns**, though
+    `GET /trips` serves all three. They are derived in SQL from the `itinerary`
+    jsonb (`->>`, `jsonb_array_length`) in `TRIP_SUMMARY_COLUMNS`. This is
+    migration `0002_drop_home_city`'s lesson applied prospectively and is now a
+    convention (`docs/03-backend-conventions.md` §6): two copies of one answer
+    eventually disagree and nothing says which is right. PostGIS is declined for
+    the same reason — item coordinates are already in the document. A second
+    benefit falls out: the list projection carries no itinerary at all, so one
+    unparseable document cannot take the whole list down.
+58. **`parseStoredItinerary` is the deliberate inverse of
+    `parseStoredPreferences`.** Preferences fall back to the empty document
+    because they are advisory; an itinerary returns `null` and `TripsService`
+    raises a 500, because it *is* the product and serving half a plan as though
+    it were the plan is worse than an error. Unreachable today — both writers
+    `.parse` before inserting — and reachable the first time
+    `ITINERARY_SCHEMA_VERSION` moves. Written into the conventions because the
+    pair reads as an inconsistency otherwise, and the wrong one is a silent
+    data-loss bug.
+59. **`TripStatusSchema` lives in `trip.dto.ts`, not in `itinerary.schema.ts`,
+    and the reason is the stdio import closure.** It is derived from the `pgEnum`
+    so the two cannot drift — a *value* import of `database/schema/trips.ts`. But
+    `save_trip`'s `inputSchema` reaches `itinerary.schema.ts`, which puts that
+    file in the stdio entry point's closure, which must contain no database
+    layer. So `trip.tools.ts` and `travel-profile.demo.ts` deep-import
+    `create-trip.dto`/`itinerary.schema` rather than the `modules/trips/dto`
+    barrel, which would re-export `trip.dto` and pull `drizzle-orm` into a
+    subprocess that opens no connection.
+60. **`stdio-entrypoint.spec.ts` now matches on file *role*, not module name**,
+    and the old filter was already stale. It named `modules/users/users.`, which
+    was right while `users` was the only module the server could reach and would
+    have waved `modules/trips/trips.service.ts` through in silence. It now
+    rejects `*.service.ts` / `*.repository.ts` / `*.module.ts` /
+    `*.controller.ts` anywhere under `modules/`. The general finding: a static
+    guard written against the modules that exist is a guard that expires.
+61. **`save_trip` is the largest tool definition this project ships, and it is
+    paid on every turn.** Measured on 2026-08-15 through `tools/list`:
+    `save_trip` **2 856 chars**, `update_preferences` 1 438, `get_traveler_profile`
+    487, `list_past_trips` 418 — 5 199 for the four together. At stage 4's
+    measured 1.57 chars-per-token ratio for serialised JSON Schema (§4.6.49) that
+    is roughly **1 820 tokens for `save_trip` alone** and ~3 300 for the set.
+    `verify:mcp-server`'s printed figure covers *descriptions* only (~249 tokens)
+    and is not this number. Recorded because nothing in the code shows it, and
+    because the itinerary schema is where it would be trimmed if it ever must be.
+62. **Gating `save_trip` cost nothing beyond the first gate.**
+    `effectiveToolSetRequiresSequentialExecution` already returned `true` because
+    `update_preferences` was in the set (§4.6.41), so the turn already ran at
+    `toolCallConcurrency` 1. That is the general shape: the *first* gated tool
+    pays the systemic cost and each additional one is free, so "should this be
+    gated?" is a per-tool UX question rather than a performance one.
+63. **`PATCH /trips/{id}` cannot touch the itinerary, by design.** It takes
+    `title` and `status` only. The plan inside a trip changes exactly one way —
+    the agent proposes and the user approves through `POST /agent/chat/approval`
+    — and a patch that could rewrite the document would be a second door into it
+    that skips the gate stage 3 exists for. Sending `itinerary` is a 400, not an
+    ignored key, because the DTO is `strictObject`.
+64. **`list_past_trips` takes no input at all**, the same structural move
+    `get_traveler_profile` makes: another user's trips are unexpressible rather
+    than filtered. `save_trip` reuses `CreateTripRequestSchema`, the *same* closed
+    schema `POST /trips` validates against, so a plan the agent could save is one
+    the API could save and the other way round.
+65. **`TripsService.requireOwned` answers 403 for another user's trip and 404 for
+    an unknown one**, matching `/agent/threads` rather than collapsing both into
+    404. The stronger alternative — scoping every query by `(id, userId)` in SQL
+    — was rejected for contract consistency: a client should not have to learn
+    which owned resources collapse the distinction, and an unguessable UUIDv7's
+    existence is not a fact worth protecting. `createUserTripSource.read`
+    **does** collapse them, and that is not a contradiction: a resource read has
+    no 403/404 vocabulary and is reachable by a model, so telling them apart
+    there would be a probe.
+66. **`verify-mcp-server.ts`'s `quote()` only quoted whitespace**, which was
+    sufficient until a tool took a nested document. `save_trip`'s itinerary goes
+    as JSON on one argument, and `cmd.exe` stripped its double quotes, delivering
+    `{destination:Ohrid,…}` to the parser — a failed tool call with nothing to
+    indicate the shell had rewritten the request. It now quotes anything that is
+    not a bare word and escapes embedded quotes.
+67. **The saved trip is not read back inside `verify:mcp-server`**, and cannot
+    be: each `inspect()` spawns the Inspector, which spawns a fresh server
+    subprocess, so the demo source is rebuilt between commands. Dynamic
+    enumeration within one session is proved by `travel-profile.server.spec.ts`
+    (one server across the file) and by the interactive UI. The CLI proves the
+    half it can — the write is accepted **ungated** by a third-party client, the
+    same pair of evidence §4.6.39 established for `update_preferences`.
+68. **The suite is 449 unit + 189 e2e = 638 specs**, green on 2026-08-15.
+    `openapi.json` is now **23 paths / 30 operations** and both export scripts
+    were run. The pre-existing `tsc` error count (§4.6.8) is still **12**.
+    `npm run verify:mcp-server` passes with 4 tools, 4 resources (2 static + 2
+    enumerated trips), 1 template and 2 prompts.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -1562,7 +1671,7 @@ itinera/
 │  │  ├─ mcp/             #     MCP clients: server definitions, allowlists, McpModule
 │  │  │  ├─ eval/         #       the native-vs-MCP measurement's fixture + span reader
 │  │  │  └─ travel-profile/ #     the server this project exposes — see adr/0003
-│  │  └─ modules/         #     auth/, users/, mail/, health/
+│  │  └─ modules/         #     auth/, users/, mail/, health/, trips/
 │  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file
 │  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin
 │  ├─ test/               #   e2e specs; support/test-app.ts builds every one,

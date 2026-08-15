@@ -56,7 +56,7 @@ This plan is written to be defended orally. Every non-obvious decision below car
 3. **Custom `travel-profile-mcp` server** — a Mastra `MCPServer` exposing **tools** (`get_traveler_profile`, `update_preferences`), **resources** (`traveler://…` URIs), and **prompts** (`plan_trip`, `refine_itinerary`). Registered in-process on the Mastra instance for the agent, and exposable over **stdio** for MCP Inspector / interop demos.
 4. **Approval-gated `update_preferences` write path (HITL)** — `requireApproval: true` on the tool, surfaced through the AI SDK v6 UI message stream and resumed from the first-party controller.
 5. **Native-vs-MCP measurement (primary experiment)** — the Frankfurter MCP twin (`https://mcp.frankfurter.dev/`) reached over MCP versus the Phase 2 native `convert_currency` REST tool, holding the upstream service constant so transport is the only variable. Data source: `mastra_ai_spans` — **for the token and span-type halves**; latency is taken at the tool boundary instead, for the reasons in ADR-0004. The twin is registered by the measurement harness and is deliberately **not** part of the shipped toolset (stage 4 departure 1).
-6. **`trips` table + `TripsModule`** — durable structured itinerary output; the database (not the transcript) is the source of truth.
+6. **`trips` table + `TripsModule`** — durable structured itinerary output; the database (not the transcript) is the source of truth. **Delivered, Stage 5**, with two writers: `POST /trips` and the approval-gated `save_trip` tool, plus `list_past_trips` and the `traveler://trips/{id}` resource the custom server had deferred.
 7. **Security demonstration prep** — a prompt-injection seed in simulated supply data and a tool-poisoning discussion, positioned for the Phase 6 defence demo.
 
 ### 3.2 Explicitly deferred (out of Phase 3 — see §9)
@@ -234,7 +234,7 @@ Test strategy is constant across stages and matches the project's constraints: *
 **Tasks.**
 1. Implement `travel-profile-mcp` as a Mastra `MCPServer`:
    - **Tools:** `get_traveler_profile` (read; identity from `requestContext`, **never** from args) and `update_preferences` (write; approval-gated — full path lands in Stage 3). Decision: `list_past_trips` is **deferred** until the `trips` table exists (Stage 5) — if Stage 5 slips to Phase 5, so does this tool.
-   - **Resources:** `traveler://profile` and `traveler://preferences` (and a templated `traveler://trips/{id}` reserved for Stage 5), via `MCPServerResources`.
+   - **Resources:** `traveler://profile` and `traveler://preferences` (and a templated `traveler://trips/{id}` reserved for Stage 5 — delivered there, and see stage 5 departure 1 for why the template alone would not have been enough), via `MCPServerResources`.
    - **Prompts:** `plan_trip` and `refine_itinerary`, via `MCPServerPrompts` (with a `version` field).
 2. Register the server in-process (`new Mastra({ mcpServers: { travelProfileMcp } })`) so the agent consumes its tools with `requestContext`.
 3. Add a stdio entry point (`startStdio()` behind a `bin`/script) used only for Inspector/interop; in this mode tools operate against a **seed/demo resource**, never real user data (Decision 4.2).
@@ -525,11 +525,115 @@ Test strategy is constant across stages and matches the project's constraints: *
 
 **Settles for later stages.** Durable objects for Phase 4+ frontend rendering.
 
+> **Departures from this stage as written, recorded 2026-08-15.**
+>
+> **1. A resource template is not a readable resource, and declaring one alone
+> ships a capability that fails on every call.** Task 3 says to "wire … the
+> `traveler://trips/{id}` resource", and stage 2 departure 4 had already
+> established that `resources/read` rejects a URI missing from `listResources`
+> before `getResourceContent` runs (`@mastra/mcp/dist/index.js:35366-35372`).
+> What neither says is that `resourceTemplates` **does not lift that gate**: it
+> is served by a separate handler (`ListResourceTemplatesRequestSchema`,
+> `:35409-35416`) which the read path never consults. So the server does both —
+> it advertises the template *and* enumerates one concrete
+> `traveler://trips/<id>` per trip on every `listResources` call. The
+> consequence worth stating is that `listResources` runs once per **read** as
+> well as once per list, so this is a query per read rather than a cached list;
+> that is the right trade, because a cache can serve a trip deleted a second
+> ago. `verify:mcp-server` now checks both halves *and* that a well-formed URI
+> naming no trip is still refused, which is what proves the enumeration is the
+> gate.
+>
+> **2. `save_trip` was not in the plan, and it is the stage's largest cost.**
+> Task 3 asks only that "the `plan_trip` prompt output is persisted", leaving the
+> mechanism open. It is an approval-gated agent tool, decided with the repository
+> owner alongside `POST /trips` — two writers, one of which passes the HITL gate.
+> Gating it was free in the sense stage 3 departure 7 measured (the turn already
+> ran at `toolCallConcurrency` 1), but the *tool definition* is not free:
+> measured at **2 856 characters**, against 1 438 for `update_preferences` and
+> ~420 for the two read tools. At the 1.57 chars-per-token ratio stage 4
+> established for serialised JSON Schema (departure 9), that is roughly **1 820
+> tokens on every turn**, and about 3 300 for the four travel-profile tools
+> together. It buys the phase's durable-output deliverable and the coordinates
+> phase 4's map needs; it is recorded because nothing in the code shows it and
+> the schema is where it would be paid back if it ever needs trimming.
+>
+> **3. The itinerary's read path is the deliberate *opposite* of the
+> preferences'.** `parseStoredPreferences` falls back to the empty document;
+> `parseStoredItinerary` returns `null` and `TripsService` raises a 500. The
+> asymmetry is the point — preferences are advisory, an itinerary is the product,
+> and serving half a plan as though it were the plan is worse than an error — but
+> it reads as an inconsistency unless written down, so it is now a rule in
+> `docs/03-backend-conventions.md` §3 with the reason attached. It is unreachable
+> today, because both writers `.parse` before inserting.
+>
+> **4. No `destination`, `start_date` or `end_date` columns**, though `GET /trips`
+> serves all three. Task 1 leaves the columns open and the obvious reading is to
+> add them. They are derived in SQL from the jsonb instead (`->>`,
+> `jsonb_array_length`), which is migration `0002_drop_home_city`'s lesson applied
+> before the mistake rather than after it. Also promoted to a convention (§6),
+> because the pull towards a convenience column is strong and the cost — two
+> copies of one answer, eventually disagreeing — is invisible until they do.
+> PostGIS is declined for the same reason: item coordinates are already in the
+> document, so a `geometry` column would be that second copy.
+>
+> **5. `TripStatusSchema` had to leave `itinerary.schema.ts`**, and the reason is
+> the stdio import closure. The status vocabulary is derived from the `pgEnum` so
+> the two cannot drift — a *value* import of `database/schema/trips.ts`. But
+> `save_trip`'s `inputSchema` reaches `itinerary.schema.ts`, which puts it in the
+> stdio entry point's closure, which must contain no database layer. It lives in
+> `trip.dto.ts` instead, and `trip.tools.ts` and `travel-profile.demo.ts`
+> deep-import `create-trip.dto`/`itinerary.schema` rather than the `dto` barrel.
+> Found by the closure spec rather than by reasoning, which is what that spec is
+> for.
+>
+> **6. The closure spec's filter was already stale and would not have caught
+> this.** It named `modules/users/users.`, which was exactly right while `users`
+> was the only module the server could reach and would silently have waved
+> `modules/trips/trips.service.ts` through. It now matches on file *role* —
+> `*.service.ts`, `*.repository.ts`, `*.module.ts`, `*.controller.ts` under
+> `modules/` — so it cannot rot when a fourth module arrives. Worth recording as
+> a finding in its own right: a static guard written against the modules that
+> exist is a guard that expires.
+>
+> **7. `verify-mcp-server.ts` had the tool list written out by hand**, and the
+> `quote()` helper only quoted arguments containing whitespace. The first was
+> harmless while the list was a pair and is now driven by
+> `TRAVEL_PROFILE_TOOL_IDS`. The second was not harmless: `save_trip` takes a
+> nested itinerary, so one argument is a JSON document, and `cmd.exe` stripped its
+> quotes and delivered `{destination:Ohrid,…}` to the parser. The tool call failed
+> with nothing to indicate the shell had rewritten the request.
+>
+> **8. The saved trip is not read back inside `verify:mcp-server`**, and it
+> cannot be: each `inspect()` call spawns the Inspector, which spawns a fresh
+> server subprocess, so the demo trip source is rebuilt between commands. That
+> the enumeration is genuinely dynamic — a `save_trip` becoming a readable
+> resource within one session — is proved by `travel-profile.server.spec.ts`,
+> which holds one server across the whole file, and by the interactive Inspector
+> UI. The CLI proves the part it can: the write is accepted, **ungated**, by a
+> third-party client, which is the same pair of evidence stage 3 departure 6
+> established for `update_preferences`.
+>
+> **9. `PATCH /trips/{id}` deliberately cannot touch the itinerary.** Task 2 says
+> "ownership-enforced CRUD", and the obvious reading is a full patch. A route that
+> could rewrite `itinerary` would be a second door into the same document that
+> skips the approval gate stage 3 exists for, so the patch takes `title` and
+> `status` only. The plan inside a trip changes exactly one way.
+>
+> **10. `list_past_trips` takes no input at all**, which is stronger than task 3's
+> "hard rule 4 respected". There is no argument through which another user's trips
+> could be named — the same structural move `get_traveler_profile` makes — so
+> "returns only the caller's trips" is a property of the advertised schema rather
+> than of a check inside `execute`.
+
 **DoD checklist.**
-- [ ] Migration applies on real Postgres; ownership enforced; CRUD e2e-tested.
-- [ ] Agent persists an itinerary; `traveler://trips/{id}` resource reads it back via Inspector.
-- [ ] `list_past_trips` returns only the caller's trips (hard rule 4 respected).
-- [ ] If Stage 5 is cut for time, the cut is recorded with the Decision 4.4 rationale.
+- [x] Migration applies on real Postgres; ownership enforced; CRUD e2e-tested — `0003_create_trips`, applied to both databases; `test/trips.e2e-spec.ts` (23 specs, two accounts in one application), 403 for another user's trip and 404 for an unknown one, matching `/agent/threads`.
+- [x] Agent persists an itinerary; `traveler://trips/{id}` resource reads it back via Inspector — `test/agent-save-trip.e2e-spec.ts` (13 specs) drives `save_trip` through `POST /agent/chat/approval`; `npm run verify:mcp-server` on 2026-08-15 reads both enumerated trip URIs (1 430 and 786 chars) and refuses one it did not enumerate.
+- [x] `list_past_trips` returns only the caller's trips (hard rule 4 respected) — and it takes **no input**, so another user's trips are unexpressible rather than filtered; asserted through the agent in a running application, not only at the source.
+- [x] Stage 5 was **not** cut. Decision 4.4's hedge was not needed.
+- [x] Full suite green — **638** (449 unit + 189 e2e), 2026-08-15. `openapi.json`
+      is now **23 paths / 30 operations** and both export scripts were run. The
+      pre-existing `tsc` error count (§4.6.8) is still **12**.
 
 ---
 
@@ -576,7 +680,7 @@ Test strategy is constant across stages and matches the project's constraints: *
 | 6 | ~~Wrong Frankfurter server (v1, no RSD) chosen, breaking parity~~ | — | — | **Closed, Stage 4.** The official `lineofflight` v2 server is used and pinned in `FRANKFURTER_URL`; RSD converts correctly **in both directions**, and both arms agree exactly. `mcp-config.spec.ts` asserts the URL, and the rejection of the v1-wrapping `anirbanbasu` server is recorded in the constant's own doc comment. |
 | 7 | Elicitation live-chat wiring underestimated | Medium | Low | Descoped to protocol-level demo (Decision 4.5); approval covers user-facing HITL. |
 | 8 | ~~Approval stream part names differ from assumption in `@mastra/ai-sdk@1.7.2`~~ | ~~Medium~~ **Occurred, mildly** | Low | **Closed, Stage 3.** The name was right and the *count* was wrong: one `tool-call-approval` chunk becomes **two** v6 parts, the second carrying `runId`/`toolName`/`args`. Verified against the installed bundle rather than adapted after a failure; stage 3 departure 2. |
-| 9 | Part-time budget overrun across Stages 3–5 | High | Medium | `trips` (Stage 5) is the pre-designated cut to Phase 5 (Decision 4.4); Stage 7 is already optional. |
+| 9 | ~~Part-time budget overrun across Stages 3–5~~ | — | — | **Closed, Stage 5.** Did not materialise: `trips` shipped in full rather than being cut to Phase 5, so Decision 4.4's hedge was never spent. Stage 7 remains optional. |
 | 10 | Tool-poisoning / injection demo overreaches into unfinished mitigation work | Low | Low | Minimal demo in Phase 3; full chapter in Phase 6 (Stage 6). |
 
 ## 8. Thesis relevance
@@ -589,7 +693,7 @@ Test strategy is constant across stages and matches the project's constraints: *
 | Human-in-the-loop | 3 | Approval-gated write path mapped to AI SDK v6 stream parts |
 | Empirical evaluation | 4 | Native-vs-MCP latency + token-overhead measurement (transport isolated). **Delivered:** MCP costs ~3.6× a native REST call (29.8 → 108.0 ms warm median) and ~594 prompt tokens a turn for one tool; the values agree but the twin loses the rate's date and leaks the upstream's raw error body. Methodology in ADR-0004, results in `docs/eval/` |
 | Measurement methodology | 4 | Why the stopwatch goes at the tool boundary rather than across an agent turn (ADR-0004), and the secondary result that a chars-per-token heuristic understates a serialised tool definition by ~2.5× |
-| Durable agent output | 5 | `trips` as source of truth for itineraries |
+| Durable agent output | 5 | `trips` as source of truth for itineraries. **Delivered:** a closed, versioned itinerary document written by two paths — one of them the second approval-gated tool — and read back as an MCP resource. The transferable finding is that a resource *template* is served by its own handler and does not make anything readable: the enumeration is the gate |
 | Security of agentic MCP systems | 6 | Indirect prompt injection + tool poisoning, with mitigations |
 | Further work | 3.2, 7, 9 | OAuth authorization, tasks, sampling, v2 SDK / 2026-07-28 spec, HTTP-exposed custom server, live elicitation |
 
@@ -608,7 +712,7 @@ Test strategy is constant across stages and matches the project's constraints: *
 - [ ] The custom server demonstrates **all three MCP primitives** (tools, resources, prompts) and is proven standard-compliant **independent of the agent** via MCP Inspector.
 - [ ] **HITL approval** gates the `update_preferences` write path end-to-end through the AI SDK v6 stream and first-party controller; hard rule 4 holds everywhere.
 - [x] The **native-vs-MCP measurement** (Frankfurter twin) is reproducible via `npm run eval:mcp` and yields latency + token-overhead numbers from `mastra_ai_spans` — token overhead and the span-type discriminator from the table; latency's primary source is the tool boundary instead, per [ADR-0004](../adr/0004-measure-mcp-overhead-at-the-tool-boundary.md). Results in [`docs/eval/`](../eval/README.md).
-- [ ] `trips` + `TripsModule` persist durable itineraries (or the cut to Phase 5 is recorded with rationale).
+- [x] `trips` + `TripsModule` persist durable itineraries (or the cut to Phase 5 is recorded with rationale) — **not cut.** Five REST routes plus an approval-gated `save_trip`, `list_past_trips`, and `traveler://trips/{id}` advertised as a template *and* enumerated per trip. Stage 5.
 - [ ] Security demo seed + tool-poisoning note exist; Phase-3/Phase-6 split recorded.
 - [ ] MCP stays on spec **2025-11-25** and SDK **`^1.x`**; lockfile-guard proves no v2 packages present.
 - [ ] `@mastra/nestjs` absent; identity enters only via `createAgentRequestContext`.

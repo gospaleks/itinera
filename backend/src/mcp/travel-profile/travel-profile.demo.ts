@@ -1,9 +1,23 @@
+// Deep imports, never the `modules/trips/dto` barrel: the barrel re-exports
+// `trip.dto.ts`, which value-imports the Drizzle schema for `TRIP_STATUSES` and
+// would pull `drizzle-orm` into a subprocess that opens no connection.
+// `__tests__/stdio-entrypoint.spec.ts` is what would catch a lapse here.
+import { ItinerarySchema } from '../../modules/trips/dto/itinerary.schema';
+import type { CreateTripRequest } from '../../modules/trips/dto/create-trip.dto';
+import type {
+  TripResponse,
+  TripSummary,
+} from '../../modules/trips/dto/trip.dto';
 import {
   TravelPreferencesSchema,
   type TravelPreferences,
   type UpdatePreferencesRequest,
 } from '../../modules/users/dto';
-import type { TravelProfileSource } from './travel-profile.types';
+import { TRIP_LIST_LIMIT } from './travel-profile.constants';
+import type {
+  TravelProfileSource,
+  TravelTripSource,
+} from './travel-profile.types';
 
 /**
  * The profile the server serves when nobody is signed in — which, over stdio, is
@@ -73,6 +87,181 @@ export function createDemoProfileSource(): TravelProfileSource {
       document = TravelPreferencesSchema.parse({ ...document, ...patch });
 
       return Promise.resolve({ ...document });
+    },
+  };
+}
+
+/**
+ * Two saved trips, and they exist so that a capability can be *demonstrated*
+ * rather than merely declared.
+ *
+ * `traveler://trips/{id}` is a resource template, and a template on its own is
+ * unreadable: `resources/read` matches the requested URI against what
+ * `listResources` returned and never against the template list
+ * (`TRIP_RESOURCE_TEMPLATE`). So the server enumerates one concrete
+ * `traveler://trips/<id>` per trip — and over stdio these are the trips there
+ * are. With an empty demo set the template would list, every read would fail,
+ * and the Inspector session that is supposed to prove the primitive would prove
+ * the opposite.
+ *
+ * Fixed ids rather than generated ones, so a client configuration or a
+ * screenshot that names one keeps working across restarts. They are UUIDv7-shaped
+ * because the real ones are, and a demo whose ids look nothing like production's
+ * is a demo that hides an id-parsing bug.
+ *
+ * One trip is `completed` and one `planned`: `list_past_trips` is named for the
+ * past, and a demo in which every trip has the same status cannot show that the
+ * status means anything.
+ */
+export const DEMO_TRIPS: TripResponse[] = [
+  {
+    id: '0198f2c1-4a10-7b3e-9c22-6f1d4a8e0001',
+    title: 'Rim, produženi vikend',
+    status: 'completed',
+    createdAt: '2026-04-02T09:15:00.000Z',
+    updatedAt: '2026-04-02T09:15:00.000Z',
+    itinerary: ItinerarySchema.parse({
+      destination: 'Rome',
+      startDate: '2026-04-10',
+      endDate: '2026-04-12',
+      currency: 'EUR',
+      days: [
+        {
+          day: 1,
+          date: '2026-04-10',
+          summary: 'Centro storico on foot',
+          items: [
+            {
+              title: 'Pantheon',
+              startTime: '10:30',
+              place: 'Piazza della Rotonda',
+              lat: 41.8986,
+              lon: 12.4769,
+              cost: 5,
+            },
+            {
+              title: 'Lunch in Trastevere',
+              startTime: '13:00',
+              place: 'Trastevere',
+              notes: 'Vegetarian menu; the profile says no early mornings.',
+              cost: 22,
+            },
+          ],
+        },
+        {
+          day: 2,
+          date: '2026-04-11',
+          summary: 'Vatican, then a slow afternoon',
+          items: [
+            {
+              title: 'Vatican Museums',
+              startTime: '11:00',
+              place: 'Viale Vaticano',
+              lat: 41.9065,
+              lon: 12.4536,
+              cost: 20,
+            },
+          ],
+        },
+      ],
+    }),
+  },
+  {
+    id: '0198f2c1-4a10-7b3e-9c22-6f1d4a8e0002',
+    title: 'Kopaonik, zimski odmor',
+    status: 'planned',
+    createdAt: '2026-07-21T18:40:00.000Z',
+    updatedAt: '2026-08-01T07:05:00.000Z',
+    itinerary: ItinerarySchema.parse({
+      destination: 'Kopaonik',
+      startDate: '2027-01-16',
+      endDate: '2027-01-19',
+      currency: 'RSD',
+      days: [
+        {
+          day: 1,
+          date: '2027-01-16',
+          summary: 'Drive up and settle in',
+          items: [
+            {
+              title: 'Drive from Niš',
+              startTime: '11:00',
+              place: 'Niš',
+              lat: 43.3209,
+              lon: 21.8958,
+              notes: 'Roughly three hours in winter conditions.',
+            },
+          ],
+        },
+      ],
+    }),
+  },
+];
+
+/** A list row, from the full document. The real source does this in SQL. */
+function summarise(trip: TripResponse): TripSummary {
+  return {
+    id: trip.id,
+    title: trip.title,
+    status: trip.status,
+    destination: trip.itinerary.destination,
+    startDate: trip.itinerary.startDate,
+    endDate: trip.itinerary.endDate,
+    dayCount: trip.itinerary.days.length,
+    createdAt: trip.createdAt,
+    updatedAt: trip.updatedAt,
+  };
+}
+
+/**
+ * A trip source backed by an in-memory list, ignoring the caller entirely.
+ *
+ * The same posture as `createDemoProfileSource`: `userId` is accepted and
+ * discarded, because over stdio there is no caller to scope to and pretending
+ * otherwise would be the lie the two-source design exists to prevent. Writes are
+ * kept for the lifetime of the subprocess, so an Inspector session can call
+ * `save_trip` and then read the new `traveler://trips/<id>` — which is the only
+ * way to show that the enumeration is dynamic rather than a hard-coded pair.
+ *
+ * Each factory call clones, so one spec's writes cannot reach another's.
+ */
+export function createDemoTripSource(): TravelTripSource {
+  const stored: TripResponse[] = DEMO_TRIPS.map((trip) => ({ ...trip }));
+  let sequence = 0;
+
+  return {
+    list: (): Promise<TripSummary[]> =>
+      Promise.resolve(stored.slice(0, TRIP_LIST_LIMIT).map(summarise)),
+
+    read: (
+      _userId: string | undefined,
+      tripId: string,
+    ): Promise<TripResponse | null> =>
+      Promise.resolve(stored.find((trip) => trip.id === tripId) ?? null),
+
+    save: (
+      _userId: string | undefined,
+      input: CreateTripRequest,
+    ): Promise<TripResponse> => {
+      sequence += 1;
+      const now = new Date().toISOString();
+
+      const trip: TripResponse = {
+        id: `0198f2c1-4a10-7b3e-9c22-6f1d4a8e1${String(sequence).padStart(3, '0')}`,
+        title: input.title,
+        // The column defaults to `draft` and nothing in the create path may set
+        // a status, so the demo must not either — a demo that could produce a
+        // state the real write cannot is a demo that misleads.
+        status: 'draft',
+        itinerary: ItinerarySchema.parse(input.itinerary),
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      // Newest first, matching the real source's `order by created_at desc`.
+      stored.unshift(trip);
+
+      return Promise.resolve({ ...trip });
     },
   };
 }

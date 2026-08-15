@@ -33,7 +33,7 @@ export const TRAVEL_PROFILE_SERVER_NAME = 'Itinera traveller profile';
  * added, an argument made required — and stays still for a bug fix behind it.
  * Semver on a published contract, which is exactly what this is.
  */
-export const TRAVEL_PROFILE_SERVER_VERSION = '1.0.0';
+export const TRAVEL_PROFILE_SERVER_VERSION = '1.1.0';
 
 /**
  * Reads the caller's saved travel profile.
@@ -58,6 +58,46 @@ export const GET_TRAVELER_PROFILE_TOOL_ID = 'get_traveler_profile';
  */
 export const UPDATE_PREFERENCES_TOOL_ID = 'update_preferences';
 
+/**
+ * Lists the caller's saved trips, newest first.
+ *
+ * Deferred from stage 2 with a reason that has now expired: there was no `trips`
+ * table, and a tool that can only ever answer "none" is worse than an absent one.
+ */
+export const LIST_PAST_TRIPS_TOOL_ID = 'list_past_trips';
+
+/**
+ * Stores an itinerary against the caller.
+ *
+ * The second `requireApproval` tool, and gating it costs nothing that
+ * `update_preferences` has not already spent: one gated tool in the set puts the
+ * whole turn at `toolCallConcurrency` 1 and a second changes nothing
+ * (docs/plans/03-mcp-integration.md stage 3, departure 7). So the question was
+ * per-tool UX rather than performance, and a write that produces a durable
+ * document the user will later see in a list is exactly the kind that should be
+ * shown before it happens.
+ *
+ * Inert over MCP for the same verified reason `update_preferences` is — see the
+ * note there.
+ */
+export const SAVE_TRIP_TOOL_ID = 'save_trip';
+
+/**
+ * Every tool this server advertises.
+ *
+ * Introduced in stage 5 because `verify-mcp-server.ts` had the pair written out
+ * by hand, and a verifier that has to be edited in step with the thing it
+ * verifies is a verifier that will one day disagree with it silently.
+ */
+export const TRAVEL_PROFILE_TOOL_IDS = [
+  GET_TRAVELER_PROFILE_TOOL_ID,
+  UPDATE_PREFERENCES_TOOL_ID,
+  LIST_PAST_TRIPS_TOOL_ID,
+  SAVE_TRIP_TOOL_ID,
+] as const;
+
+export type TravelProfileToolId = (typeof TRAVEL_PROFILE_TOOL_IDS)[number];
+
 /** The caller's travel profile, as a JSON document. */
 export const PROFILE_RESOURCE_URI = 'traveler://profile';
 
@@ -74,16 +114,17 @@ export const PROFILE_RESOURCE_URI = 'traveler://profile';
 export const PREFERENCES_SCHEMA_RESOURCE_URI = 'traveler://preferences/schema';
 
 /**
- * Every URI `resources/list` advertises.
+ * The URIs `resources/list` advertises **unconditionally**.
  *
- * **`resources/read` is gated on this list.** `@mastra/mcp` re-calls
+ * **`resources/read` is gated on that list.** `@mastra/mcp` re-calls
  * `listResources` on every read and rejects a URI it does not find with
  * `InvalidParams`, *before* `getResourceContent` runs
- * (`@mastra/mcp/dist/index.js:35366-35372`). So a URI absent here is unreadable
- * however good the content callback is — which is also why no
- * `traveler://trips/{id}` template is advertised yet: a template with no
- * concrete instances would be a capability that always fails. It arrives in
- * stage 5, with the `trips` table that can enumerate real rows.
+ * (`@mastra/mcp/dist/index.js:35366-35372`). So a URI absent from what
+ * `listResources` returned is unreadable however good the content callback is.
+ *
+ * These two are always there. Since stage 5 they are joined at run time by one
+ * `traveler://trips/<id>` entry per saved trip — see `TRIP_RESOURCE_TEMPLATE`
+ * for why the template alone would not have been enough.
  */
 export const TRAVEL_PROFILE_RESOURCE_URIS = [
   PROFILE_RESOURCE_URI,
@@ -92,6 +133,49 @@ export const TRAVEL_PROFILE_RESOURCE_URIS = [
 
 export type TravelProfileResourceUri =
   (typeof TRAVEL_PROFILE_RESOURCE_URIS)[number];
+
+/** Everything before the trip id in a trip resource URI. */
+export const TRIP_RESOURCE_URI_PREFIX = 'traveler://trips/';
+
+/**
+ * One saved itinerary, addressable by id.
+ *
+ * **Declaring this template does not make a trip readable, and that is the
+ * finding stage 5 turned on.** `resourceTemplates` is served by its own handler
+ * (`ListResourceTemplatesRequestSchema`, `@mastra/mcp/dist/index.js:35409-35416`)
+ * which `resources/read` never consults — the read path looks only at what
+ * `listResources` returned, as the note above says. So a server that advertises
+ * a template and nothing else has published a capability that fails on every
+ * call.
+ *
+ * The server therefore does both: it advertises this template *and* enumerates a
+ * concrete `traveler://trips/<id>` for every trip the source can see. That is
+ * also the whole reason stage 2 withheld it — there were no rows to enumerate,
+ * so the honest half of the pair was impossible.
+ */
+export const TRIP_RESOURCE_TEMPLATE = `${TRIP_RESOURCE_URI_PREFIX}{id}`;
+
+/** The URI a client reads one trip at. */
+export function tripResourceUri(tripId: string): string {
+  return `${TRIP_RESOURCE_URI_PREFIX}${tripId}`;
+}
+
+/**
+ * The trip id in a resource URI, or `null` when the URI names something else.
+ *
+ * Nothing downstream trusts the result to be a real id: it is handed to the
+ * source, which answers `null` for a trip that does not exist or is not the
+ * caller's. The check here is only that the URI has this shape at all.
+ */
+export function tripIdFromUri(uri: string): string | null {
+  if (!uri.startsWith(TRIP_RESOURCE_URI_PREFIX)) {
+    return null;
+  }
+
+  const id = uri.slice(TRIP_RESOURCE_URI_PREFIX.length);
+
+  return id.length > 0 ? id : null;
+}
 
 /** Opens a planning conversation for a destination, grounded in the profile. */
 export const PLAN_TRIP_PROMPT = 'plan_trip';
@@ -156,3 +240,14 @@ export const MCP_INSPECTOR_PACKAGE = '@modelcontextprotocol/inspector@1.0.1';
  * (`MCP_TOOL_TIMEOUT_MS`) would be a bound on how fast somebody reads.
  */
 export const ELICITATION_TIMEOUT_MS = 30_000;
+
+/**
+ * How many trips `list_past_trips` returns.
+ *
+ * Much smaller than `TRIP_LIST_LIMIT_HTTP`, because the two are bounded by
+ * different things: a person scrolls a list, a model pays for it. Twenty
+ * summaries is a few hundred tokens; a hundred would crowd out the conversation
+ * the trips are supposed to inform. Summaries only — the itinerary bodies come
+ * back one at a time, through the resource, when something actually needs one.
+ */
+export const TRIP_LIST_LIMIT = 20;

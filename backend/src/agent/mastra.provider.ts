@@ -7,9 +7,12 @@ import { loadConfiguration, type AppConfiguration } from '../config';
 import {
   MCP_TOOL_LOADER,
   createUserProfileSource,
+  createUserTripSource,
   type McpToolLoader,
   type TravelProfileSource,
+  type TravelTripSource,
 } from '../mcp';
+import { TripsService } from '../modules/trips';
 import { UsersService } from '../modules/users';
 import {
   TRAVEL_AGENT_ID,
@@ -96,6 +99,14 @@ export interface MastraDependencies {
    * which looks like a bug in authentication rather than a missing argument.
    */
   profileSource: TravelProfileSource;
+  /**
+   * Where `list_past_trips` and `save_trip` read and write.
+   *
+   * Required for the same reason `profileSource` is, and the failure mode is
+   * worse: forgetting it produces an agent that offers to save a plan — the
+   * system prompt says so — and then reports that nothing could be saved.
+   */
+  tripSource: TravelTripSource;
 }
 
 /**
@@ -146,6 +157,7 @@ export function createMastra(
           loadPreferences: deps.loadPreferences,
           loadMcpTools: deps.loadMcpTools,
           profileSource: deps.profileSource,
+          tripSource: deps.tripSource,
           toolHttp: overrides.toolHttp,
         },
       ),
@@ -162,11 +174,12 @@ export const mastraProvider: Provider = {
   // (docs/01-architecture.md §3.2). MCP_TOOL_LOADER is the same kind of thing
   // for the tools that arrive over MCP: a function, not the client, so nothing
   // here knows a transport exists.
-  inject: [ConfigService, UsersService, MCP_TOOL_LOADER],
+  inject: [ConfigService, UsersService, TripsService, MCP_TOOL_LOADER],
   provide: MASTRA_INSTANCE,
   useFactory: (
     _config: ConfigService,
     users: UsersService,
+    trips: TripsService,
     loadMcpTools: McpToolLoader,
   ): Mastra =>
     createMastra(loadConfiguration(), {
@@ -179,5 +192,10 @@ export const mastraProvider: Provider = {
       // two copies of one query: the prompt injection needs the profile every
       // turn, the tool needs it only when the model asks.
       profileSource: createUserProfileSource(users),
+      // The trips table, through the module that owns it — and specifically
+      // through `TripsService.requireOwned`, which is where a trip is proved to
+      // belong to the caller. The agent never reaches the repository, so there
+      // is no path by which a tool could read a row without that check.
+      tripSource: createUserTripSource(trips),
     }),
 };

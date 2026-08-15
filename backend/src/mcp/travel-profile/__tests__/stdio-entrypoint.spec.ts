@@ -112,31 +112,61 @@ function importClosure(entry: string): string[] {
 describe('the travel-profile stdio entry point', () => {
   const closure = importClosure(ENTRY);
 
-  it('imports the demo source and never the real one', () => {
+  it('imports the demo sources and never the real ones', () => {
     // The two live in separate files for exactly this assertion.
-    // `travel-profile.source.ts` is where `UsersService` is named; keeping it
-    // out of the closure is what makes "stdio serves no real user data"
-    // structural rather than a branch inside a tool.
+    // `travel-profile.source.ts` is where `UsersService` and `TripsService` are
+    // named; keeping it out of the closure is what makes "stdio serves no real
+    // user data" structural rather than a branch inside a tool.
     expect(closure).toContain('mcp/travel-profile/travel-profile.demo.ts');
     expect(closure).not.toContain(
       'mcp/travel-profile/travel-profile.source.ts',
     );
   });
 
-  it('has no path to the users module, the database, or NestJS', () => {
+  it('has no path to any module service, the database, or NestJS', () => {
+    // **Matched by file *role*, not by module name, since stage 5.** The filter
+    // used to name `modules/users/users.` — which was correct while `users` was
+    // the only module the server could reach, and would silently have waved
+    // `modules/trips/trips.service.ts` through the moment `save_trip` arrived.
+    // A rule stated as "no service, repository, module or controller from any
+    // feature module" cannot rot when a fourth module appears, which is the
+    // whole point of a static guard.
     const forbidden = closure.filter(
       (file) =>
-        file.startsWith('modules/users/users.') ||
+        /^modules\/[^/]+\/[^/]+\.(service|repository|module|controller)\.ts$/.test(
+          file,
+        ) ||
         file.startsWith('database/') ||
         file.startsWith('app.module') ||
         file.startsWith('config/'),
     );
 
-    // `modules/users/dto/` is allowed and is present: the schemas are what the
-    // demo document and the resources are built from, and nothing in `dto/`
-    // opens a connection. What must stay out is the service, the repositories
-    // and everything under `database/`.
+    // `modules/*/dto/` is allowed and is present: the schemas are what the demo
+    // documents, the tool input schemas and the resources are built from, and
+    // nothing in a `dto/` folder opens a connection. What must stay out is the
+    // services, the repositories and everything under `database/`.
+    //
+    // `modules/trips/dto/trip.dto.ts` is the near miss worth naming: it *does*
+    // value-import the Drizzle schema, for `TRIP_STATUSES`. That is why
+    // `trip.tools.ts` and `travel-profile.demo.ts` deep-import
+    // `create-trip.dto` and `itinerary.schema` rather than the `dto` barrel —
+    // the barrel would re-export `trip.dto` and pull `database/schema/trips.ts`
+    // in, which this filter would then catch.
     expect(forbidden).toEqual([]);
+  });
+
+  it('reaches neither the trips service nor the trips table', () => {
+    // Stated separately from the pattern above, because it is the assertion
+    // stage 5 is actually about and a reader should not have to decode a regex
+    // to find it.
+    expect(closure).not.toContain('modules/trips/trips.service.ts');
+    expect(closure).not.toContain('modules/trips/trips.repository.ts');
+    expect(closure).not.toContain('database/schema/trips.ts');
+
+    // And the demo trips *are* there, because a server that advertised
+    // `traveler://trips/{id}` with nothing to enumerate would publish a
+    // capability that fails on every read.
+    expect(closure).toContain('modules/trips/dto/itinerary.schema.ts');
   });
 
   it('writes nothing to stdout except through the transport', () => {

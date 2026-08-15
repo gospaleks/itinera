@@ -6,8 +6,9 @@
 >
 > Update this file in the same change as any endpoint change.
 >
-> Status: Phase 1 (authentication) complete; phase 2 (agent) in progress —
-> §6 grows as `docs/plans/02-agent-core.md` proceeds.
+> Status: Phase 1 (authentication) and phase 2 (agent) complete; phase 3 (MCP)
+> in progress. §6 is the agent surface; §7 arrived with plan 03 stage 5 and is
+> the durable form of what the agent produces.
 
 ---
 
@@ -938,7 +939,173 @@ client that is unsure should read §6.8 rather than retrying.
 
 ---
 
-## 7. Postman workflow
+## 7. Trips — `/api/v1/trips`
+
+| Method | Path | Auth | Rate limit | Purpose |
+|---|---|---|---|---|
+| `POST` | `/trips` | Bearer | default | Save an itinerary |
+| `GET` | `/trips` | Bearer | default | The caller's trips, without their plans |
+| `GET` | `/trips/{id}` | Bearer | default | One trip, plan included |
+| `PATCH` | `/trips/{id}` | Bearer | default | Rename, or move the status |
+| `DELETE` | `/trips/{id}` | Bearer | default | Delete permanently |
+
+"default" means no per-route override: the catch-all throttler in §3.1 applies.
+
+A trip is the durable form of what the agent produces, and it is what makes "the
+database, not the transcript, is the source of truth for itineraries" true. The
+plan itself is one `jsonb` document governed by a closed, versioned Zod schema —
+the same arrangement `travel_profiles.preferences` uses, and for the same reason:
+a new field in a plan costs no migration.
+
+**There are two writers, and only one of them can write a plan.** `POST /trips`
+is the client-side one. The other is the agent's `save_trip` tool, which is
+approval-gated: the model proposes a plan, the stream carries it to the user, and
+nothing is stored until they answer §6.9. `PATCH` deliberately cannot touch
+`itinerary` — a patch that could rewrite it would be a second door into the same
+document that skips that gate.
+
+### 7.1 `POST /trips` — Bearer
+
+```jsonc
+// request
+{
+  "title": "Rim, produženi vikend",   // 1–120 characters, trimmed
+  "itinerary": {
+    "destination": "Rome",            // required
+    "startDate": "2026-09-12",        // ISO date, or null
+    "endDate": "2026-09-14",
+    "currency": "EUR",                // ISO 4217; lower case is accepted and upper-cased
+    "days": [
+      {
+        "day": 1,                     // 1-based
+        "date": "2026-09-12",
+        "summary": "Centro storico",
+        "items": [
+          {
+            "title": "Pantheon",      // required
+            "startTime": "10:30",     // 24-hour HH:MM, local to the destination
+            "place": "Piazza della Rotonda",
+            "lat": 41.8986,
+            "lon": 12.4769,
+            "notes": null,
+            "cost": 5                 // in the itinerary's currency, per person
+          }
+        ]
+      }
+    ]
+  }
+}
+
+// 201 Created — the stored trip in full
+{
+  "id": "0198f2c1-…",
+  "title": "Rim, produženi vikend",
+  "status": "draft",
+  "itinerary": { "schemaVersion": 1, "destination": "Rome", … },
+  "createdAt": "2026-08-15T10:00:00.000Z",
+  "updatedAt": "2026-08-15T10:00:00.000Z"
+}
+```
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `RATE_LIMITED`.
+
+Every field except `destination` and each item's `title` is optional and defaults,
+so the smallest legal plan is `{ "destination": "Rome" }`. What comes back is
+always the *complete* document: an unset scalar reads as `null` and an unset list
+as `[]`, never absent, exactly as the preferences document behaves.
+
+The itinerary schema is **closed**, so an invented field is `VALIDATION_FAILED`
+rather than silently dropped — including nested inside a day or an item. It is
+also bounded: at most 30 days, at most 12 items in a day.
+
+`status` is **not** accepted here. A new trip is a `draft` and moves through
+`PATCH`; letting the creator pick would let the agent mark a plan `completed` on
+the way in.
+
+### 7.2 `GET /trips` — Bearer
+
+```jsonc
+// 200 OK
+{
+  "trips": [
+    {
+      "id": "0198f2c1-…",
+      "title": "Rim, produženi vikend",
+      "status": "draft",
+      "destination": "Rome",
+      "startDate": "2026-09-12",
+      "endDate": "2026-09-14",
+      "dayCount": 2,
+      "createdAt": "2026-08-15T10:00:00.000Z",
+      "updatedAt": "2026-08-15T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+Errors: `UNAUTHENTICATED`, `RATE_LIMITED`.
+
+Newest first, and **without the itinerary bodies** — a list of twenty trips must
+not ship twenty full plans to draw twenty lines of text. `destination`,
+`startDate`, `endDate` and `dayCount` are *derived* from each stored document by
+the database; there are deliberately no columns holding them, for the reason
+migration `0002_drop_home_city` records. All four are nullable except `dayCount`,
+because a plan may legitimately not carry them; a plan with no days has `0` days,
+not an unknown number.
+
+Unpaginated, bounded at 100. Like `GET /agent/threads`, and unlike
+`GET /agent/threads/{id}/messages`, which is the only paginated endpoint in the
+API.
+
+### 7.3 `GET /trips/{id}` — Bearer
+
+Answers the same object `POST` returns, itinerary included.
+
+Errors: `VALIDATION_FAILED` (the id is not a UUID), `UNAUTHENTICATED`,
+`FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`.
+
+**403 for another user's trip, 404 for one that does not exist** — the same
+distinction §6.5 makes for threads, and made the same way on purpose. Trip ids are
+UUIDv7, so collapsing the two would buy no secrecy an attacker could not already
+assume and would cost every honest client a legible error. The existence of
+*someone's* row at a random UUID is not worth protecting; its contents are, and
+those never leave.
+
+### 7.4 `PATCH /trips/{id}` — Bearer
+
+```jsonc
+// request; both fields optional, at least one required
+{
+  "title": "Rim, novi naziv",
+  "status": "planned"          // draft | planned | completed | archived
+}
+
+// 200 OK — the trip in full, itinerary unchanged
+```
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
+`RATE_LIMITED`.
+
+`itinerary` is **not** an accepted field, and sending it is `VALIDATION_FAILED`
+rather than an ignored key. The plan inside a trip changes exactly one way: the
+agent proposes a new one and the user approves it through §6.9. An empty body is
+`VALIDATION_FAILED` for the same reason `PATCH /users/me` rejects one.
+
+### 7.5 `DELETE /trips/{id}` — Bearer
+
+204 with an empty body.
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
+`RATE_LIMITED`.
+
+Deleting a trip that does not exist answers 404 rather than succeeding silently.
+Unlike logout, which is idempotent by design, the caller here named a specific
+plan — and a silent 204 would let a client believe it removed one that was never
+there.
+
+---
+
+## 8. Postman workflow
 
 1. `npm run openapi:export` writes `backend/openapi.json`.
 2. In Postman: **Import → File → `openapi.json`** to generate a collection.

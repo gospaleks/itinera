@@ -12,6 +12,7 @@ import { buildLoggerOptions } from './config/logger.config';
 import { DatabaseModule } from './database';
 import { AuthModule, JwtAuthGuard } from './modules/auth';
 import { HealthModule } from './modules/health/health.module';
+import { TripsModule } from './modules/trips';
 import { UsersModule } from './modules/users';
 
 @Module({
@@ -35,6 +36,7 @@ import { UsersModule } from './modules/users';
     HealthModule,
     UsersModule,
     AuthModule,
+    TripsModule,
     AgentModule,
   ],
   providers: [

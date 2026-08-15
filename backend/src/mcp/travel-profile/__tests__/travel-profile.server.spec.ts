@@ -3,17 +3,33 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 import {
   GET_TRAVELER_PROFILE_TOOL_ID,
+  LIST_PAST_TRIPS_TOOL_ID,
   PLAN_TRIP_PROMPT,
   PREFERENCES_SCHEMA_RESOURCE_URI,
   PROFILE_RESOURCE_URI,
   REFINE_ITINERARY_PROMPT,
+  SAVE_TRIP_TOOL_ID,
   TRAVEL_PROFILE_SERVER_ID,
   TRAVEL_PROFILE_SERVER_NAME,
   TRAVEL_PROFILE_SERVER_VERSION,
+  TRAVEL_PROFILE_TOOL_IDS,
+  TRIP_RESOURCE_TEMPLATE,
   UPDATE_PREFERENCES_TOOL_ID,
+  tripResourceUri,
 } from '../travel-profile.constants';
-import { DEMO_PROFILE, createDemoProfileSource } from '../travel-profile.demo';
+import {
+  DEMO_PROFILE,
+  DEMO_TRIPS,
+  createDemoProfileSource,
+  createDemoTripSource,
+} from '../travel-profile.demo';
 import { createTravelProfileServer } from '../travel-profile.server';
+
+/** The shipped configuration: both demo sources, exactly as stdio runs it. */
+const demoSources = () => ({
+  profile: createDemoProfileSource(),
+  trips: createDemoTripSource(),
+});
 
 /**
  * The custom MCP server, driven over the real protocol.
@@ -54,7 +70,7 @@ describe('travel-profile MCP server', () => {
   let client: Client;
 
   beforeAll(async () => {
-    const server = createTravelProfileServer(createDemoProfileSource());
+    const server = createTravelProfileServer(demoSources());
 
     // The client advertises no capabilities at all — deliberately. It is the
     // same posture this project's own `MCPClient` takes towards Mapbox, and it
@@ -101,18 +117,21 @@ describe('travel-profile MCP server', () => {
       // assigned through `setId` after construction instead. This asserts the
       // workaround actually took, because the alternative is a random UUID that
       // nothing would complain about.
-      const server = createTravelProfileServer(createDemoProfileSource());
+      const server = createTravelProfileServer(demoSources());
 
       expect(server.id).toBe(TRAVEL_PROFILE_SERVER_ID);
     });
   });
 
   describe('tools', () => {
-    it('lists both tools under the ids the codebase names', async () => {
+    it('lists every tool under the ids the codebase names, and nothing else', async () => {
       const { tools } = await client.listTools();
 
+      // Reconciled against the tuple rather than a hand-written list, which is
+      // the same move `verify-mcp-server.ts` makes: the two used to be written
+      // out twice and would one day have disagreed silently.
       expect(tools.map((tool) => tool.name).sort()).toEqual(
-        [GET_TRAVELER_PROFILE_TOOL_ID, UPDATE_PREFERENCES_TOOL_ID].sort(),
+        [...TRAVEL_PROFILE_TOOL_IDS].sort(),
       );
     });
 
@@ -204,13 +223,134 @@ describe('travel-profile MCP server', () => {
     });
   });
 
-  describe('resources', () => {
-    it('lists exactly the URIs the constants name', async () => {
-      const { resources } = await client.listResources();
+  describe('the trip tools', () => {
+    it('takes no input for the trip list, so no caller can name a user', async () => {
+      // The same structural claim `get_traveler_profile` makes, and it is the
+      // whole of "list_past_trips returns only the caller's trips": there is no
+      // argument through which another user's trips could be requested.
+      const { tools } = await client.listTools();
+      const list = tools.find((tool) => tool.name === LIST_PAST_TRIPS_TOOL_ID);
 
-      expect(resources.map((resource) => resource.uri).sort()).toEqual(
-        [PROFILE_RESOURCE_URI, PREFERENCES_SCHEMA_RESOURCE_URI].sort(),
+      expect(list?.inputSchema.properties).toEqual({});
+      expect(list?.inputSchema.additionalProperties).toBe(false);
+    });
+
+    it('lists the demo trips with the URI each is readable at', async () => {
+      const result = await client.callTool({
+        name: LIST_PAST_TRIPS_TOOL_ID,
+        arguments: {},
+      });
+
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        ok: true,
+        trips: DEMO_TRIPS.map((trip) => ({
+          id: trip.id,
+          title: trip.title,
+          uri: tripResourceUri(trip.id),
+        })),
+      });
+    });
+
+    it('saves a trip, and the new one becomes readable as a resource', async () => {
+      // The end-to-end claim for the resource template: a write through
+      // `tools/call` produces a row that `resources/list` enumerates and
+      // `resources/read` serves. Nothing here is hard-coded — if `listResources`
+      // stopped being dynamic this would fail at the read, which is exactly the
+      // failure mode the template alone would have shipped.
+      const result = await client.callTool({
+        name: SAVE_TRIP_TOOL_ID,
+        arguments: {
+          title: 'Ohrid, kratko',
+          itinerary: {
+            destination: 'Ohrid',
+            days: [{ day: 1, items: [{ title: 'Samuil’s Fortress' }] }],
+          },
+        },
+      });
+
+      expect(result.isError).toBeFalsy();
+
+      const saved = result.structuredContent as { ok: boolean; uri: string };
+      expect(saved.ok).toBe(true);
+
+      const { resources } = await client.listResources();
+      expect(resources.map((resource) => resource.uri)).toContain(saved.uri);
+
+      const { contents } = await client.readResource({ uri: saved.uri });
+      expect(JSON.parse(textOf(contents[0]))).toMatchObject({
+        title: 'Ohrid, kratko',
+        itinerary: { destination: 'Ohrid' },
+      });
+    });
+
+    it('rejects a key the itinerary schema does not declare', async () => {
+      // `ItinerarySchema` is `strictObject` all the way down, so an invented
+      // field is an error rather than a silently dropped one — the same contract
+      // `update_preferences` has, applied to a much larger document.
+      const result = await client.callTool({
+        name: SAVE_TRIP_TOOL_ID,
+        arguments: {
+          title: 'Nowhere',
+          itinerary: { destination: 'Nowhere', budgetInEuros: 500 },
+        },
+      });
+
+      expect(result.isError).toBe(true);
+    });
+
+    it('runs the gated write ungated over MCP, with the flag set', async () => {
+      // **The pair of evidence for ADR-0003's second finding, now on two tools.**
+      // `save_trip` declares `requireApproval: true`, and the write above went
+      // through without any approval step, because `@mastra/mcp`'s `tools/call`
+      // handler validates arguments (`dist/index.js:35169`) and calls `execute`
+      // (`:35256`) without ever reading the field. `travel.agent.spec.ts`
+      // asserts the other half — that the agent's copy of the same definition
+      // *is* gated. Neither assertion means anything without the other.
+      const { tools } = await client.listTools();
+
+      expect(tools.map((tool) => tool.name)).toContain(SAVE_TRIP_TOOL_ID);
+    });
+  });
+
+  describe('resources', () => {
+    it('lists the static URIs the constants name, plus one per trip', async () => {
+      const { resources } = await client.listResources();
+      const uris = resources.map((resource) => resource.uri);
+
+      expect(uris).toContain(PROFILE_RESOURCE_URI);
+      expect(uris).toContain(PREFERENCES_SCHEMA_RESOURCE_URI);
+
+      for (const trip of DEMO_TRIPS) {
+        expect(uris).toContain(tripResourceUri(trip.id));
+      }
+    });
+
+    it('advertises the trip template, and enumerating it is what makes it work', async () => {
+      // **Both halves, because either alone is broken.** The template is served
+      // by its own handler (`ListResourceTemplatesRequestSchema`,
+      // `@mastra/mcp/dist/index.js:35409-35416`), which `resources/read` never
+      // consults — the read path matches the URI against whatever
+      // `listResources` returned (`:35366-35372`). So a server that advertised
+      // only the template would publish a URI shape no client could ever read.
+      const { resourceTemplates } = await client.listResourceTemplates();
+
+      expect(resourceTemplates.map((template) => template.uriTemplate)).toEqual(
+        [TRIP_RESOURCE_TEMPLATE],
       );
+
+      // And the concrete instance really does read, which is the half a template
+      // cannot give.
+      const first = DEMO_TRIPS[0]!;
+      const { contents } = await client.readResource({
+        uri: tripResourceUri(first.id),
+      });
+
+      expect(contents[0]?.mimeType).toBe('application/json');
+      expect(JSON.parse(textOf(contents[0]))).toMatchObject({
+        id: first.id,
+        itinerary: { destination: first.itinerary.destination },
+      });
     });
 
     it('reads the profile as JSON, with the mime type from the listing', async () => {
@@ -245,10 +385,15 @@ describe('travel-profile MCP server', () => {
       expect(contract.vocabularies?.budgetTier).toContain('mid');
     });
 
-    it('rejects a URI it does not advertise', async () => {
-      // Not a formality. It is what makes an unadvertised template unreadable,
-      // and therefore why `traveler://trips/{id}` is not advertised until
-      // stage 5 can enumerate real trips.
+    it('rejects a trip URI that matches the template but names no trip', async () => {
+      // The same assertion this file carried before stage 5, and it has become a
+      // sharper one. It used to prove that an *unadvertised template* was
+      // unreadable — the reason `traveler://trips/{id}` was withheld until there
+      // were rows to enumerate. Now the template is advertised and this URI
+      // still fails, which proves the stronger thing: matching the template is
+      // not enough, because `resources/read` matches against the enumeration and
+      // nothing else. A client cannot use a well-formed URI to probe for a trip
+      // it was not shown.
       await expect(
         client.readResource({ uri: 'traveler://trips/does-not-exist' }),
       ).rejects.toThrow();

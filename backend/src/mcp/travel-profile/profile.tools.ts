@@ -1,9 +1,4 @@
-import { MASTRA_RESOURCE_ID_KEY } from '@mastra/core/request-context';
-import { createTool, type ToolExecutionContext } from '@mastra/core/tools';
-import type {
-  ElicitRequest,
-  ElicitResult,
-} from '@modelcontextprotocol/sdk/types.js';
+import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 
 import {
@@ -12,15 +7,17 @@ import {
   type TravelPreferences,
   type UpdatePreferencesRequest,
 } from '../../modules/users/dto';
+import { confirmWrite } from './elicitation';
+import { callerFrom } from './tool-context';
 import {
-  ELICITATION_TIMEOUT_MS,
   GET_TRAVELER_PROFILE_TOOL_ID,
   UPDATE_PREFERENCES_TOOL_ID,
 } from './travel-profile.constants';
 import type { TravelProfileSource } from './travel-profile.types';
 
 /**
- * The travel-profile server's two tools.
+ * The travel-profile server's profile tools. The trip tools are in
+ * `trip.tools.ts`, and the server composes the two records.
  *
  * Written once and bound to a `TravelProfileSource` by the caller, which is what
  * lets the agent serve a signed-in user's own row while the stdio entry point
@@ -74,25 +71,6 @@ const updateFailure = (reason: string): UpdatePreferencesOutput => ({
   profile: null,
   updated: [],
 });
-
-/**
- * The caller's id, from the one key that carries it.
- *
- * `MASTRA_RESOURCE_ID_KEY` is set only by `createAgentRequestContext(user)`, from
- * a verified JWT. Over MCP the runtime hands the tool a fresh `RequestContext`
- * built from the transport's `extra`, so this is `undefined` there — which is
- * the whole reason the stdio path is bound to a demo source instead.
- *
- * `get` is typed as returning a string but answers `undefined` for a key that was
- * never set.
- */
-function callerFrom(context: ToolExecutionContext): string | undefined {
-  const userId: string | undefined = context?.requestContext?.get(
-    MASTRA_RESOURCE_ID_KEY,
-  );
-
-  return userId;
-}
 
 /** The fields a patch actually names. */
 function changedFields(patch: Record<string, unknown>): string[] {
@@ -162,80 +140,7 @@ function describeProfile(profile: TravelPreferences): string {
     : 'The traveller has not saved any preferences yet.';
 }
 
-/**
- * Asks the connected MCP client to confirm a write, when it can be asked.
- *
- * Returns `true` when the write should go ahead. Three paths, all deliberate:
- *
- * - **The agent path** has no `context.mcp` at all, so nothing is asked and the
- *   write proceeds. HITL there is stage 3's `requireApproval`, which is an
- *   agent-runtime gate — nothing in `@mastra/mcp`'s `tools/call` handler reads
- *   that field, so it could not serve this path.
- * - **A client that advertises elicitation** sees a form; `decline` and `cancel`
- *   both stop the write.
- * - **A client that does not** makes `elicitInput()` reject, and the write
- *   proceeds. Degrading rather than failing is the same posture Mapbox's own
- *   `search_and_geocode_tool` takes against this client, which advertises no
- *   elicitation capability (CLAUDE.md §4.6.16): a half-supported elicitation
- *   must never turn into a hang.
- */
-async function confirmWrite(
-  context: ToolExecutionContext,
-  summary: string,
-): Promise<boolean> {
-  const elicitation = context?.mcp?.elicitation;
-
-  if (!elicitation) {
-    return true;
-  }
-
-  // The declared and the shipped signatures disagree, and the narrower one is
-  // the declaration. `MCPToolExecutionContext.elicitation.sendRequest` is typed
-  // with a single parameter (@mastra/core/dist/tools/types.d.ts:171-192), while
-  // the implementation forwards a second — `sendRequest: async (request,
-  // options) => this.handleElicitationRequest(request, serverInstance, options)`
-  // (@mastra/mcp/dist/index.js:35202) — into `Server.elicitInput(request,
-  // options)`, whose `RequestOptions` is where `timeout` lives. Widening it here
-  // rather than dropping the timeout, because an unbounded elicitation is a hang
-  // waiting for a client that never answers.
-  //
-  // A type *annotation* rather than an `as` assertion, deliberately: a function
-  // taking fewer parameters is assignable to one taking more, so this needs no
-  // escape hatch — and `eslint --fix` strips an assertion it judges redundant,
-  // which silently put the timeout back out of reach once already.
-  const send: (
-    request: ElicitRequest['params'],
-    options?: { timeout?: number },
-  ) => Promise<ElicitResult> = elicitation.sendRequest;
-
-  try {
-    const result = await send(
-      {
-        message: `Save these changes to the traveller profile?\n\n${summary}`,
-        requestedSchema: {
-          type: 'object',
-          properties: {
-            confirm: {
-              type: 'boolean',
-              title: 'Save the changes',
-              description: 'Uncheck to leave the profile as it is.',
-            },
-          },
-          required: ['confirm'],
-        },
-      },
-      // Bounded, because nothing in the protocol obliges a client to answer.
-      { timeout: ELICITATION_TIMEOUT_MS },
-    );
-
-    return result.action === 'accept' && result.content?.confirm !== false;
-  } catch {
-    // The client does not support elicitation, or did not answer in time.
-    return true;
-  }
-}
-
-/** Every tool the travel-profile server exposes, keyed by id (= wire name). */
+/** The travel-profile server's *profile* tools, keyed by id (= wire name). */
 export function createTravelProfileTools(source: TravelProfileSource) {
   return {
     [GET_TRAVELER_PROFILE_TOOL_ID]: createTool({
@@ -333,7 +238,13 @@ export function createTravelProfileTools(source: TravelProfileSource) {
         const patch: UpdatePreferencesRequest = input;
         const updated = changedFields(patch);
 
-        if (!(await confirmWrite(context, describeChanges(patch)))) {
+        const confirmed = await confirmWrite(
+          context,
+          'Save these changes to the traveller profile?',
+          describeChanges(patch),
+        );
+
+        if (!confirmed) {
           return updateFailure(
             'The traveller did not confirm the change, so nothing was saved.',
           );

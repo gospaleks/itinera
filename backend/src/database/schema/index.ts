@@ -5,5 +5,6 @@
  */
 export * from './refresh-tokens';
 export * from './travel-profiles';
+export * from './trips';
 export * from './users';
 export * from './verification-tokens';

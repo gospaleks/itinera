@@ -6,10 +6,16 @@ import { Memory } from '@mastra/memory';
 import type { McpToolLoader } from '../../mcp/mcp.types';
 import {
   GET_TRAVELER_PROFILE_TOOL_ID,
+  LIST_PAST_TRIPS_TOOL_ID,
+  SAVE_TRIP_TOOL_ID,
   UPDATE_PREFERENCES_TOOL_ID,
 } from '../../mcp/travel-profile/travel-profile.constants';
 import { createTravelProfileTools } from '../../mcp/travel-profile/profile.tools';
-import type { TravelProfileSource } from '../../mcp/travel-profile/travel-profile.types';
+import { createTravelTripTools } from '../../mcp/travel-profile/trip.tools';
+import type {
+  TravelProfileSource,
+  TravelTripSource,
+} from '../../mcp/travel-profile/travel-profile.types';
 import {
   withTravelProfile,
   type TravelProfileLoader,
@@ -32,11 +38,14 @@ export const TRAVEL_AGENT_ID = 'travel';
  * running, and a classifier cannot tell the agent what tone to take.
  *
  * **Everything claimed here is true today.** The capability list is the DoD's
- * "truthfully describes capabilities … without inventing features", and it is
- * the reason saved trips are *absent*: persisting an itinerary is phase 3, and
- * a prompt that offers it would produce an agent that promises to remember
- * plans it silently drops. When that lands, this list grows in the same commit
- * as the capability.
+ * "truthfully describes capabilities … without inventing features". Until phase
+ * 3 stage 5 that meant saved trips were deliberately *absent* from it, because
+ * offering to remember a plan the system then dropped would be the worst kind of
+ * false claim — one the user only discovers later. Stage 5 gave the agent
+ * `save_trip` and `list_past_trips` against a real `trips` table, so the list
+ * grew in the same commit as the capability, which is what that note asked for.
+ * The honesty block in `withToolGuidance` moved the same way and in the same
+ * commit; the two must never disagree.
  *
  * **The tools and honesty sections are no longer here**, and that is stage 1 of
  * phase 3 rather than a tidy-up. They are generated per turn by
@@ -73,6 +82,9 @@ Reply in the language the user wrote in — Serbian to Serbian, English to Engli
   how they travel. Propose the change once and plainly: it is shown to them for
   confirmation before anything is written, so do not ask for permission first
   and do not claim it is saved until the tool says so.
+- Save an itinerary the user wants to keep, and bring back one they saved
+  earlier. The same rule applies: propose the save once, plainly, and do not
+  call it saved until the tool says so.
 - Answer questions about yourself and what you can do, using this list and the
   tools section below.
 
@@ -206,6 +218,17 @@ export interface TravelAgentDeps {
    * (`mcp/travel-profile/travel-profile.types.ts`).
    */
   profileSource: TravelProfileSource;
+  /**
+   * Where `list_past_trips` and `save_trip` read and write.
+   *
+   * **Required, for the reason `profileSource` is.** An optional dependency is
+   * one a call site can forget, and forgetting this one would not fail: the
+   * agent would keep working and would simply have stopped being able to
+   * remember a plan — while `INSTRUCTIONS` above goes on promising it can.
+   * Requiring it makes that a compile error at both call sites instead of a
+   * capability that quietly disappeared.
+   */
+  tripSource: TravelTripSource;
   /** The native tools' transport. Empty in production. */
   toolHttp?: ToolHttpDeps;
 }
@@ -230,7 +253,13 @@ export function createTravelAgent(
   models: TravelAgentModels,
   deps: TravelAgentDeps,
 ): Agent {
-  const { loadPreferences, loadMcpTools, profileSource, toolHttp = {} } = deps;
+  const {
+    loadPreferences,
+    loadMcpTools,
+    profileSource,
+    tripSource,
+    toolHttp = {},
+  } = deps;
 
   // Built once, outside the `tools` function below, because that function runs
   // once per model *step* (CLAUDE.md §4.6.10) and rebuilding two tools per step
@@ -245,6 +274,11 @@ export function createTravelAgent(
     [GET_TRAVELER_PROFILE_TOOL_ID]: getTravelerProfile,
     [UPDATE_PREFERENCES_TOOL_ID]: updatePreferences,
   } = createTravelProfileTools(profileSource);
+
+  const {
+    [LIST_PAST_TRIPS_TOOL_ID]: listPastTrips,
+    [SAVE_TRIP_TOOL_ID]: saveTrip,
+  } = createTravelTripTools(tripSource);
 
   return new Agent({
     id: TRAVEL_AGENT_ID,
@@ -337,9 +371,14 @@ export function createTravelAgent(
       // can hang, fail or bill us. These are in-process calls into
       // `UsersService`, on the same connection pool as every HTTP route.
       [GET_TRAVELER_PROFILE_TOOL_ID]: getTravelerProfile,
-      // Gated by `requireApproval` on the definition itself — the only tool here
-      // that changes stored state, and the only one that can suspend a turn.
+      [LIST_PAST_TRIPS_TOOL_ID]: listPastTrips,
+      // The two gated tools: the only ones here that change stored state, and
+      // the only ones that can suspend a turn. Gating the *first* is what put
+      // every turn at `toolCallConcurrency` 1 (plan 03 stage 3, departure 7);
+      // the second costs nothing further, which is why the question of whether
+      // to gate `save_trip` was about UX rather than performance.
       [UPDATE_PREFERENCES_TOOL_ID]: updatePreferences,
+      [SAVE_TRIP_TOOL_ID]: saveTrip,
       ...wrapMcpTools(await loadMcpTools()),
     }),
     memory: new Memory({

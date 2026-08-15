@@ -2,7 +2,11 @@
 // `agent/tools/mcp-tools.ts` records: the barrel exports `McpModule`, which
 // pulls `MCPClient` and its transports into every module that renders a prompt.
 import { MAPBOX_SERVER_NAME, serverNameOf } from '../../mcp/mcp.constants';
-import { GET_TRAVELER_PROFILE_TOOL_ID } from '../../mcp/travel-profile/travel-profile.constants';
+import {
+  GET_TRAVELER_PROFILE_TOOL_ID,
+  LIST_PAST_TRIPS_TOOL_ID,
+  SAVE_TRIP_TOOL_ID,
+} from '../../mcp/travel-profile/travel-profile.constants';
 import {
   CONVERT_CURRENCY_TOOL_ID,
   GET_WEATHER_FORECAST_TOOL_ID,
@@ -57,6 +61,14 @@ const NATIVE_GUIDANCE = [
   'saved about them, or to check the profile again after it has changed. Any',
   'traveller profile section below is already the whole of it, so do not call',
   'the tool to read what you have been given.',
+  `Use ${LIST_PAST_TRIPS_TOOL_ID} when the user mentions a trip they saved`,
+  'earlier, or asks what plans they have. It returns summaries, not the full',
+  'plans.',
+  `Use ${SAVE_TRIP_TOOL_ID} when the user wants to keep an itinerary you have`,
+  'built. Send the whole plan, not a fragment: each call stores a new trip and',
+  'nothing merges it with an earlier one. The user is shown the plan for',
+  'confirmation before it is written, so propose the save once rather than',
+  'asking first, and do not say it is saved until the tool says so.',
 ].join('\n');
 
 /**
@@ -130,10 +142,19 @@ export function renderToolGuidance(mcpToolIds: readonly string[]): string {
     // `travel.agent.spec.ts` matches "cannot browse the web" as one string, and
     // a reflow that split it would fail a test for a reason that looks nothing
     // like the change that caused it.
-    'Never claim to have booked anything, to have checked prices or',
-    'availability, or to have saved or remembered a trip for later.',
+    //
+    // **"or to have saved or remembered a trip for later" used to be part of
+    // the first sentence, and it was removed by phase 3 stage 5.** It stopped
+    // being true the moment `save_trip` shipped, and a stale line here is not a
+    // private inaccuracy: the prompt above tells the agent to answer capability
+    // questions from this block, so it would have been repeated verbatim to a
+    // user asking whether their plan could be kept. What remains is the half
+    // that is still true — nothing is ever booked and no price or availability
+    // is ever checked.
+    'Never claim to have booked anything, or to have checked prices or',
+    'availability.',
     'You cannot browse the web, read email, or see anything about the user',
-    'beyond their saved profile and this conversation.',
+    'beyond their saved profile, their saved trips, and this conversation.',
     liveDataSentence(hasMaps),
     'If you do not know something, say so.',
   ].join('\n');

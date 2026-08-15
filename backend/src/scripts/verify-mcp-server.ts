@@ -3,11 +3,16 @@ import { resolve } from 'node:path';
 
 import {
   GET_TRAVELER_PROFILE_TOOL_ID,
+  LIST_PAST_TRIPS_TOOL_ID,
   MCP_INSPECTOR_PACKAGE,
   PREFERENCES_SCHEMA_RESOURCE_URI,
   PROFILE_RESOURCE_URI,
+  SAVE_TRIP_TOOL_ID,
   TRAVEL_PROFILE_PROMPTS,
   TRAVEL_PROFILE_RESOURCE_URIS,
+  TRAVEL_PROFILE_TOOL_IDS,
+  TRIP_RESOURCE_TEMPLATE,
+  TRIP_RESOURCE_URI_PREFIX,
   UPDATE_PREFERENCES_TOOL_ID,
 } from '../mcp/travel-profile';
 
@@ -51,7 +56,23 @@ const SERVER_ENTRY = resolve(__dirname, 'travel-profile-stdio.js');
  */
 const WINDOWS = process.platform === 'win32';
 
-const quote = (arg: string): string => (/\s/.test(arg) ? `"${arg}"` : arg);
+/**
+ * One argument, safe to hand to `cmd.exe`.
+ *
+ * **Whitespace is not the only thing that needs quoting, which stage 5 found the
+ * hard way.** The original version quoted on `/\s/` alone, which was sufficient
+ * while every argument was a path or a `key=value` of bare words. `save_trip`
+ * takes a nested itinerary, so one argument is now a JSON document — and `cmd`
+ * strips its double quotes, delivering `{destination:Ohrid,…}` to a parser that
+ * quite reasonably rejects it. The symptom was a tool call that failed with no
+ * indication that the shell had rewritten the request.
+ *
+ * So: quote anything that is not plainly a bare word, and escape the embedded
+ * quotes rather than losing them. `\"` is what `cmd` passes through as a literal
+ * quote inside a quoted string.
+ */
+const quote = (arg: string): string =>
+  /^[A-Za-z0-9._\-/:=]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '\\"')}"`;
 
 interface InspectorResult {
   ok: boolean;
@@ -163,10 +184,11 @@ function verifyTools(): void {
   // Reconciled against the constants, both ways. A missing tool is a capability
   // silently lost; an *extra* one is a tool nothing in the codebase names, which
   // on a write-capable server is the more interesting of the two.
-  for (const expected of [
-    GET_TRAVELER_PROFILE_TOOL_ID,
-    UPDATE_PREFERENCES_TOOL_ID,
-  ]) {
+  //
+  // Driven by `TRAVEL_PROFILE_TOOL_IDS` rather than by a list written out here.
+  // Stage 5 found the pair hard-coded, which had been harmless while it was a
+  // pair and would have quietly stopped covering the two tools that stage added.
+  for (const expected of TRAVEL_PROFILE_TOOL_IDS) {
     report(`advertises ${expected}`, '', advertised.has(expected));
     advertised.delete(expected);
   }
@@ -204,10 +226,23 @@ function verifyResources(): void {
     report(`advertises ${uri}`, '', advertised.has(uri));
   }
 
-  // Every advertised URI must also be readable. They are separate handlers, and
-  // a resource that lists but does not read is the shape of failure a `list`
-  // check alone cannot see.
-  for (const uri of TRAVEL_PROFILE_RESOURCE_URIS) {
+  // One entry per saved trip, enumerated at run time rather than declared. Over
+  // stdio these are the demo trips; the count is not asserted, because it moves
+  // the moment somebody calls `save_trip` in the same session.
+  const tripUris = [...advertised].filter((uri) =>
+    uri.startsWith(TRIP_RESOURCE_URI_PREFIX),
+  );
+
+  report(
+    'enumerates the saved trips',
+    `${tripUris.length} trip resource(s)`,
+    tripUris.length > 0,
+  );
+
+  // Every advertised URI must also be readable, the enumerated trips included.
+  // They are separate handlers, and a resource that lists but does not read is
+  // the shape of failure a `list` check alone cannot see.
+  for (const uri of [...TRAVEL_PROFILE_RESOURCE_URIS, ...tripUris]) {
     const read = inspect('resources/read', '--uri', uri);
     const contents =
       (read.json as { contents?: { text?: string }[] } | null)?.contents ?? [];
@@ -219,6 +254,50 @@ function verifyResources(): void {
       read.ok && text.length > 0,
     );
   }
+
+  // **A URI shaped like the template but naming no trip must fail**, which is
+  // what proves the enumeration is the gate rather than the template. A server
+  // that answered this would be serving trips by guessed id.
+  const guessed = inspect(
+    'resources/read',
+    '--uri',
+    `${TRIP_RESOURCE_URI_PREFIX}does-not-exist`,
+  );
+
+  report(
+    'refuses a trip URI it did not enumerate',
+    guessed.ok ? 'it answered, which it must not' : '',
+    !guessed.ok,
+  );
+}
+
+function verifyResourceTemplates(): void {
+  section('resources/templates/list');
+
+  const { ok, json, raw } = inspect('resources/templates/list');
+
+  if (!ok) {
+    report('resources/templates/list', raw.slice(0, 400), false);
+    return;
+  }
+
+  const templates =
+    (json as { resourceTemplates?: { uriTemplate: string }[] })
+      .resourceTemplates ?? [];
+
+  // **This is a separate handler from `resources/list`, and that is the point of
+  // checking it separately.** `resources/read` consults the *enumeration* and
+  // never the templates (`@mastra/mcp/dist/index.js:35366-35372` against
+  // `:35409-35416`), so a server can advertise a template whose every read
+  // fails. Both halves are verified here: the template is listed above, and the
+  // concrete instances are read in `verifyResources`.
+  report(
+    `advertises ${TRIP_RESOURCE_TEMPLATE}`,
+    templates.map((template) => template.uriTemplate).join(', '),
+    templates.some(
+      (template) => template.uriTemplate === TRIP_RESOURCE_TEMPLATE,
+    ),
+  );
 }
 
 function verifyPrompts(): void {
@@ -311,10 +390,69 @@ function verifyCall(): void {
     written.ok && updated?.updated?.includes('pace') === true,
   );
 
+  // The trip read, which takes no arguments at all — the same structural
+  // statement `get_traveler_profile` makes about hard rule 4.
+  const listed = inspect('tools/call', '--tool-name', LIST_PAST_TRIPS_TOOL_ID);
+
+  const trips = (
+    listed.json as {
+      structuredContent?: { ok?: boolean; trips?: { uri: string }[] };
+    } | null
+  )?.structuredContent;
+
+  report(
+    `calls ${LIST_PAST_TRIPS_TOOL_ID}`,
+    listed.ok
+      ? `${trips?.trips?.length ?? 0} trip(s)`
+      : listed.raw.slice(0, 300),
+    listed.ok && trips?.ok === true && (trips.trips?.length ?? 0) > 0,
+  );
+
+  // The second write, and it is here for the same reason the first one is: to
+  // show that a `requireApproval` tool reached over MCP runs **ungated**. That
+  // is not a defect to be fixed — it is ADR-0003's second finding, and the
+  // reason the stdio server is bound to demo sources. `travel.agent.spec.ts`
+  // asserts the other half, that the agent's copy of this same definition is
+  // gated; neither claim means anything without the other.
+  //
+  // `--tool-arg` sends flat `key=value` pairs, so the nested itinerary goes as
+  // JSON on one argument. That is also a small check in itself: the Inspector
+  // parses it and the server's own validation accepts it.
+  const saved = inspect(
+    'tools/call',
+    '--tool-name',
+    SAVE_TRIP_TOOL_ID,
+    '--tool-arg',
+    'title=Ohrid, kratko',
+    '--tool-arg',
+    'itinerary={"destination":"Ohrid","days":[{"day":1,"items":[{"title":"Samuil\'s Fortress"}]}]}',
+  );
+
+  const stored = (
+    saved.json as {
+      structuredContent?: { ok?: boolean; uri?: string };
+    } | null
+  )?.structuredContent;
+
+  report(
+    `calls ${SAVE_TRIP_TOOL_ID} against the demo trips, ungated`,
+    saved.ok ? `stored at ${stored?.uri ?? '—'}` : saved.raw.slice(0, 300),
+    saved.ok && stored?.ok === true,
+  );
+
+  // **The saved trip is deliberately *not* read back here.** Each `inspect()`
+  // call spawns the Inspector, which spawns a fresh server subprocess, so the
+  // demo trip source is rebuilt between calls and the write above is gone by the
+  // time the next command runs. That the enumeration is genuinely dynamic — a
+  // saved trip becoming a readable resource within one session — is proved by
+  // `travel-profile.server.spec.ts`, which holds a single server across the
+  // whole file, and by the interactive Inspector UI. What this script proves is
+  // the part it can: the write is accepted, ungated, by a third-party client.
+  //
   // The elicitation path is not exercised here, and cannot be: the Inspector CLI
-  // advertises no elicitation capability, so `update_preferences` takes its
-  // degrade branch and writes without asking — which is the behaviour the write
-  // above confirms. Seeing the form itself needs the interactive UI:
+  // advertises no elicitation capability, so both write tools take their degrade
+  // branch and write without asking — which is the behaviour the two writes
+  // above confirm. Seeing the form itself needs the interactive UI:
   //
   //   npx @modelcontextprotocol/inspector@1.0.1 node dist/scripts/travel-profile-stdio.js
 }
@@ -329,6 +467,7 @@ function main(): void {
 
   verifyTools();
   verifyResources();
+  verifyResourceTemplates();
   verifyPrompts();
   verifyCall();
 
@@ -347,7 +486,10 @@ function main(): void {
 
   console.log('  All three MCP primitives verified by an independent client.');
   console.log(
-    `  Resources: ${PROFILE_RESOURCE_URI}, ${PREFERENCES_SCHEMA_RESOURCE_URI}`,
+    `  Resources: ${PROFILE_RESOURCE_URI}, ${PREFERENCES_SCHEMA_RESOURCE_URI},`,
+  );
+  console.log(
+    `             ${TRIP_RESOURCE_TEMPLATE} (template + one entry per trip)`,
   );
 }
 

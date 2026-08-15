@@ -3,12 +3,30 @@ import { MCPServer } from '@mastra/mcp';
 import { createTravelProfilePrompts } from './profile.prompts';
 import { createTravelProfileResources } from './profile.resources';
 import { createTravelProfileTools } from './profile.tools';
+import { createTravelTripTools } from './trip.tools';
 import {
   TRAVEL_PROFILE_SERVER_ID,
   TRAVEL_PROFILE_SERVER_NAME,
   TRAVEL_PROFILE_SERVER_VERSION,
 } from './travel-profile.constants';
-import type { TravelProfileSource } from './travel-profile.types';
+import type {
+  TravelProfileSource,
+  TravelTripSource,
+} from './travel-profile.types';
+
+/**
+ * Everything the server reads and writes.
+ *
+ * An object rather than two positionals since stage 5, for the reason
+ * `TravelAgentModels` became one: two parameters of unrelated interface types
+ * are a transposition waiting to happen, and both are `Promise`-returning
+ * objects that a mistake would not reveal until an Inspector session served the
+ * wrong thing.
+ */
+export interface TravelProfileServerSources {
+  profile: TravelProfileSource;
+  trips: TravelTripSource;
+}
 
 /**
  * This project's own MCP server: tools, resources and prompts on one surface.
@@ -40,7 +58,7 @@ import type { TravelProfileSource } from './travel-profile.types';
  * identity. ADR-0003 records the sequencing.
  */
 export function createTravelProfileServer(
-  source: TravelProfileSource,
+  sources: TravelProfileServerSources,
 ): MCPServer {
   const server = new MCPServer({
     // `id` is deliberately **not** passed here, and is set below instead. See
@@ -49,8 +67,9 @@ export function createTravelProfileServer(
     name: TRAVEL_PROFILE_SERVER_NAME,
     version: TRAVEL_PROFILE_SERVER_VERSION,
     description:
-      'The traveller’s saved travel profile: preferences to read and update, ' +
-      'the schema they obey, and prompt templates for planning around them.',
+      'The traveller’s saved travel profile and their saved trips: preferences ' +
+      'to read and update, the schema they obey, itineraries to list, save and ' +
+      'read back, and prompt templates for planning around all of it.',
     /**
      * Advertised to clients that ask, and *not* injected into this project's own
      * agent — `buildMapboxServer` sets `forwardInstructions: false` on the
@@ -60,9 +79,13 @@ export function createTravelProfileServer(
     instructions:
       'Read the profile before assuming a preference. Send only the fields ' +
       'that change when updating it; a scalar is cleared with null and a list ' +
-      'with an empty array.',
-    tools: createTravelProfileTools(source),
-    resources: createTravelProfileResources(source),
+      'with an empty array. Saved trips are listed as summaries; read one at ' +
+      'traveler://trips/{id} for the full day by day plan.',
+    tools: {
+      ...createTravelProfileTools(sources.profile),
+      ...createTravelTripTools(sources.trips),
+    },
+    resources: createTravelProfileResources(sources.profile, sources.trips),
     prompts: createTravelProfilePrompts(),
   });
 

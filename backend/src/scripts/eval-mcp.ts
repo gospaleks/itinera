@@ -34,7 +34,10 @@ import {
   spanFailed,
 } from '../mcp/eval/spans';
 import { resolveMastraStorageUrl } from '../agent/config/storage.config';
-import { createDemoProfileSource } from '../mcp/travel-profile/travel-profile.demo';
+import {
+  createDemoProfileSource,
+  createDemoTripSource,
+} from '../mcp/travel-profile/travel-profile.demo';
 import { emptyMcpToolLoader, type McpToolSet } from '../mcp/mcp.types';
 
 /**
@@ -461,8 +464,13 @@ async function runAgentArm(
     loadPreferences: () => Promise.resolve(parseStoredPreferences({})),
     loadMcpTools:
       arm === 'mcp' ? () => Promise.resolve(mcpTools) : emptyMcpToolLoader,
-    // The demo source, which opens no database pool and reaches no user table.
+    // The demo sources, which open no database pool and reach no application
+    // table. The trip source matters to the measurement as well as to the
+    // plumbing: `save_trip`'s definition is the largest in the set and is sent
+    // on every turn, so both arms must carry it or the token comparison would be
+    // measuring this script's wiring instead of the transport.
     profileSource: createDemoProfileSource(),
+    tripSource: createDemoTripSource(),
   });
 
   const agent = mastra.getAgent('travel');

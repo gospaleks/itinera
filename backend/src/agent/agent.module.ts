@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 
 import { McpModule } from '../mcp';
+import { TripsModule } from '../modules/trips';
 import { UsersModule } from '../modules/users';
 import { AgentController } from './agent.controller';
 import { AgentService } from './agent.service';
@@ -19,17 +20,21 @@ import { ThreadsService } from './threads.service';
 import { TitlesService } from './titles.service';
 
 @Module({
-  // `AgentModule` still owns no table. It imports `UsersModule` for the same
-  // reason `AuthModule` does — to read application data through the service of
-  // the module that owns it, here the caller's travel profile
-  // (docs/01-architecture.md §3.2). `McpModule` is the same shape of
-  // dependency for tools that arrive over MCP: it exports a loader function,
-  // never a client, so nothing in this module knows a transport exists.
+  // `AgentModule` still owns no table. It imports `UsersModule` and
+  // `TripsModule` for the same reason `AuthModule` imports the first — to read
+  // and write application data through the service of the module that owns it,
+  // here the caller's travel profile and their saved trips
+  // (docs/01-architecture.md §3.2). That is not only tidiness for trips:
+  // `TripsService.requireOwned` is where a trip is proved to belong to the
+  // caller, so going through the service is what makes an agent tool unable to
+  // read a row without that check. `McpModule` is the same shape of dependency
+  // for tools that arrive over MCP: it exports a loader function, never a
+  // client, so nothing in this module knows a transport exists.
   //
   // The import order also decides shutdown order — NestJS runs those hooks
   // children-first, so MCP transports close before this module flushes
   // observability and shuts Mastra down (CLAUDE.md §4.5.56).
-  imports: [UsersModule, McpModule],
+  imports: [UsersModule, TripsModule, McpModule],
   controllers: [AgentController, ChatController, ThreadsController],
   providers: [
     mastraProvider,

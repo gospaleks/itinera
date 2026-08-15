@@ -154,6 +154,16 @@ Rules:
   shape and the served shape are deliberately one shape.
 - Request schemas end in `RequestSchema`, response schemas in `ResponseSchema` or
   a domain noun (`AuthTokensSchema`).
+- **A stored `jsonb` document that fails to parse is either advisory or it is
+  the product, and the two get opposite treatment.** `parseStoredPreferences`
+  falls back to the empty document, because preferences are advisory: planning a
+  trip without knowing somebody likes museums is a better answer than failing the
+  turn. `parseStoredItinerary` returns `null` and the service raises a 500,
+  because an itinerary *is* the thing the user asked for and serving half of one
+  as though it were the plan is worse than saying it could not be read. Decide
+  which kind a document is when you add it, and write the reason down — the two
+  functions look like an inconsistency otherwise, and the wrong one is a silent
+  data-loss bug.
 - **Zod 4 note — check ordering.** Prefer the top-level format validators
   (`z.email()`, `z.uuid()`, `z.url()`); `z.string().email()` is deprecated.
   Verified against zod 4.4.3: a format check runs **before** transforms appended
@@ -323,7 +333,15 @@ These are not stylistic. Treat a violation as a bug.
 - PostGIS and pgvector columns are added by hand-written SQL migration; Drizzle
   does not generate them.
 - Every foreign key declares `onDelete` explicitly. Deleting a user cascades to
-  the profile and to tokens.
+  the profile, the tokens and the trips.
+- **A column must not shadow a field of a `jsonb` document beside it.** If the
+  document already carries the value, derive it in the query (`->>`,
+  `jsonb_array_length`) rather than storing a second copy. Migration
+  `0002_drop_home_city` exists because a column duplicating `preferences.homeCity`
+  was added and never written, and `trips` follows the rule prospectively: it has
+  no `destination`, `start_date` or `end_date` columns even though `GET /trips`
+  serves all three. The point is not disk space — it is that two copies of one
+  answer eventually disagree, and nothing says which is right.
 - Timestamps are `timestamptz`, always. Never a naive timestamp.
 - An `updated_at` column needs something to actually update it. `defaultNow()`
   only sets it on insert, so it silently stays equal to `created_at` forever.
