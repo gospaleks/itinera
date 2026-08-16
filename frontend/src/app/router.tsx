@@ -1,0 +1,125 @@
+import { createBrowserRouter, Navigate } from "react-router"
+
+import { appRoutes } from "@/config/appRoutes"
+import { AppShell } from "@/components/common/AppShell"
+import { RootErrorBoundary } from "@/components/common/RootErrorBoundary"
+import { GuestRoute } from "@/features/auth/components/GuestRoute"
+import { ProtectedRoute } from "@/features/auth/components/ProtectedRoute"
+
+/**
+ * The route tree, in React Router's **data mode** (D6).
+ *
+ * ## Three groups, and the reason each exists
+ *
+ * `ProtectedRoute` gates everything behind a session and redirects to `/login`
+ * carrying `state.from`, so a deep link survives signing in. `GuestRoute` is its
+ * inverse: a signed-in visitor has no use for a sign-in form, and `/register`
+ * would otherwise offer a second account from inside the first.
+ *
+ * `/verify-email` is in **neither**. It is opened from an emailed link by
+ * whichever browser the mail client hands it to — signed in or out, and possibly
+ * a different browser entirely — so both states must land on the page rather than
+ * be redirected off it.
+ *
+ * ## Why every element is lazy
+ *
+ * A signed-out visitor downloads the auth screens and nothing else; the shell,
+ * the sidebar and the pages behind it are separate chunks that arrive on first
+ * navigation. Splitting at the route is what keeps the chat and map code of the
+ * later stages off the critical path of a login screen.
+ *
+ * Paths come from `appRoutes` and are never written inline (conventions §5.1).
+ */
+export const router = createBrowserRouter([
+  {
+    errorElement: <RootErrorBoundary />,
+    children: [
+      {
+        element: <ProtectedRoute />,
+        children: [
+          {
+            element: <AppShell />,
+            children: [
+              {
+                index: true,
+                element: <Navigate to={appRoutes.chat} replace />,
+              },
+              {
+                path: appRoutes.chat,
+                lazy: async () => ({
+                  Component: (await import("@/features/chat/ChatPage")).default,
+                }),
+              },
+              {
+                // Declared now though ChatPage is still a placeholder: the URL
+                // shape is already fixed by `appRoutes.thread(id)`, so settling
+                // it here saves stage 3 from re-deciding it.
+                path: `${appRoutes.chat}/:threadId`,
+                lazy: async () => ({
+                  Component: (await import("@/features/chat/ChatPage")).default,
+                }),
+              },
+              {
+                path: appRoutes.trips,
+                lazy: async () => ({
+                  Component: (await import("@/features/trips/TripsPage"))
+                    .default,
+                }),
+              },
+              {
+                path: appRoutes.profile,
+                lazy: async () => ({
+                  Component: (await import("@/features/profile/ProfilePage"))
+                    .default,
+                }),
+              },
+            ],
+          },
+        ],
+      },
+      {
+        element: <GuestRoute />,
+        children: [
+          {
+            path: appRoutes.login,
+            lazy: async () => ({
+              Component: (await import("@/features/auth/LoginPage")).default,
+            }),
+          },
+          {
+            path: appRoutes.register,
+            lazy: async () => ({
+              Component: (await import("@/features/auth/RegisterPage")).default,
+            }),
+          },
+          {
+            path: appRoutes.forgotPassword,
+            lazy: async () => ({
+              Component: (await import("@/features/auth/ForgotPasswordPage"))
+                .default,
+            }),
+          },
+          {
+            path: appRoutes.resetPassword,
+            lazy: async () => ({
+              Component: (await import("@/features/auth/ResetPasswordPage"))
+                .default,
+            }),
+          },
+        ],
+      },
+      {
+        path: appRoutes.verifyEmail,
+        lazy: async () => ({
+          Component: (await import("@/features/auth/VerifyEmailPage")).default,
+        }),
+      },
+      {
+        path: "*",
+        lazy: async () => ({
+          Component: (await import("@/components/common/NotFoundPage")).default,
+        }),
+      },
+    ],
+  },
+])

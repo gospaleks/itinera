@@ -345,12 +345,60 @@ verified on the wire instead.
 **Settles for later stages:** authenticated context, redirect law, the shell every page renders into, and **the form pattern Stages 4–5 reuse** (preferences form, trip forms, approval-adjacent inputs).
 
 **Definition of Done:**
-- [ ] `FormBase` + the four initial fields compile against the scaffold's shadcn primitives and render label/description/error with correct `aria-invalid`/`data-invalid` wiring.
-- [ ] Auth pages contain no inline `Controller` — only D8 fields over Zod schemas.
-- [ ] Reload while logged in restores session via refresh → `/users/me`.
-- [ ] Unauthenticated access to a protected route redirects to `/login` and returns after login.
-- [ ] Register → (optional) verify → login → logout and logout-all all work end-to-end.
-- [ ] Unverified users see a dismissible, non-blocking verify prompt.
+- [x] `FormBase` + the four initial fields compile against the scaffold's shadcn primitives and render label/description/error with correct `aria-invalid`/`data-invalid` wiring.
+- [x] Auth pages contain no inline `Controller` — only D8 fields over Zod schemas.
+- [x] Reload while logged in restores session via refresh → `/users/me`.
+- [x] Unauthenticated access to a protected route redirects to `/login` and returns after login.
+- [x] Register → (optional) verify → login → logout and logout-all all work end-to-end.
+- [x] Unverified users see a dismissible, non-blocking verify prompt.
+
+**What the ticks rest on.**
+`npm run typecheck`, `npm run lint` and `npm run build` all pass, and the auth
+flows were driven against the **live backend** by a script that runs the real
+`features/auth/api/schemas.ts` module over real responses — register, `/users/me`,
+login with a deliberately messy email, refresh, verify-email, a replayed
+verification link, a wrong password, a validation failure, forgot-password for
+both a real and an unknown address, reset-password, sign-in with the new
+password, logout, logout-all, and a negative control proving the schemas can
+still reject. 17 checks, all green on 2026-08-16, plus a separate pass confirming
+`logout-all` → 204, a subsequent refresh → 401, and the access token **still
+valid** afterwards (ADR-0001, which is why the UI's copy says "no device can
+renew its session" rather than "all sessions ended").
+
+**The last three boxes were verified by the repository owner in a browser, by
+hand, on 2026-08-16** — the boot gate on reload, the redirect law including the
+`state.from` return, and the verify banner. They are ticked on that evidence and
+nothing stronger: no browser automation exists in this project, and Playwright
+would be a new dependency for a stage that otherwise adds none. **Nothing here is
+covered by an automated test**, which is a decision (stage 6 ships a Vitest smoke
+suite) rather than an oversight — but it means a regression in any of the three
+will be found by a person, not by a run.
+
+**Departures from this plan:**
+
+1. **The `[verify at install]` on the D8 port discharged clean.** The ported
+   components match the `base-vega` generation exactly — `Field`'s `orientation`,
+   `FieldError`'s `errors` array, `InputGroupButton`'s `icon-xs`, Base UI
+   `Select.Value`'s `placeholder`, `Checkbox`'s `onCheckedChange` — all checked
+   against the live registry JSON *before* any code was written. **No structural
+   adaptation was needed**, only the icon swap this plan already anticipated and
+   one a11y fix it did not: `PasswordInputField` carried `aria-label="Password"`,
+   which overrides the `FieldLabel` `FormBase` renders and would have made every
+   password field announce "Password" instead of "Confirm new password".
+2. **`/settings` is gone.** This plan's route list and its Design blueprint
+   disagreed: the blueprint describes one centred column holding "profile, travel
+   preferences, security (change password)". `settings` was removed from
+   `appRoutes.ts`; **change-password moves to stage 5** with the rest of that page.
+3. **`sonner`'s replacement is a wrapper, not a sibling.** In the Base UI
+   generation `<Toaster>` **wraps its children** — it is the provider. Rendering
+   it beside them compiles and then silently drops every toast.
+4. **The generated `ui/spinner.tsx` does not compile as shipped** and carries a
+   labelled local edit; see `06-frontend-conventions.md` §2.2.
+5. **`BlockUI` was specified and deliberately not built** — two query-driven
+   surfaces is not repetition. Stage 3 has five and introduces it there
+   (`06-frontend-conventions.md` §13.4).
+6. **Zero npm dependencies were added.** Every shadcn component is source, and
+   all of them resolve against the already-installed `@base-ui/react`.
 
 ### Stage 3 — Chat core
 

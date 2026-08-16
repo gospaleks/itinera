@@ -28,6 +28,15 @@ export const appRoutes = {
   thread: (id: string) => `/chat/${encodeURIComponent(id)}`,
   trips: "/trips",
   trip: (id: string) => `/trips/${encodeURIComponent(id)}`,
+
+  /**
+   * Profile, travel preferences and security, on one page.
+   *
+   * There was a second `settings` route here until stage 2 removed it. Plan 04's
+   * Design blueprint describes a *single* centred column holding "profile, travel
+   * preferences, security (change password)", so `/settings` would have been a
+   * route with nothing of its own to show — and two entries in the sidebar for
+   * one destination. Stage 5 builds the sections; they live here.
+   */
   profile: "/profile",
-  settings: "/settings",
 } as const

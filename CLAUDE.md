@@ -124,7 +124,12 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   installed and registered, [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md)
   exists, and the data layer is in place — the in-memory token, the axios
   instance with a **measured** single-flight refresh, the query client whose keys
-  are paths, and one normalised error type. Stages 2–6 are not started. Progress
+  are paths, and one normalised error type. **Stage 2 is complete**: the D8 form
+  layer compiles against the installed shadcn generation, all five auth screens,
+  the router with `ProtectedRoute`/`GuestRoute` and lazy chunks, boot-time
+  session restore, and the sidebar shell. Its schema layer is verified against
+  the live backend (§4.8.38), and its three browser-behaviour DoD boxes were
+  checked by hand on 2026-08-16 (§4.8.39). Stages 3–6 are not started. Progress
   and the facts each stage settled are in §4.8. Phase 4 has made exactly **one**
   backend change and will make no more: `exposedHeaders` on `enableCors`
   (§4.8.21).
@@ -1669,7 +1674,7 @@ marker, which is a signal to a client too, not only to the model
 |---|---|---|
 | 0 | Cleanup, scaffold & baseline | **complete** |
 | 1 | API foundation (token holder, axios, single-flight refresh, query client) | **complete** |
-| 2 | Auth feature, D8 form layer & app shell | not started |
+| 2 | Auth feature, D8 form layer & app shell | **complete** |
 | 3 | Chat core (transport, streaming, threads, history) | not started |
 | 4 | HITL approval | not started |
 | 5 | Trips & profile | not started |
@@ -1834,6 +1839,109 @@ Facts stage 1 settled:
     was run. **There is still no frontend test framework** — Vitest arrives at
     stage 6 by decision, so nothing in `frontend/` is covered by an automated
     check beyond `tsc`, `eslint` and the build.
+
+Facts stage 2 settled:
+
+25. **The ported D8 components matched the installed shadcn generation exactly,
+    and that was checked before a line was written.** Plan 04's
+    `[verify at install]` is discharged: `Field` takes `orientation`,
+    `FieldError` takes `errors?: Array<{message?: string} | undefined>`,
+    `InputGroupButton` has a real `icon-xs`, Base UI `Select.Value` takes
+    `placeholder` and a `ReactNode | ((value) => ReactNode)` child, `Checkbox`
+    takes `onCheckedChange`. The way to check is
+    `curl https://ui.shadcn.com/r/styles/base-vega/<name>.json` and read the
+    source — **not** the shadcn skill's rule summaries, which are sound but are
+    not the API.
+26. **`PasswordInputField` carried an `aria-label` that silently defeated its
+    own label.** `aria-label="Password"` on the input overrides the `FieldLabel`
+    `FormBase` renders and binds by id, so every password field in the
+    application would have announced "Password" — including "Confirm new
+    password" and stage 5's "Current password". Removed in the port; the
+    remaining `aria-label` is on the visibility toggle, where it is the only
+    label there is.
+27. **`src/hooks/` is registry-owned too, and nothing in the name says so.**
+    `npx shadcn add sidebar` writes `src/hooks/use-mobile.ts` transitively, and
+    it fails `react-hooks/set-state-in-effect`. `eslint.config.js` now carries a
+    second narrow override for that directory, matching the one
+    `src/components/ui/**` already had.
+28. **The generated `ui/spinner.tsx` does not compile**, and it is the hugeicons
+    variant specifically: the registry types it `React.ComponentProps<"svg">`,
+    whose `strokeWidth` is `string | number`, while `HugeiconsIcon`'s is
+    `number` — so the trailing `{...props}` spread widens the explicit
+    `strokeWidth={2}` back and `tsc` rejects it. Fixed in place with a
+    `LOCAL EDIT` comment naming what a `--overwrite` would lose.
+29. **The boot refresh is StrictMode-safe because `session.ts` is single-flight,
+    not because the effect guards itself.** `AuthProvider`'s effect calls
+    `refreshAccessToken()` and React 19 invokes it twice in development; the
+    second call receives the *same* in-flight promise rather than replaying a
+    spent rotation — which the backend would treat as theft and answer by
+    revoking the whole family (§4.8.14). This is a property of existing code, so
+    do not "simplify" the single-flight guard away.
+30. **Children do not render until that refresh settles.** Without the gate,
+    `ProtectedRoute` evaluates against a token that has not arrived and bounces
+    every signed-in reload to `/login` — a race that reads as a broken session.
+31. **The session-expired toast is gated on there having been a session.** At
+    boot a logged-out visitor fails the same refresh that an expired session
+    does, and `endSession()` fires the handler for both. The handler checks
+    `queryClient.getQueryData(apiRoutes.users.me())` first, so a first-time
+    visitor is not told their session ended.
+32. **`<Toaster>` wraps its children in the Base UI generation — it *is* the
+    provider.** Rendering it as a sibling compiles and then silently drops every
+    `toast.add()`.
+33. **`/settings` is gone from `appRoutes.ts`.** Plan 04's route list and its own
+    Design blueprint disagreed; the blueprint's single "profile, travel
+    preferences, security" column won. **Change-password therefore belongs to
+    stage 5**, not stage 2.
+34. **Logout and logout-all tear down at different moments, deliberately.**
+    `logout` clears the local session in `onSettled` — the route is idempotent
+    and answers 204 even for a missing cookie, so a network failure must not
+    leave the user looking signed in after asking not to be. `logout-all` only
+    does so `onSuccess`: a failure there means the other sessions are still
+    live, and hiding that from the one person who can retry is worse. Neither
+    calls `endSession()` — signing out is a navigation, not an expiry (§9.5).
+35. **Verified live on 2026-08-16, and the UI copy depends on it:** `logout-all`
+    → 204, a subsequent refresh → 401, and the access token **still valid**
+    afterwards (ADR-0001). The toast says "no device can renew its session"
+    rather than "all sessions ended", because the second sentence would be false
+    for up to `JWT_ACCESS_TTL`.
+36. **`details[].field` is the bare field name** (`email`, `password`,
+    `displayName`) — confirmed against a live 400, which is what makes
+    `applyServerErrors`' allowlist match. It returns a boolean so a `details`
+    entry naming a field the form does not render falls through to a
+    form-level error instead of vanishing.
+37. **Stage 2 added zero npm dependencies.** Fourteen shadcn components plus
+    seven transitive ones are *source*, and all of them resolve against the
+    already-installed `@base-ui/react`. Hard rule 1 was never engaged.
+38. **The auth schema layer is verified against the live backend, not against
+    the documents** — 17 checks including a negative control, covering register,
+    `/users/me`, login with a messy email, refresh, verify-email, a replayed
+    link, a wrong password, a validation failure, forgot-password for a real and
+    an unknown address, reset-password and the sign-in after it. Stage 1 was
+    bitten by a schema written from a document (§4.8.13); this is the answer to
+    that.
+39. **Three of stage 2's six DoD boxes rest on a manual browser pass**, done by
+    the repository owner on 2026-08-16: the boot gate on reload, the redirect law
+    including the `state.from` return, and the verify banner. No browser
+    automation exists in this project — Playwright would be a dependency for a
+    stage that otherwise adds none — so **nothing in `frontend/` is covered by an
+    automated behavioural test**. That is a decision (Vitest smoke suite at stage
+    6), but it means a regression in routing, session restore or the banner will
+    be found by a person rather than by a run. If the boot gate is ever
+    suspected, it has a negative control: remove the `bootstrapped` gate and
+    confirm a reload *does* bounce to `/login` (§4.8.15).
+40. **A mutation that unmounts its own caller loses its `mutate()` callbacks,
+    silently, and this repository has four of them.** React Query runs them only
+    while the observer has listeners (`mutationObserver.js:77`). Setting or
+    clearing the token flips `AuthProvider`, a guard redirects, and the calling
+    page or sidebar comes off the tree in the same pass — so `useLogin`,
+    `useRegister`, `useLogout` and `useLogoutAll` all lose anything written
+    there. **Found from the symptom, not by reading**: logout-all signed the user
+    out with no confirmation toast, because the toast was in the skipped callback
+    while the sign-out came from `ProtectedRoute`. The same shape had silently
+    broken "return to where you came from" after signing in. Outcomes now live in
+    the hooks' own callbacks, and **`GuestRoute` owns the post-login destination
+    including `state.from`**. Rule and table in
+    [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) §9.8.
 
 ---
 
@@ -2117,11 +2225,12 @@ itinera/
 │  └─ openapi.json        #   generated, committed
 └─ frontend/              # Vite 8 + React 19 SPA — see docs/06-frontend-conventions.md
    ├─ src/
-   │  ├─ app/             #   providers.tsx; router.tsx arrives in stage 2
+   │  ├─ app/             #   providers.tsx, router.tsx (createBrowserRouter)
    │  ├─ config/          #   env.ts + apiRoutes.ts/appRoutes.ts — the ONLY place
    │  │                   #     import.meta.env is read or a path literal exists
    │  ├─ features/        #   auth/, chat/, threads/, trips/, profile/
-   │  ├─ components/      #   ui/ (CLI-owned), forms/, common/, theme/
+   │  ├─ components/      #   ui/ (CLI-owned), forms/ (D8), common/, theme/
+   │  ├─ hooks/           #   ALSO CLI-owned — shadcn writes use-mobile.ts here
    │  ├─ lib/             #   axios, session (single-flight refresh), authToken,
    │  │                   #     errors, apiPath, queryClient, utils
    │  └─ test/            #   smoke tests (stage 6)

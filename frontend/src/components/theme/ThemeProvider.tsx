@@ -228,3 +228,32 @@ export const useTheme = () => {
 
   return context
 }
+
+/**
+ * The theme actually on screen, which is not always the one that is stored.
+ *
+ * `useTheme` returns the *preference*, and that may be "system". A control that
+ * needs to show what it would switch *to* — the header toggle, the user menu's
+ * item — has to resolve that against the media query first, and both of them
+ * doing it separately is two copies of one answer waiting to disagree.
+ */
+export const useResolvedTheme = (): ResolvedTheme => {
+  const { theme } = useTheme()
+  const [systemPrefersDark, setSystemPrefersDark] = React.useState(
+    () => window.matchMedia(COLOR_SCHEME_QUERY).matches
+  )
+
+  React.useEffect(() => {
+    const mediaQuery = window.matchMedia(COLOR_SCHEME_QUERY)
+    const handleChange = () => setSystemPrefersDark(mediaQuery.matches)
+
+    mediaQuery.addEventListener("change", handleChange)
+    return () => mediaQuery.removeEventListener("change", handleChange)
+  }, [])
+
+  if (theme === "system") {
+    return systemPrefersDark ? "dark" : "light"
+  }
+
+  return theme
+}

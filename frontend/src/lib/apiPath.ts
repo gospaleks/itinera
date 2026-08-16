@@ -16,7 +16,10 @@ import type { QueryParams, RouteKey } from "@/config/apiRoutes"
  * deliberate — `"/agent/threads"` must stay a path, while an id that somehow
  * contains a slash must not be able to escape into one.
  */
-function resolveSegments(key: RouteKey): { path: string; params?: QueryParams } {
+function resolveSegments(key: RouteKey): {
+  path: string
+  params?: QueryParams
+} {
   if (key.length === 0) {
     throw new Error("A route key must have at least one segment.")
   }
