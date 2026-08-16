@@ -26,6 +26,25 @@
 
 Interactive documentation: `/api/docs` · raw document: `/api/docs-json`
 
+**Headers a cross-origin browser client may read.** CORS hides every response
+header from scripts except six safelisted ones, unless the server names the rest
+in `Access-Control-Expose-Headers`. `main.ts` names six, and each is load-bearing
+for a browser client rather than merely useful:
+
+| Header | Why a client needs it |
+|---|---|
+| `X-Thread-Id` | names the conversation a chat turn created (§6.1); without it a client cannot continue the thread it just started |
+| `Retry-After` | integer seconds, on a 429 only — the wait a client should honour |
+| `X-Request-Id` | matches the envelope's `requestId`, so a bug report can name the server-side log line |
+| `X-RateLimit-Limit` / `-Remaining` / `-Reset` | set on **non**-429 responses; lets a client see a limit approaching rather than discovering it |
+
+Omitting them does not fail loudly: `res.headers.get('X-Thread-Id')` simply
+returns `null`, and the resulting break reads as an application bug. Nothing in
+the test suite covers this — `createTestApp` builds its own application and never
+runs `main.ts` — so it is recorded here instead. Development runs same-origin
+behind the frontend's dev proxy and therefore never exercises the CORS path at
+all (`docs/06-frontend-conventions.md` §6).
+
 **What "per IP address" means here.** The address is the socket's, because
 `trust proxy` is deliberately **not** set in `main.ts`. With it set, any client
 could dictate its own `X-Forwarded-For` — resetting its rate-limit bucket at will

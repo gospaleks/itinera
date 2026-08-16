@@ -251,10 +251,82 @@ stage 0; recorded here rather than acted on, because neither belongs to stage 0)
 **Settles for later stages:** every `useQuery` needs only a key; every mutation hook imports `api`; the transport imports `authToken` + the refresh routine.
 
 **Definition of Done:**
-- [ ] Concurrent 401s trigger exactly one `POST /auth/refresh`; all retried after.
-- [ ] Refresh failure clears token and redirects to `/login`.
-- [ ] `useQuery({ queryKey: ['/agent/status'] })` returns data with no explicit `queryFn`.
-- [ ] Error envelope parsed via Zod; envelope-less errors handled without throwing on `.details`.
+- [x] Concurrent 401s trigger exactly one `POST /auth/refresh`; all retried after.
+- [x] Refresh failure clears token and ~~redirects to `/login`~~ fires the session-expired handler (the redirect is stage 2's — see departure 3).
+- [x] `useQuery({ queryKey: apiRoutes.agent.status() })` returns data with no explicit `queryFn`.
+- [x] Error envelope parsed via Zod; envelope-less errors handled without throwing on `.details`.
+
+**Verified, 2026-08-16**, against the running backend with a throwaway harness
+that loaded the real modules through Vite's `ssrLoadModule` and was deleted
+afterwards. It is **not** a test suite — Vitest stays deferred to stage 6 — but
+the first DoD item cannot be established by reading code, and the failure it
+guards against costs a user their session rather than a request.
+
+Measured, counting distinct `POST /auth/refresh` request ids in the backend log:
+
+| | refresh calls | outcome of 4 concurrent 401s |
+|---|---|---|
+| single-flight **enabled** | **1** | 4 × 200, session intact |
+| single-flight **disabled** (negative control) | **4** | 1 × 200, **3 × `INVALID_REFRESH_TOKEN`** |
+
+The negative control was run deliberately, because the first version of this
+measurement passed while measuring nothing: it read the log through the Bash
+path `/tmp/backend.log`, which Node on Windows resolves to `D:\tmp\...`, so both
+reads threw, both returned a `-1` sentinel, and the delta was a healthy-looking
+`0`. A check that cannot fail is not a check — the guard was removed and the
+measurement made to go red before its green was believed.
+
+Also verified: a wrong-password 401 triggers no refresh; a dead backend
+normalises to a `NETWORK` `ApiError` with `.details` safely `undefined`; and the
+session-expired handler fires exactly once, clearing the token.
+
+`npm run typecheck`, `npm run lint` and `npm run build` pass in `frontend/`. The
+backend suite is **687 green — 491 unit + 196 e2e**, unchanged by the one
+backend edit (departure 7), which no test covers and which was therefore
+verified on the wire instead.
+
+**Departures from this plan, and corrections to it.**
+
+1. **The error envelope is not what this plan says.** It is `code`, not
+   `errorCode`, and it carries `timestamp`, `path` and `requestId?` besides
+   (`backend/src/common/exceptions/error-codes.ts:36-45`). A Zod schema written
+   from this plan would have rejected every error the backend sends. `openapi.json`
+   cannot settle it either way — every `>= 400` response there is
+   description-only with no schema.
+2. **The query-key shape had to change.** `queryKey[0]`-as-URL with
+   `['/trips/:id']` cannot work: `:id` is a literal, and `['/trips']` is not an
+   array-prefix of `['/trips/abc']`, so prefix invalidation would silently miss
+   every detail query. Keys are now path segments, and they come from a registry
+   (departure 4).
+3. **"Redirect to `/login`" moved out of the interceptor.** Stage 1 has no
+   router, and `window.location` would hard-navigate and discard SPA state. The
+   interceptor calls a registered `onSessionExpired` handler; stage 2's
+   `AuthProvider` registers one and `ProtectedRoute` redirects.
+4. **New law, at the repository owner's instruction: no path literals.** Every
+   API path lives in `src/config/apiRoutes.ts` and every app route in
+   `src/config/appRoutes.ts`, grouped by feature. Because a query key *is* a
+   path, one registry serves as both the URL source and the query-key factory.
+   `src/env.ts` moved to `src/config/env.ts` to join them.
+5. **The refresh lives in `src/lib/session.ts`, not in the interceptor**, and it
+   uses its own interceptor-free axios instance rather than this plan's
+   "flag the refresh request". A separate client makes recursion structurally
+   impossible instead of conditionally avoided, and D7 requires stage 3's chat
+   transport to call the *same* single-flight function — two implementations
+   would be two racers, which is the exact hazard.
+6. **No proactive refresh**, though `expiresIn` (900 s) invites one: a timer plus
+   the reactive path is a second trigger that can race the first.
+7. **One backend change**, agreed with the owner: `exposedHeaders` on
+   `enableCors`. Not an endpoint, so not a breach of this plan's out-of-scope
+   list, and it closes the gap that hides `X-Thread-Id`, `Retry-After`,
+   `X-Request-Id` and `X-RateLimit-*` from any cross-origin client.
+8. **`npm run typecheck` was a no-op** and is fixed. The scaffold ships
+   `tsc --noEmit`, which resolves `tsconfig.json` — a solution-style file with
+   `"files": []` — and therefore compiles nothing and always exits 0. It is now
+   `tsc -b`. The first real type error in this stage was caught by `npm run
+   build`, not by the script whose entire job it was.
+9. **The preferences document has eleven fields, not ten** — this plan's list
+   omits `homeAirport` (`/^[A-Z]{3}$/`, upper-cased at the boundary). Recorded
+   now so stage 5's form is built against the real shape.
 
 ### Stage 2 — Auth feature, form layer & app shell
 

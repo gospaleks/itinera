@@ -119,11 +119,15 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > the same commit that earns it.
 
 - **Phase:** 4 of 6 — *Frontend* — is **IN PROGRESS**, on
-  [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md). **Stage 0 is
+  [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md). **Stages 0 and 1 are
   complete**: `frontend/` is scaffolded and runnable, three agent skills are
-  installed and registered, and [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md)
-  exists. Stages 1–6 are not started. Progress and the facts stage 0 settled are
-  in §4.8.
+  installed and registered, [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md)
+  exists, and the data layer is in place — the in-memory token, the axios
+  instance with a **measured** single-flight refresh, the query client whose keys
+  are paths, and one normalised error type. Stages 2–6 are not started. Progress
+  and the facts each stage settled are in §4.8. Phase 4 has made exactly **one**
+  backend change and will make no more: `exposedHeaders` on `enableCors`
+  (§4.8.21).
 - **Phase 3 of 6** — *MCP integration* — is **COMPLETE**, on
   [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
   Stages 0 through 5 are complete: the agent consumes an external MCP
@@ -1664,7 +1668,7 @@ marker, which is a signal to a client too, not only to the model
 | Stage | Scope | State |
 |---|---|---|
 | 0 | Cleanup, scaffold & baseline | **complete** |
-| 1 | API foundation (token holder, axios, single-flight refresh, query client) | not started |
+| 1 | API foundation (token holder, axios, single-flight refresh, query client) | **complete** |
 | 2 | Auth feature, D8 form layer & app shell | not started |
 | 3 | Chat core (transport, streaming, threads, history) | not started |
 | 4 | HITL approval | not started |
@@ -1743,7 +1747,93 @@ Facts stage 0 settled — same "not re-derivable from one file" category as §4.
 12. **`src/env.ts` is the only reader of `import.meta.env`**, mirroring the
     backend's `process.env` boundary (§4.2.4) for the same reason. Unlike the
     backend it is **not** yet enforced by a spec — the smoke suite arrives at
-    stage 6, and this is a candidate for it.
+    stage 6, and this is a candidate for it. *(Moved to `src/config/env.ts` in
+    stage 1, §4.8.19.)*
+
+Facts stage 1 settled:
+
+13. **The error envelope is `code`, not `errorCode`, and plan 04 got it wrong.**
+    The real shape is `{ statusCode, code, message, timestamp, path, requestId?,
+    details? }` (`backend/src/common/exceptions/error-codes.ts:36-45`), where
+    `details` is `{ field, message }[]` and appears only on Zod failures. A
+    client schema written from the plan rejects **every** error the backend
+    sends. **`openapi.json` cannot be used to check this**: every `>= 400`
+    response in it is description-only with no `content`/`schema`, and there is
+    no `ErrorResponse` among the 26 component schemas — a generated client would
+    type error bodies as `unknown`. Two further traps: `code` does **not** follow
+    `statusCode` (only 400/401/403/404/429 are mapped; any other framework
+    `HttpException` keeps its status and reports `INTERNAL_ERROR`), and the
+    health 503 body is Terminus's own `{ status, info, error, details }` with no
+    `code` at all and a `details` that is an object rather than an array.
+14. **Concurrent refreshes destroy the session, and this was measured rather
+    than reasoned.** `POST /auth/refresh` rotates the cookie and the backend
+    treats a replayed token as theft, revoking the whole family
+    (`token.service.ts:275-291`). Against the live backend, with the
+    single-flight guard removed, **4 concurrent 401s produced 4 refresh calls
+    and 3 of the 4 requests failed with `INVALID_REFRESH_TOKEN`**; with the
+    guard, 1 refresh call and 4 successes. So the guard is a correctness
+    requirement, not an optimisation — plan 04 asks for it without saying why.
+15. **A measurement that cannot fail is not a measurement.** The first version
+    of that check read the backend log at `/tmp/backend.log`, which Git Bash
+    maps to the user's temp directory but **Node on Windows resolves against the
+    current drive** (`D:\tmp\...`). Both reads threw, both returned a `-1`
+    sentinel, and the delta was a healthy-looking `0`. It was only caught by
+    deliberately breaking the guard to watch the check go red. Any future
+    verification here should carry its own negative control.
+16. **Only `401 UNAUTHENTICATED` may trigger a refresh.** `INVALID_CREDENTIALS`
+    is the login form's problem and `INVALID_REFRESH_TOKEN` means the session is
+    over. This is not stylistic: **`POST /auth/change-password` answers 401 with
+    *either* `UNAUTHENTICATED` or `INVALID_CREDENTIALS`**, so an interceptor
+    keyed on the status alone refreshes, retries, gets the same wrong-password
+    401, and loops. (`INVALID_TOKEN`, for a bad verify or reset link, is **400**.)
+17. **The single-flight promise lives in `src/lib/session.ts`, not in the axios
+    interceptor**, because plan 04 D7 requires stage 3's chat transport to call
+    the *same* refresh. Two single-flight implementations are two racers. The
+    refresh also uses its **own interceptor-free axios instance** rather than the
+    plan's "flag the request" — that makes recursion structurally impossible and
+    breaks an import cycle at the same time. There is deliberately **no**
+    proactive timer refresh: a second trigger can race the reactive one.
+18. **A query key is a path, and plan 04's key shape could not work.** Keys are
+    segment arrays from the route registry; the default query function joins
+    them. The plan's `['/trips/:id']` fails twice — `:id` is a literal, and
+    `['/trips']` is not an *array* prefix of `['/trips/abc']`, so every
+    `invalidateQueries({ queryKey: ['/trips'] })` would have refreshed the list
+    and left every detail query stale with nothing to show for it.
+19. **No path literal exists outside `src/config/`** — a rule the repository
+    owner set during this stage. `apiRoutes.ts` holds every API path and
+    `appRoutes.ts` every client route, both grouped by feature; `src/env.ts`
+    moved to `src/config/env.ts` to join them. Because a key is a path, one
+    registry is both the URL source and the query-key factory. `appRoutes.ts`
+    exists before the router does, deliberately: a registry introduced after the
+    literals have spread is a migration, and migrations get left unfinished.
+20. **`npm run typecheck` was a no-op from the scaffold and is fixed.**
+    `tsc --noEmit` resolves `tsconfig.json`, a solution-style file with
+    `"files": []`, so it compiled nothing and always exited 0. Now `tsc -b`. The
+    first genuine type error of this stage was caught by `npm run build`, not by
+    the script whose only job that was — worth knowing before trusting a green
+    typecheck from any earlier commit.
+21. **The backend gained `exposedHeaders`**, the one backend change in phase 4
+    (a CORS option, not an endpoint). Without it a cross-origin browser can read
+    none of `X-Thread-Id`, `Retry-After`, `X-Request-Id` or `X-RateLimit-*` —
+    silently, `null` rather than an error. **No test covers it**: `createTestApp`
+    builds its own application and never runs `main.ts`, and
+    `rate-limit.e2e-spec.ts` drives supertest in-process where CORS does not
+    apply. Verified on the wire instead, and recorded in
+    `docs/04-api-contract.md` §1.
+22. **The preferences document has eleven fields, not the ten plan 04 lists** —
+    it omits `homeAirport` (`/^[A-Z]{3}$/`, upper-cased at the boundary).
+    Relevant to stage 5's form.
+23. **`Register['defaultError']` is augmented to `ApiError`**, so `error.code` is
+    typed in every `useQuery`/`useMutation` with no generic and no cast.
+    `queryKey` is deliberately **not** constrained — the route registry already
+    enforces the key law at the call site, and constraining it globally would
+    bind devtools and any ad-hoc key too.
+24. **The backend suite is unchanged at 687 green — 491 unit + 196 e2e**, on
+    2026-08-16, with the CORS edit in place. `openapi.json` is untouched at 23
+    paths / 30 operations: phase 4 adds no endpoint, so neither export script
+    was run. **There is still no frontend test framework** — Vitest arrives at
+    stage 6 by decision, so nothing in `frontend/` is covered by an automated
+    check beyond `tsc`, `eslint` and the build.
 
 ---
 
@@ -1924,7 +2014,10 @@ npm run dev                       # Vite dev server, http://localhost:5173
                                   # that is load-bearing rather than convenient
 npm run build                     # tsc -b && vite build
 npm run preview                   # serve the production build
-npm run typecheck                 # tsc --noEmit
+npm run typecheck                 # tsc -b — NOT `tsc --noEmit`, which resolves
+                                  # tsconfig.json (files: []) and checks nothing
+                                  # while exiting 0. The scaffold shipped that;
+                                  # stage 1 fixed it (§4.8.20)
 npm run lint                      # eslint .
 npm run format                    # prettier --write
 
@@ -1937,7 +2030,8 @@ npx shadcn@latest info            # the project context the shadcn skill reads
 
 `frontend/.env` is copied from `frontend/.env.example`; both are separate from
 the backend's. Only `VITE_`-prefixed variables reach the browser, every one of
-them is public, and `src/env.ts` is the only module allowed to read them.
+them is public, and `src/config/env.ts` is the only module allowed to read them.
+No path literal may appear outside `src/config/` — see §4.8.19.
 
 Agent skills (from the repository root, not `backend/` — see §4.8.7):
 
@@ -2023,13 +2117,15 @@ itinera/
 │  └─ openapi.json        #   generated, committed
 └─ frontend/              # Vite 8 + React 19 SPA — see docs/06-frontend-conventions.md
    ├─ src/
-   │  ├─ app/             #   providers.tsx, router.tsx (stages 1–2)
+   │  ├─ app/             #   providers.tsx; router.tsx arrives in stage 2
+   │  ├─ config/          #   env.ts + apiRoutes.ts/appRoutes.ts — the ONLY place
+   │  │                   #     import.meta.env is read or a path literal exists
    │  ├─ features/        #   auth/, chat/, threads/, trips/, profile/
    │  ├─ components/      #   ui/ (CLI-owned), forms/, common/, theme/
-   │  ├─ lib/             #   axios, queryClient, authToken, errors, utils
-   │  ├─ test/            #   smoke tests (stage 6)
-   │  └─ env.ts           #   the ONLY reader of import.meta.env
+   │  ├─ lib/             #   axios, session (single-flight refresh), authToken,
+   │  │                   #     errors, apiPath, queryClient, utils
+   │  └─ test/            #   smoke tests (stage 6)
    ├─ components.json     #   shadcn config: style base-vega, base "base", hugeicons
    ├─ vite.config.ts      #   @ alias + the /api/v1 dev proxy — read its comment
-   └─ .env.example        #   mirrors src/env.ts; every VITE_ value is public
+   └─ .env.example        #   mirrors src/config/env.ts; every VITE_ value is public
 ```

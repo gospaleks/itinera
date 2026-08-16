@@ -2,10 +2,10 @@ import { Brand } from "@/components/common/Brand"
 import { ModeToggle } from "@/components/theme/ModeToggle"
 
 /**
- * Stage 0 placeholder shell. It exists to prove the scaffold end to end — that
- * the theme tokens resolve, that the `.dark` strategy flips, and that the alias
- * and icon library work — and is replaced wholesale by the router and app shell
- * in stage 2 (docs/plans/04-frontend.md).
+ * Placeholder shell. It proves the scaffold end to end — that the theme tokens
+ * resolve, that the `.dark` strategy flips, and that the alias and icon library
+ * work — and is replaced wholesale by the router and app shell in stage 2
+ * (docs/plans/04-frontend.md).
  */
 export function App() {
   return (
@@ -21,8 +21,8 @@ export function App() {
             Frontend scaffold ready
           </h1>
           <p className="text-muted-foreground">
-            Stage 0 of plan 04. Routing, the API layer and the agent chat arrive
-            in the stages after this one.
+            Plan 04, through stage 1. The data layer is wired; routing, the auth
+            screens and the agent chat arrive in the stages after this one.
           </p>
           <p className="font-mono text-xs text-muted-foreground">
             Toggle the theme with the button above or by pressing{" "}
