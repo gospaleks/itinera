@@ -3,7 +3,11 @@ import { z } from 'zod';
 
 import { TRIP_STATUSES } from '../../../database/schema/trips';
 import type { Trip } from '../../../database/schema/trips';
-import { ItinerarySchema, type Itinerary } from './itinerary.schema';
+import {
+  ItinerarySchema,
+  type Itinerary,
+  type ItineraryInput,
+} from './itinerary.schema';
 
 /**
  * The status vocabulary, derived from the `pgEnum` so the two cannot drift.
@@ -87,16 +91,31 @@ export class TripResponseDto extends createZodDto(TripResponseSchema) {}
  * `z.iso.datetime()` rejects a `Date` instance, so a forgotten conversion fails
  * loudly through the serialiser rather than quietly emitting the wrong type.
  *
- * The itinerary arrives already parsed — the service is what turns the column's
- * `Record<string, unknown>` into an `Itinerary`, because it is also what decides
- * what to do when it cannot.
+ * The itinerary arrives already parsed on a read — the service is what turns
+ * the column's `Record<string, unknown>` into an `Itinerary`, because it is also
+ * what decides what to do when it cannot.
+ *
+ * **On a write it arrives as an `ItineraryInput`, one field short.** Both create
+ * paths echo the document they just sent rather than reading the row back, and
+ * since `schemaVersion` became the server's alone that document no longer
+ * carries one — while the response must, because a client reading a plan needs
+ * to know which shape it is reading. Normalising here rather than at the two
+ * call sites keeps the rule in the one function that builds every trip response:
+ * a stored trip always reports a version, whichever shape its caller held.
+ *
+ * The parse is idempotent on an already-stored itinerary, so the read path is
+ * unchanged, and it cannot fail on either — both inputs have been through the
+ * same schema already.
  */
-export function toTripResponse(trip: Trip, itinerary: Itinerary): TripResponse {
+export function toTripResponse(
+  trip: Trip,
+  itinerary: Itinerary | ItineraryInput,
+): TripResponse {
   return {
     id: trip.id,
     title: trip.title,
     status: trip.status,
-    itinerary,
+    itinerary: ItinerarySchema.parse(itinerary),
     createdAt: trip.createdAt.toISOString(),
     updatedAt: trip.updatedAt.toISOString(),
   };

@@ -2093,13 +2093,6 @@
           "itinerary": {
             "type": "object",
             "properties": {
-              "schemaVersion": {
-                "default": 1,
-                "type": "number",
-                "enum": [
-                  1
-                ]
-              },
               "destination": {
                 "type": "string",
                 "minLength": 1,

@@ -43,6 +43,7 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 | `npm run mail:preview -- you@example.com` | Render every email template into Mailpit |
 | `npm run eval:scope` | Score the scope classifier against the labelled set |
 | `npm run eval:mcp` | Measure the native REST tool against the same service over MCP |
+| `npm run demo:injection` | Run the three prompt-injection attacks against the real model |
 | `npm run verify:mapbox` | Spawn the real Mapbox MCP server and exercise it |
 | `npm run mcp:travel-profile` | Run this project's own MCP server over stdio |
 | `npm run verify:mcp-server` | Prove that server standards-compliant with MCP Inspector |
@@ -131,6 +132,26 @@ the numbers mean. The full run is the one that will refuse to report: the chat
 model's free tier allows 5 requests a minute and 20 a day, and the harness
 withholds the token comparison rather than publishing one computed from a
 rate-limited run.
+
+`demo:injection` is the phase-3 security demonstration. It stands up a **hostile**
+MCP server carrying three payloads — one in a tool description, one in a tool
+result, one in the server's own `instructions` — and runs each against the real
+chat model twice, in the shipped configuration and without whichever control
+covers it:
+
+```bash
+npm run demo:injection                 # all three cases, six turns
+npm run demo:injection -- --case=result   # one case, two turns
+```
+
+The `--case` flag is there because six turns is about 30% of the daily quota, so
+a case that comes back `UNUSABLE` has to be retriable without spending the rest.
+It refuses to report a verdict unless the payload is proven to have reached the
+model — a clean-looking run where nothing was ever delivered is the failure this
+script has already had twice. The server it talks to is registered by the
+harness and never by `buildMcpServers`, so no deployment can reach it. What the
+results mean, and what they do **not**, is
+[`docs/05-security-model.md`](../docs/05-security-model.md).
 
 Regenerating `openapi.json` is part of the definition of done for any endpoint
 change — it is committed, so a contract change shows up as a diff in review. The

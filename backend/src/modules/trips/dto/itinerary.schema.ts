@@ -142,6 +142,44 @@ export const ItinerarySchema = z.strictObject({
 export type Itinerary = z.infer<typeof ItinerarySchema>;
 
 /**
+ * The same plan, as a *caller* may send it: everything above except
+ * `schemaVersion`.
+ *
+ * **The version is the server's, exactly as it is for preferences**
+ * (CLAUDE.md §4.5.29). `strictObject` therefore makes sending one a 400 rather
+ * than an ignored key, and `ItinerarySchema.parse` fills in the current number
+ * on the way to the column — so every stored document still carries a version
+ * and no caller can claim to have written a different one.
+ *
+ * **It exists because a numeric literal is not portable into a tool
+ * definition, and that cost a working agent for a whole stage.** `z.literal(1)`
+ * becomes `{ type: 'number', const: 1 }`, which the AI SDK renders as
+ * `enum: [1]` in a Gemini function declaration — and Gemini rejects a non-string
+ * enum member outright:
+ *
+ * > Invalid value at 'tools[0].function_declarations[5].parameters
+ * > .properties[1].value.properties[0].value.enum[0]' (TYPE_STRING), 1
+ *
+ * That is a **400 on the request itself**, before the prompt is read, so from
+ * the moment `save_trip` joined the toolset in stage 5 *every* turn against the
+ * real model failed — not only turns that saved a trip, because tool
+ * declarations are sent whether or not a tool is used. Nothing caught it: every
+ * spec in the suite drives a mock model, and stage 5's verification was the
+ * Inspector, which validates against the MCP schema rather than a provider's.
+ * Found in stage 6, by the first script since stage 5 that put a real model in
+ * front of the shipped tool set.
+ *
+ * The general lesson, which is why this comment is long: **a schema is not only
+ * a validator here, it is a wire format for a third party's function-calling
+ * API**, and the subset those APIs accept is narrower than JSON Schema.
+ */
+export const ItineraryInputSchema = ItinerarySchema.omit({
+  schemaVersion: true,
+});
+
+export type ItineraryInput = z.infer<typeof ItineraryInputSchema>;
+
+/**
  * Reads whatever the `jsonb` column holds, and refuses to guess.
  *
  * **This is deliberately the opposite of `parseStoredPreferences`, and the

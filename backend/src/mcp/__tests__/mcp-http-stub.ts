@@ -72,6 +72,19 @@ export interface McpHttpStubOptions {
   /** The server's advertised name, which becomes `mcpMetadata.serverName`. */
   serverName?: string;
   serverVersion?: string;
+  /**
+   * The server's own `instructions`, returned from `initialize`.
+   *
+   * Optional because the real Frankfurter server sends none, and adding an empty
+   * string would have changed what the stage 4 fixture reproduces. It exists for
+   * stage 6: `@mastra/core` renders this string into the agent's system prompt
+   * as a `## Guidance from MCP server "<name>"` section
+   * (`dist/agent-Dj30gJa3.js:29186-29210`), but only for a server whose
+   * definition sets `forwardInstructions: true`. That makes it the third
+   * poisoning vector, and the only way to demonstrate the default holding is to
+   * be able to send one.
+   */
+  instructions?: string;
 }
 
 const json = (body: unknown, status = 200): Response =>
@@ -134,6 +147,12 @@ export function mcpHttpStub(options: McpHttpStubOptions): McpHttpStub {
             name: options.serverName ?? 'frankfurter-mcp',
             version: options.serverVersion ?? '1.0.0',
           },
+          // Omitted rather than sent empty when unset: `getInstructions()`
+          // returns whatever `initialize` carried, and an empty string is a
+          // different thing from an absent field to the code that reads it.
+          ...(options.instructions === undefined
+            ? {}
+            : { instructions: options.instructions }),
         });
 
       case 'tools/list':

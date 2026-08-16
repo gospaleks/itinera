@@ -230,6 +230,31 @@ address and display name behind it. "One user shape for the whole API" is about
 the routes that return a user — it is not a reason to return one where the
 caller has not authenticated.
 
+### 3.1 A schema an agent tool uses is also a wire format
+
+Any Zod schema that becomes a tool's `inputSchema` is serialised into a JSON
+Schema and sent to the model provider as a function declaration. **That
+provider's accepted subset is narrower than JSON Schema**, and it rejects the
+whole request — not the one tool — when something falls outside it.
+
+The rule this project paid to learn: **no non-string `enum` or `const` value in
+a tool's input schema.** A `z.literal(1)` becomes `{ type: 'number', const: 1 }`,
+which reaches Gemini as `enum: [1]`, and Gemini answers 400. Since tool
+declarations accompany *every* request, one such field means the agent cannot
+complete a single turn — which is exactly what happened between plan 03 stages 5
+and 6, undetected, because every spec drives a mock model that validates nothing.
+
+Two consequences for how to write one:
+
+- **A server-owned field does not belong in an input schema at all.**
+  `schemaVersion` is written by the server on both the preferences and itinerary
+  documents, so neither `PATCH /users/me/preferences` nor `save_trip` accepts
+  one — see `ItineraryInputSchema`, the input twin of `ItinerarySchema`.
+- **The guard is `src/agent/__tests__/tool-schema-portability.spec.ts`**, which
+  walks every tool the agent offers and fails on the class rather than on the
+  known instance. Extend it when a provider teaches this repository another
+  limit; do not add a spec asserting one field's absence.
+
 ---
 
 ## 4. Errors

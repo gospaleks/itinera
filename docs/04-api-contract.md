@@ -1022,6 +1022,23 @@ also bounded: at most 30 days, at most 12 items in a day.
 `PATCH`; letting the creator pick would let the agent mark a plan `completed` on
 the way in.
 
+`schemaVersion` is **not** accepted here either, and it comes back in every
+response. It is the server's field, exactly as it is on the preferences document
+(§5.4), so sending one is `VALIDATION_FAILED` rather than an ignored key — the
+schema is closed.
+
+> **This stopped being a matter of consistency on 2026-08-16.** While
+> `schemaVersion` was in the request schema it was a `z.literal(1)`, which
+> reaches a function-calling API as `enum: [1]` — and Gemini rejects a non-string
+> enum member with a 400 on the request itself. Since `save_trip` validates
+> against this same schema and tool declarations are sent on *every* turn, the
+> agent could not complete any turn at all against the real model from the moment
+> that tool shipped. The suite missed it because every spec drives a mock model.
+> A schema here is not only a validator; it is a wire format for a third party's
+> function-calling API, and that API's accepted subset is narrower than JSON
+> Schema. `backend/src/agent/__tests__/tool-schema-portability.spec.ts` is the
+> guard, and it fails on the class rather than on this instance.
+
 ### 7.2 `GET /trips` — Bearer
 
 ```jsonc

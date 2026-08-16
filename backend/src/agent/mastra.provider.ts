@@ -69,6 +69,18 @@ export interface MastraModelOverrides {
    * (CLAUDE.md §4.5.47) is what changed that.
    */
   toolHttp?: ToolHttpDeps;
+
+  /**
+   * Whether untrusted tool output is marked. **On unless explicitly disabled.**
+   *
+   * The second non-model field, and the only one whose absence is a security
+   * property rather than a capability. It is here for `npm run demo:injection`
+   * and for nothing else — the stage 6 demonstration has to run each attack
+   * with the shield and without it, since a before/after is the only thing that
+   * can say the shield made a difference. See `TravelAgentDeps` for why the
+   * default is the protected direction.
+   */
+  shieldToolResults?: boolean;
 }
 
 /**
@@ -159,6 +171,7 @@ export function createMastra(
           profileSource: deps.profileSource,
           tripSource: deps.tripSource,
           toolHttp: overrides.toolHttp,
+          shieldToolResults: overrides.shieldToolResults,
         },
       ),
     },

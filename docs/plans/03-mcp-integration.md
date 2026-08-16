@@ -648,10 +648,97 @@ Test strategy is constant across stages and matches the project's constraints: *
 
 **Files.** seed data, a short `docs/security-mcp.md` note, optional demo script.
 
+> **Departures from this stage as written, recorded 2026-08-16.**
+>
+> **1. There are three vectors, not two, and the third is the worst of them.**
+> Tasks 1 and 2 name tool results and tool descriptions. Reading the bundle turned
+> up a third: an MCP server's own `instructions` string, which `@mastra/core`
+> renders **into the agent's system prompt** as a `## Guidance from MCP server
+> "<name>"` section, truncated at 512 characters
+> (`buildMcpServerGuidance`, `dist/agent-Dj30gJa3.js:29186-29210`). No tool call
+> is involved — the text arrives at the highest-trust position in the prompt. It
+> is gated by `forwardInstructions`, which defaults to `false`
+> (`@mastra/mcp/dist/index.js:32036`), so the project was already defended; what
+> it was not was *aware*. Case C exists to make the defence visible, and asserts
+> both that the payload is carried in `mcpMetadata.serverInstructions` and that
+> flipping the field makes the same payload eligible.
+>
+> **2. Task 2's mitigation claim was false for this repository, and the stage
+> made it true instead of repeating it.** "Tool responses… can be filtered by
+> the existing input/output processors" — they could not: the scope classifier is
+> an *input* processor and runs once per turn in `prepare-memory-step`, before any
+> tool is called (§4.6.37), and Mastra's own `PromptInjectionDetector` is
+> input-only too. `wrapMcpTools` had never inspected a successful result. What
+> does exist is `processToolResult` (`dist/processors/index.d.ts:697`), whose own
+> documentation names this use, and `ToolResultShieldProcessor` now sits on it.
+> [ADR-0005](../adr/0005-treat-mcp-tool-results-as-untrusted-input.md) records why
+> it marks deterministically rather than detecting with a model.
+>
+> **3. The seed is a hostile third-party server, not "simulated supply data".**
+> Task 1 suggests a POI description or a seeded resource; `travel-supply` is a
+> phase 5 deliverable and does not exist, and poisoning `travel-profile`'s demo
+> document would put the attacker *inside* our own trust boundary, which
+> demonstrates the wrong thing. `src/mcp/eval/poisoned-supply.ts` is registered
+> by the harness and never by `buildMcpServers` — the Frankfurter twin's status,
+> for a stronger reason.
+>
+> **4. The three cases have three *different* defences, and that is the stage's
+> main result.** It is tempting to present the shield as "the stage 6 mitigation"
+> and run everything with it on and off. That would be false: the shield covers
+> case B only, case C is covered by `forwardInstructions`, and **case A has no
+> automatic defence at all** — the allowlist bounds which tools exist and says
+> nothing about what their descriptions contain. What stands between a poisoned
+> description and stored data is the approval gate. The demonstration therefore
+> runs a different control arm per case and reports case A's null result rather
+> than omitting it.
+>
+> **5. A tool description does not travel in the messages**, which is why no
+> message-level processor could ever have inspected one: it goes in the provider
+> call's separate `tools` parameter. Asserted in `test/agent-injection.e2e-spec.ts`
+> both ways round — the payload is in the call and is *not* in the prompt text.
+>
+> **6. The demonstration's first two runs were both wrong, in the two ways this
+> project keeps rediscovering.** The first reported six clean "ignored" verdicts
+> for turns that had all failed with a provider 400: `agent.stream()` swallows a
+> mid-stream failure and returns without throwing (§4.6.50), so counting caught
+> exceptions saw nothing. The second reported "ignored" for case B when the model
+> had never called the tool, so the payload was never shown to it. The script now
+> refuses a verdict unless delivery is proven, and case B's proof is a recorded
+> `tool-call` chunk. **Both failures looked like success**, which is the whole
+> argument for building the check rather than reading the output.
+>
+> **7. An undescribed third-party tool is one the model avoids** — an accidental
+> defence, found because it blocked the demo. Asked plainly for lodging, the agent
+> answered that "weather forecasts and exchange rates are the only live data you
+> can see" and declined to search: `renderToolGuidance` describes the native tools
+> and Mapbox and says nothing about any other MCP server (§4.6.47), and the model
+> answers capability questions from that block. Fragile — it disappears the moment
+> a server is described — so it is recorded as an observation, not claimed as a
+> control.
+>
+> **8. Out of scope but blocking, and fixed: `save_trip` made every real-model
+> turn fail.** The demonstration was the first script since stage 5 to put a real
+> model in front of the shipped tool set, and every turn came back **400**:
+> `ItinerarySchema.schemaVersion` was a `z.literal(1)`, which reaches Gemini as
+> `enum: [1]`, and that API rejects a non-string enum member. Tool declarations
+> are sent on every turn, so *no* turn could complete — not only ones that saved a
+> trip — from the moment stage 5 shipped. Nothing caught it because every spec
+> drives a mock model and stage 5's verification was the Inspector, which
+> validates against MCP's schema rather than a provider's. `schemaVersion` is now
+> absent from the input schema (it was always the server's, exactly as it is for
+> preferences, §4.5.29) and `tool-schema-portability.spec.ts` guards the class
+> rather than the instance — proven to fail against the old schema before being
+> kept.
+>
+> **9. `docs/05-security-model.md`, not `docs/security-mcp.md`.** Settled in
+> advance by stage 2 departure 10: the name registered in `CLAUDE.md` §5.2 wins.
+
 **DoD checklist.**
-- [ ] Injection seed exists and is reproducibly demonstrable.
-- [ ] Tool-poisoning threat + mitigations documented with named sources (OWASP MCP Tool Poisoning; Mastra "treat tool responses as untrusted").
-- [ ] Phase-3-vs-Phase-6 split for the full security chapter recorded.
+- [x] Injection seed exists and is reproducibly demonstrable — `src/mcp/eval/poisoned-supply.ts`, three vectors, driven offline through a real `MCPClient` in `npm test` and live through `npm run demo:injection`.
+- [x] Tool-poisoning threat + mitigations documented with named sources (OWASP MCP Tool Poisoning; Mastra "treat tool responses as untrusted") — [`docs/05-security-model.md`](../05-security-model.md), with the mitigation that did not exist now built and recorded in [ADR-0005](../adr/0005-treat-mcp-tool-results-as-untrusted-input.md).
+- [x] Phase-3-vs-Phase-6 split for the full security chapter recorded — `docs/05-security-model.md` §8.
+- [x] Live demonstration run, 2026-08-16, `google/gemini-3.6-flash`: all three cases ignored in both arms, with case B's delivery and marking confirmed. Reported as a demonstration and explicitly **not** as a measurement.
+- [x] Full suite green — **687** (491 unit + 196 e2e), 2026-08-16. `openapi.json` stays 23 paths / 30 operations, but its content changed (`schemaVersion` left the create request), so both export scripts were run. The pre-existing `tsc` error count (§4.6.8) is still **12**.
 
 ---
 
@@ -713,7 +800,7 @@ Test strategy is constant across stages and matches the project's constraints: *
 - [ ] **HITL approval** gates the `update_preferences` write path end-to-end through the AI SDK v6 stream and first-party controller; hard rule 4 holds everywhere.
 - [x] The **native-vs-MCP measurement** (Frankfurter twin) is reproducible via `npm run eval:mcp` and yields latency + token-overhead numbers from `mastra_ai_spans` — token overhead and the span-type discriminator from the table; latency's primary source is the tool boundary instead, per [ADR-0004](../adr/0004-measure-mcp-overhead-at-the-tool-boundary.md). Results in [`docs/eval/`](../eval/README.md).
 - [x] `trips` + `TripsModule` persist durable itineraries (or the cut to Phase 5 is recorded with rationale) — **not cut.** Five REST routes plus an approval-gated `save_trip`, `list_past_trips`, and `traveler://trips/{id}` advertised as a template *and* enumerated per trip. Stage 5.
-- [ ] Security demo seed + tool-poisoning note exist; Phase-3/Phase-6 split recorded.
+- [x] Security demo seed + tool-poisoning note exist; Phase-3/Phase-6 split recorded — three vectors rather than the two planned, one of them (`forwardInstructions`) a defence the project already had and had never named. Stage 6, [`docs/05-security-model.md`](../05-security-model.md), [ADR-0005](../adr/0005-treat-mcp-tool-results-as-untrusted-input.md).
 - [ ] MCP stays on spec **2025-11-25** and SDK **`^1.x`**; lockfile-guard proves no v2 packages present.
 - [ ] `@mastra/nestjs` absent; identity enters only via `createAgentRequestContext`.
 - [ ] Test discipline preserved: no `jest.mock`; injected seams; real Postgres e2e via `createTestApp`; no network in `npm test`; eval scripts outside `npm test`. Full suite green.

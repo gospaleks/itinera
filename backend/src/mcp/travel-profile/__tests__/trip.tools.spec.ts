@@ -4,7 +4,10 @@ import {
 } from '@mastra/core/request-context';
 
 import type { CreateTripRequest } from '../../../modules/trips/dto/create-trip.dto';
-import { ItinerarySchema } from '../../../modules/trips/dto/itinerary.schema';
+import {
+  ItineraryInputSchema,
+  ItinerarySchema,
+} from '../../../modules/trips/dto/itinerary.schema';
 import type {
   TripResponse,
   TripSummary,
@@ -56,9 +59,18 @@ const SUMMARY: TripSummary = {
   updatedAt: '2026-04-02T09:15:00.000Z',
 };
 
+/**
+ * What a model may propose, which is the *input* shape rather than the stored
+ * one.
+ *
+ * Built with `ItineraryInputSchema`, and it has to be: `schemaVersion` is the
+ * server's field and `CreateTripRequestSchema` is strict, so a proposal
+ * carrying one is rejected before `execute` runs. Parsing this fixture with the
+ * stored schema is how the difference first showed up here.
+ */
 const PROPOSAL: CreateTripRequest = {
   title: 'Rim, produženi vikend',
-  itinerary: ItinerarySchema.parse({
+  itinerary: ItineraryInputSchema.parse({
     destination: 'Rome',
     days: [{ day: 1, items: [{ title: 'Pantheon' }] }],
   }),
@@ -79,7 +91,10 @@ function recordingSource(): {
     id: SUMMARY.id,
     title: input.title,
     status: 'draft',
-    itinerary: input.itinerary,
+    // Parsed, not echoed: a response carries `schemaVersion` and an input does
+    // not, which is exactly the step `toTripResponse` performs in the real
+    // sources.
+    itinerary: ItinerarySchema.parse(input.itinerary),
     createdAt: SUMMARY.createdAt,
     updatedAt: SUMMARY.updatedAt,
   });

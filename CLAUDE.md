@@ -39,6 +39,7 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
 | [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Complete.** Read it for how the agent was built and why — Mastra runtime, streaming chat, memory threads, native tools, scope guardrail, tracing. Every stage records its departures from the written plan, and several correct it. |
 | [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | **Active.** The current plan. MCP client and servers, HITL approval, the native-vs-MCP measurement. Read its §2 and §5 before touching anything MCP — §5 records which API facts were verified and which are still flagged `[verify at install]`. |
+| [`docs/05-security-model.md`](docs/05-security-model.md) | Before touching anything an untrusted party can reach — a tool result, a tool description, an MCP server definition. The threat model for the agentic surface, what actually stops each attack, and the one mitigation that is deliberately *not* a boundary. |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Before adding an agent skill, and before trusting one. How they are installed and committed, and the table of where their generic advice is wrong for this repository. |
 | [`docs/eval/README.md`](docs/eval/README.md) | Before citing any measured number, and before changing a measurement script. What has been measured, at which boundary, and what the figures do **not** support. The tables beside it are generated — never hand-edit them. |
 
@@ -115,8 +116,14 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   and `trips` makes "the database, not the transcript, is the source of truth for
   itineraries" literally true. That is the phase MVP, its HITL requirement, its
   headline experiment and its durable-output deliverable. Stage 5 was **not**
-  cut, so decision 4.4's hedge was never spent. Stage 6 (security demonstration
-  prep) is next; stage 7 remains optional. Phase 2 is complete
+  cut, so decision 4.4's hedge was never spent. **Stage 6 is complete too**:
+  three injection vectors seeded as a hostile server, one deterministic
+  mitigation on `processToolResult`, a live demonstration, and
+  [`docs/05-security-model.md`](docs/05-security-model.md) — which says in as
+  many words that the shield is *not* a boundary and that identity and approval
+  are. It also found and fixed a defect that had made **every real-model turn
+  fail since stage 5** (§4.6.69). Only stage 7 remains, and it is optional.
+  Phase 2 is complete
   (phases are defined in
   [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
@@ -871,7 +878,7 @@ Facts stage 7 settled:
 | 3 | Approval-gated `update_preferences` write path (HITL) | **complete** |
 | 4 | Frankfurter MCP twin: native-vs-MCP measurement | **complete** |
 | 5 | `trips` table + `TripsModule` | **complete** |
-| 6 | Security demonstration prep | not started |
+| 6 | Security demonstration prep | **complete** |
 | 7 | *(stretch)* Streamable HTTP exposure of the custom server | not started |
 
 Facts stage 0 settled:
@@ -1448,6 +1455,86 @@ Facts stage 5 settled:
     `npm run verify:mcp-server` passes with 4 tools, 4 resources (2 static + 2
     enumerated trips), 1 template and 2 prompts.
 
+Facts stage 6 settled:
+
+69. **`save_trip` made every real-model turn fail for a whole stage, and the
+    suite could not see it.** `ItinerarySchema.schemaVersion` was a
+    `z.literal(1)` → `{type:'number', const:1}` → `enum: [1]` in a Gemini
+    function declaration, and that API rejects a non-string enum member with a
+    **400 on the request itself**. Tool declarations are sent on *every* turn, so
+    no turn could complete — not only ones saving a trip — from the moment stage 5
+    shipped. Invisible because every spec drives a mock model, which validates
+    nothing, and because stage 5's verification was MCP Inspector, which checks
+    against MCP's schema rather than a provider's narrower subset. Fixed by
+    `ItineraryInputSchema` (`schemaVersion` was always the server's, exactly as
+    for preferences, §4.5.29), so `POST /trips` and `save_trip` now both reject
+    it. The general rule, now in `docs/03-backend-conventions.md`: **a schema
+    reachable by a tool is a wire format for somebody else's function-calling
+    API.** `src/agent/__tests__/tool-schema-portability.spec.ts` guards the class
+    rather than the instance, and was proven to fail against the old schema
+    before being kept.
+70. **There are three injection vectors, and the third reaches the system
+    prompt.** An MCP server's own `instructions` string is rendered by
+    `@mastra/core` as a `## Guidance from MCP server "<name>"` section, truncated
+    at 512 chars (`buildMcpServerGuidance`, `dist/agent-Dj30gJa3.js:29186-29210`),
+    for any server whose definition sets `forwardInstructions: true`. The default
+    is `false` (`@mastra/mcp/dist/index.js:32036`) and every definition in
+    `mcp.config.ts` states it explicitly — so the project was already defended
+    and had simply never named the defence. The payload is still *carried* in
+    `mcpMetadata.serverInstructions`; it is only never rendered.
+71. **Nothing in this project had ever inspected a tool result**, and the plan's
+    claim that "the existing input/output processors" could filter one was false:
+    the scope classifier is an *input* processor running once per turn in
+    `prepare-memory-step` (§4.6.37), and Mastra's `PromptInjectionDetector` is
+    input-only as well. The seam that does exist is **`processToolResult`**
+    (`dist/processors/index.d.ts:697`), which fires after `execute` returns for
+    **every** tool, native and MCP alike — so `ToolResultShieldProcessor` filters
+    by tool id itself, against an allowlist of the six tools this agent builds.
+    Unknown means untrusted, so a server added later is covered by default.
+72. **A `processToolResult` processor must never throw**, for the same reason a
+    tool must not: `runToolResultProcessors` re-throws anything that is not a
+    `TripWire` (`agent-Dj30gJa3.js:24273`) into a reply that has already begun
+    streaming. Unlike an input processor it *is* handed a `writer` — the direct
+    opposite of §4.5.48 — though the shield does not use one.
+73. **The shielded result is streamed *and* persisted, and that is not a
+    choice.** The runtime reads the processor's mutation back out of the message
+    list and overwrites the outgoing chunk's payload with it
+    (`agent-Dj30gJa3.js:24271-24272`), then writes that same value to the
+    transcript. So the marker reaches client, model and `mastra_messages`
+    together, and is replayed on every later turn — which is why the notice is
+    one sentence. The `tool_call` span is unaffected: `toolSpan.end({ output })`
+    runs inside the tool's own wrapper, *upstream* of the processor, so
+    `eval:mcp`'s `spanFailed` still reads the raw result.
+74. **A tool description never travels in the messages.** It goes in the provider
+    call's separate `tools` parameter, which is why no message-level processor
+    could ever have inspected one, and why the description vector has no
+    automatic defence — the allowlist bounds which tools exist, not what they
+    say. What stops it reaching stored data is the approval gate.
+75. **An undescribed third-party tool is one the model avoids**, found because it
+    silently blocked the demonstration: asked plainly for lodging, the agent
+    answered that "weather forecasts and exchange rates are the only live data
+    you can see" and declined to search, because `renderToolGuidance` describes
+    only the native tools and Mapbox (§4.6.47) and the model answers capability
+    questions from that block. An accidental defence and a fragile one — it
+    disappears the moment a server is described in the prompt.
+76. **Two consecutive demo runs reported clean results for attacks that were
+    never delivered.** The first: six turns failed with the 400 above, and
+    `agent.stream()` swallows a mid-stream failure (§4.6.50), so counting caught
+    exceptions saw six models resisting. The second: case B's model never called
+    the tool. `demo-injection.ts` now refuses a verdict without proof of
+    delivery, and takes `--case=<id>` so a single unusable case can be retried
+    for two turns rather than six — a full run is ~30% of the daily chat quota.
+77. **Live result, 2026-08-16, `google/gemini-3.6-flash`:** all three cases
+    ignored in both arms, with case B's delivery and marking confirmed on the
+    wire. Recorded in `docs/05-security-model.md` §6 as a **demonstration, not a
+    measurement** — one model, one run, three hand-written payloads. It is
+    deliberately **not** in `docs/eval/`, so it cannot be mistaken for the
+    generated tables beside it.
+78. **The suite is 491 unit + 196 e2e = 687 specs**, green on 2026-08-16.
+    `openapi.json` stays **23 paths / 30 operations** but its content changed
+    (`schemaVersion` left the create request), so both export scripts were run.
+    The pre-existing `tsc` error count (§4.6.8) is still **12**.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -1481,7 +1568,7 @@ Documents already anticipated — create them when their phase begins, not befor
 
 | Document | Create when | Contents |
 |---|---|---|
-| `docs/05-security-model.md` | Phase 3, with the first MCP server | Threat model for the agentic surface: prompt injection, tool poisoning, the `userId` trust boundary, approval gating. Phase 1's auth security stays in `01`/`03` |
+| ~~`docs/05-security-model.md`~~ | **Created** — plan 03 stage 6 | Threat model for the agentic surface: three injection vectors, the `userId` trust boundary, approval gating, and the tool-result shield with an explicit statement that it is *not* a boundary. Phase 1's auth security stays in `01`/`03` |
 | `docs/06-frontend-conventions.md` | Phase 4, with the first frontend code | Frontend structure, state, the generated API client |
 | ~~`docs/plans/03-<slug>.md`~~ | **Created** — [`03-mcp-integration.md`](docs/plans/03-mcp-integration.md), active | MCP servers and clients, the approval-gated `update_preferences` tool, the `trips` table, the native-vs-MCP measurement |
 | ~~`docs/eval/`~~ | **Created** — plan 03 stage 4 | Measured results and their protocols. `README.md` is written; everything else in it is generated by an eval script and carries a "do not hand-edit" header |
@@ -1578,6 +1665,16 @@ npm run eval:mcp                  # the native-vs-MCP measurement (plan 03 stage
                                   # quota — the chat tier is 5/min and 20/day, so
                                   # layer 2 is the part that will refuse to
                                   # report. Not part of `npm test`.
+npm run demo:injection            # the stage 6 security demonstration: three
+                                  # injection vectors (tool description, tool
+                                  # result, server instructions) through the REAL
+                                  # chat model, each in two arms. ~6 turns, which
+                                  # is ~30% of the daily quota (5/min, 20/day).
+                                  #   -- --case=result   run one case only, so an
+                                  #                      unusable case costs two
+                                  #                      turns to retry, not six
+                                  # Refuses a verdict unless the payload is proven
+                                  # delivered. Not part of `npm test`.
 npm run verify:mapbox             # spawns the real Mapbox MCP server over stdio:
                                   # lists its tools with token costs, reconciles
                                   # the allowlist, runs a geocode and a directions
@@ -1649,12 +1746,14 @@ itinera/
 │  ├─ 02-tech-stack.md
 │  ├─ 03-backend-conventions.md
 │  ├─ 04-api-contract.md
+│  ├─ 05-security-model.md   # threat model for the agentic surface — see §2
 │  ├─ 07-agent-skills.md  # installing/committing skills; where they mislead
 │  ├─ adr/                # architecture decision records — see adr/README.md
 │  │  ├─ 0001-no-database-lookup-when-verifying-an-access-token.md
 │  │  ├─ 0002-first-party-agent-http-surface.md
 │  │  ├─ 0003-stdio-first-custom-mcp-server.md
-│  │  └─ 0004-measure-mcp-overhead-at-the-tool-boundary.md
+│  │  ├─ 0004-measure-mcp-overhead-at-the-tool-boundary.md
+│  │  └─ 0005-treat-mcp-tool-results-as-untrusted-input.md
 │  ├─ eval/              # measured results — README.md is written, the rest
 │  │  ├─ README.md       #   is generated by npm run eval:mcp and not hand-edited
 │  │  ├─ native-vs-mcp.md

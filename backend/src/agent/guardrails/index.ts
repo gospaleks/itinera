@@ -20,6 +20,14 @@ export {
   type ScopeVerdict,
 } from './scope-classifier.processor';
 export {
+  SHIELD_KEY,
+  SHIELD_NOTICE,
+  TOOL_RESULT_SHIELD_ID,
+  ToolResultShieldProcessor,
+  isUntrustedTool,
+  shield,
+} from './tool-result-shield.processor';
+export {
   TRIPWIRE_CHUNK_TYPE,
   withFixedRefusal,
   type UiMessageChunk,

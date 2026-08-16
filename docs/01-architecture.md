@@ -81,6 +81,7 @@ itinera/
 │  ├─ 02-tech-stack.md
 │  ├─ 03-backend-conventions.md
 │  ├─ 04-api-contract.md
+│  ├─ 05-security-model.md     # threat model for the agentic surface
 │  ├─ adr/                     # architecture decision records (as needed)
 │  └─ plans/
 │     └─ 01-bootstrap-and-auth.md
