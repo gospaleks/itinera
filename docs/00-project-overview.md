@@ -189,6 +189,7 @@ table belongs in the thesis as-is.
 | Accommodation offers | Deterministic generator over real coordinates | **Simulated** |
 | Bookings | Own database | **Simulated** |
 | User profiles and history | Own database (seeded for demo) | **Simulated** |
+| Hostile MCP server, for the security demonstration | Fixture, harness-only | **Simulated, and deliberately unreachable** — registered by `npm run demo:injection` and never by `buildMcpServers`, so no deployment can connect to it ([`05-security-model.md`](05-security-model.md)) |
 
 Simulation rules: a real skeleton with synthetic content, a **seeded
 deterministic generator** so the same query always returns the same result,

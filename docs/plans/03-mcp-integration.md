@@ -2,9 +2,9 @@
 
 **Document path:** `docs/plans/03-mcp-integration.md`
 **Project:** Itinera (bachelor's thesis practical component, Faculty of Electronic Engineering, University of Niš — "Agentski AI sistem zasnovan na velikim jezičkim modelima i Model Context Protocol-u za inteligentno planiranje putovanja", supervisor prof. dr Dragan Stojanović)
-**Status:** Planned
+**Status:** **Complete** — stages 0–6 built, stage 7 (optional) closed as further work
 **Author:** Lead engineer
-**Last updated:** 12 August 2026
+**Last updated:** 16 August 2026
 
 ---
 
@@ -742,7 +742,7 @@ Test strategy is constant across stages and matches the project's constraints: *
 
 ---
 
-### Stage 7 (stretch / optional) — Streamable HTTP exposure of the custom server
+### Stage 7 (stretch / optional) — Streamable HTTP exposure of the custom server — **NOT BUILT**
 
 **Goal.** *Only if time permits.* Expose `travel-profile-mcp` over Streamable HTTP as a first-party NestJS route, with an honest cost assessment.
 
@@ -751,9 +751,57 @@ Test strategy is constant across stages and matches the project's constraints: *
 2. Implement first-party auth middleware that verifies the JWT and sets `req.auth` so tools receive `context.mcp.extra.authInfo`; map it via `mapAuthInfoToUser` to the resource identity. This is where per-request identity over a process/transport boundary is actually solved.
 3. Assess honestly whether this pulls in enough of the MCP authorization surface (Protected Resource Metadata via `createOAuthMiddleware`, `WWW-Authenticate`, OAuth) to be worth it for the thesis, or whether it should remain "further work."
 
+> **Not built, decided 2026-08-16. This stage is closed as "further work".**
+>
+> **It is closed by decision, not by inability, and that distinction was checked
+> rather than assumed.** Every piece of plumbing task 1 and task 2 name exists in
+> the pinned `@mastra/mcp@1.15.0`: `startHTTP`, `createOAuthMiddleware`,
+> `generateProtectedResourceMetadata`, the `WWW-Authenticate` header builder and
+> `mapAuthInfoToUser` are all present in the bundle. A first-party controller
+> handing `req`/`res` to `startHTTP` really is a small piece of code. What is not
+> small is everything that has to be true around it, and task 3 asks for that
+> assessment honestly. It is:
+>
+> **The identity problem does not get easier, it gets relocated.** ADR-0003's
+> argument was that stdio has no per-request identity, so the honest MVP puts
+> the identity-carrying path in-process and uses stdio only as a compliance
+> showcase. Streamable HTTP *can* carry identity — as
+> `context.mcp.extra.authInfo`, set by middleware before `startHTTP` — but only
+> by making this project an OAuth **resource server** under spec 2025-11-25:
+> Protected Resource Metadata at a well-known URI, `WWW-Authenticate` challenges,
+> token audience validation, and a decision about who issues the tokens. Itinera
+> issues its own JWTs today (ADR-0001), and those are not OAuth access tokens
+> with an audience claim; bridging the two is a design of its own, not a
+> configuration flag.
+>
+> **Stage 6 added a second cost the plan could not have known about.** ADR-0003
+> finding 2 established that `@mastra/mcp`'s `tools/call` handler never reads
+> `requireApproval` — the field is an agent-runtime concept and is inert on the
+> MCP path (§4.6.21, re-verified in §4.6.39 and again by
+> `npm run verify:mcp-server`, which still writes through it ungated). So
+> exposing the *real-data* server over HTTP does not merely need authentication;
+> it needs the **entire HITL gate rebuilt at that boundary**, because the one
+> stage 3 delivered lives in `POST /agent/chat/approval` and has no counterpart
+> in an MCP request. Exposing the demo server instead would authenticate users in
+> order to serve them somebody else's fictional profile, which is not a feature.
+>
+> **What the thesis loses by not building it is one sentence, and it is already
+> true elsewhere.** The "Streamable HTTP transport" claim in §5's *Demonstrated*
+> list is satisfied on the **client** side by the Frankfurter twin (stage 4
+> departure, §4.6.54), so the transport itself is exercised and measured. What
+> remains undemonstrated is this project *serving* it — which is exactly the
+> shape of a further-work item: a named capability, a known cost, and a reason
+> the cost was not worth paying inside a bachelor's thesis whose subject is the
+> protocol rather than its authorization layer.
+>
+> **What would have to be written first, if it is ever picked up:** an ADR
+> superseding ADR-0003's sequencing, a decision on token issuance (own
+> authorization server versus accepting the existing JWT with an audience
+> claim), and an approval mechanism for MCP write tools. In that order.
+
 **DoD checklist.**
-- [ ] If built: Inspector connects over Streamable HTTP; per-user identity proven end-to-end; no `userId` from the model.
-- [ ] If not built: a one-paragraph "further work" note explains the OAuth/identity cost that made stdio-first the right MVP call (ties back to ADR-0003).
+- [x] Not built. The "further work" note above explains the OAuth/identity cost that made stdio-first the right MVP call, ties back to [ADR-0003](../adr/0003-stdio-first-custom-mcp-server.md), and adds the cost stage 6 uncovered: `requireApproval` is inert on the MCP path, so HTTP exposure of the real-data server would need the HITL gate rebuilt at that boundary.
+- [x] The plumbing was verified to exist before the stage was declined, so this is recorded as a decision rather than as a limitation.
 
 ## 7. Risks & mitigations
 
@@ -765,10 +813,11 @@ Test strategy is constant across stages and matches the project's constraints: *
 | 4 | Mapbox has no hard spending cap; agent loop runs up cost | Low | Medium | **Mitigated, Stage 1**, by three independent bounds: `MAPBOX_CALLS_PER_TURN = 6` enforced per turn (not per step — see departure 2); `THROTTLE_CHAT` at 10 turns/min per IP, so ≤ 60 calls/min; and Mastra's own default `stopWhen: stepCountIs(5)`, which caps *sequential* calls at four regardless. A fourth, outside the code: the Mapbox account carries **no payment method**, so exceeding the free tier suspends the service instead of billing it — the only genuinely hard cap available, since Mapbox offers none. |
 | 5 | ~~Frankfurter MCP twin transport/schema drift (SSE→Streamable HTTP already happened once)~~ | — | — | **Closed, Stage 4.** Re-verified 2026-08-14: Streamable HTTP on `POST /` (a `GET /` answers 405). Drift did occur, but in the *tool list* rather than the transport — three tools advertised, not four; `list_providers` absent. The `fetch` seam isolates tests, and `--probe` re-checks the live contract on demand. |
 | 6 | ~~Wrong Frankfurter server (v1, no RSD) chosen, breaking parity~~ | — | — | **Closed, Stage 4.** The official `lineofflight` v2 server is used and pinned in `FRANKFURTER_URL`; RSD converts correctly **in both directions**, and both arms agree exactly. `mcp-config.spec.ts` asserts the URL, and the rejection of the v1-wrapping `anirbanbasu` server is recorded in the constant's own doc comment. |
-| 7 | Elicitation live-chat wiring underestimated | Medium | Low | Descoped to protocol-level demo (Decision 4.5); approval covers user-facing HITL. |
+| 7 | ~~Elicitation live-chat wiring underestimated~~ | — | — | **Closed, Stage 2.** Descoped to a protocol-level demo exactly as Decision 4.5 planned, and it turned out better than descoped: the confirmation form was surfaced interactively by the pinned Inspector UI on 2026-08-13, so the thesis lists elicitation under *implemented*. The CLI advertises no elicitation capability and therefore exercises the **degrade** branch instead — two clients, two branches, both with evidence. |
 | 8 | ~~Approval stream part names differ from assumption in `@mastra/ai-sdk@1.7.2`~~ | ~~Medium~~ **Occurred, mildly** | Low | **Closed, Stage 3.** The name was right and the *count* was wrong: one `tool-call-approval` chunk becomes **two** v6 parts, the second carrying `runId`/`toolName`/`args`. Verified against the installed bundle rather than adapted after a failure; stage 3 departure 2. |
 | 9 | ~~Part-time budget overrun across Stages 3–5~~ | — | — | **Closed, Stage 5.** Did not materialise: `trips` shipped in full rather than being cut to Phase 5, so Decision 4.4's hedge was never spent. Stage 7 remains optional. |
-| 10 | Tool-poisoning / injection demo overreaches into unfinished mitigation work | Low | Low | Minimal demo in Phase 3; full chapter in Phase 6 (Stage 6). |
+| 10 | ~~Tool-poisoning / injection demo overreaches into unfinished mitigation work~~ | — | — | **Closed, Stage 6**, and the line was held: one deterministic mitigation, no model in the defence path, and the labelled evaluation explicitly left to Phase 6 (`docs/05-security-model.md` §8). The overreach that *did* nearly happen was the opposite of the one predicted — the demo twice reported clean results for attacks that had never been delivered, so the risk worth carrying forward is a measurement that flatters itself, not a mitigation that sprawls. |
+| 11 | *(added Stage 6)* A tool schema that a provider's function-calling API rejects | **Occurred** | High | **Mitigated, Stage 6.** `save_trip`'s `z.literal(1)` reached Gemini as `enum: [1]` and 400'd every turn for a whole stage, invisible to a suite where every model is a mock. `src/agent/__tests__/tool-schema-portability.spec.ts` now walks every tool's input schema and fails on the class. Residual risk: the guard encodes the one provider limit this project has paid to learn, and other providers have others. |
 
 ## 8. Thesis relevance
 
@@ -776,18 +825,19 @@ Test strategy is constant across stages and matches the project's constraints: *
 |---|---|---|
 | MCP architecture & primitives | 2 | Custom server demonstrating tools + resources + prompts; Inspector proof of standard compliance |
 | MCP client integration / interoperability | 1, 4 | Consuming an external third-party server (Mapbox) and an official twin (Frankfurter) |
-| Transport & identity under MCP | 2, 4, 7 | stdio vs Streamable HTTP; the per-request identity problem and the in-process resolution (ADR-0003) |
+| Transport & identity under MCP | 2, 4, 7 | stdio vs Streamable HTTP; the per-request identity problem and the in-process resolution (ADR-0003). **The sharpest finding is structural:** `@mastra/mcp` builds a *fresh* `RequestContext` per MCP request, so `MASTRA_RESOURCE_ID_KEY` is unreachable over stdio — identity is not merely absent there, it is inexpressible, which is what forces the two-source design rather than a runtime branch |
 | Human-in-the-loop | 3 | Approval-gated write path mapped to AI SDK v6 stream parts |
 | Empirical evaluation | 4 | Native-vs-MCP latency + token-overhead measurement (transport isolated). **Delivered:** MCP costs ~3.6× a native REST call (29.8 → 108.0 ms warm median) and ~594 prompt tokens a turn for one tool; the values agree but the twin loses the rate's date and leaks the upstream's raw error body. Methodology in ADR-0004, results in `docs/eval/` |
 | Measurement methodology | 4 | Why the stopwatch goes at the tool boundary rather than across an agent turn (ADR-0004), and the secondary result that a chars-per-token heuristic understates a serialised tool definition by ~2.5× |
 | Durable agent output | 5 | `trips` as source of truth for itineraries. **Delivered:** a closed, versioned itinerary document written by two paths — one of them the second approval-gated tool — and read back as an MCP resource. The transferable finding is that a resource *template* is served by its own handler and does not make anything readable: the enumeration is the gate |
-| Security of agentic MCP systems | 6 | Indirect prompt injection + tool poisoning, with mitigations |
-| Further work | 3.2, 7, 9 | OAuth authorization, tasks, sampling, v2 SDK / 2026-07-28 spec, HTTP-exposed custom server, live elicitation |
+| Security of agentic MCP systems | 6 | Indirect prompt injection + tool poisoning, with mitigations. **Delivered:** three vectors rather than the two planned — the third, a server's own `instructions` rendered into the system prompt, is gated by a `forwardInstructions` default this project relied on without knowing it. One deterministic mitigation on `processToolResult`, and an explicit statement that it is *not* a boundary: identity and approval are. Threat model in `docs/05-security-model.md`, decision in ADR-0005 |
+| Engineering findings worth generalising | 5, 6 | Two that transfer beyond this project: a resource *template* is served by a different handler than `resources/read`, so enumeration rather than declaration is what makes a resource readable; and **a schema reachable by a tool is a wire format for a third party's function-calling API**, whose accepted subset is narrower than JSON Schema — a `z.literal(1)` broke every real-model turn for a whole stage while the entire mock-driven suite stayed green |
+| Further work | 3.2, 7, 9 | OAuth authorization, tasks, sampling, v2 SDK / 2026-07-28 spec, HTTP-exposed custom server (stage 7, closed with a cost assessment), live elicitation, and a labelled prompt-injection evaluation |
 
 ## 9. Out of scope for Phase 3
 
-- Streamable HTTP exposure of the custom server as a first-party route (unless Stage 7 is reached).
-- Full browser-surfaced elicitation during live agent chat.
+- Streamable HTTP exposure of the custom server as a first-party route. ~~unless Stage 7 is reached~~ — **settled: not built.** Stage 7's closing note assesses the cost. Note the asymmetry the thesis should state precisely: this project *consumes* Streamable HTTP (the Frankfurter twin, stage 4) and does not *serve* it.
+- Full browser-surfaced elicitation during live agent chat. Protocol-level elicitation **is** implemented and Inspector-proven (stage 2 departure 9); what is deferred is the bridge to a live chat turn.
 - MCP authorization (OAuth), experimental Tasks, and Sampling — described, not implemented.
 - The `@modelcontextprotocol/sdk` v2 line and the 2026-07-28 spec revision (hard rule).
 - Any tool accepting `userId` as model-supplied input (hard rule 4, permanent).
@@ -795,13 +845,16 @@ Test strategy is constant across stages and matches the project's constraints: *
 
 ## 10. Definition of Done (phase-level)
 
-- [ ] The agent consumes **one external MCP server** (Mapbox) and one **custom MCP server** (`travel-profile-mcp`), satisfying the MVP.
-- [ ] The custom server demonstrates **all three MCP primitives** (tools, resources, prompts) and is proven standard-compliant **independent of the agent** via MCP Inspector.
-- [ ] **HITL approval** gates the `update_preferences` write path end-to-end through the AI SDK v6 stream and first-party controller; hard rule 4 holds everywhere.
+- [x] The agent consumes **one external MCP server** (Mapbox) and one **custom MCP server** (`travel-profile-mcp`), satisfying the MVP. Mapbox over stdio, four allowlisted tools of 29 advertised; the custom server's tools reach the agent in-process, which is the only path that can carry identity (ADR-0003). Both re-verified 2026-08-16 by `npm run verify:mapbox` and `npm run verify:mcp-server`.
+- [x] The custom server demonstrates **all three MCP primitives** (tools, resources, prompts) and is proven standard-compliant **independent of the agent** via MCP Inspector — 4 tools, 4 resources (2 static + 2 enumerated trips), 1 template, 2 prompts, plus `resources/read`, `prompts/get` and four `tools/call`. Proven twice by different clients: the pinned Inspector CLI, and a real SDK `Client` over `InMemoryTransport` inside `npm test`.
+- [x] **HITL approval** gates the `update_preferences` write path end-to-end through the AI SDK v6 stream and first-party controller; hard rule 4 holds everywhere — and `save_trip` is gated the same way since stage 5. Hard rule 4 is structural rather than checked: `MASTRA_RESOURCE_ID_KEY` is set in exactly one place in `src/` (`agent/request-context.ts:48`), and the two read tools take **no input at all**, so another user is unexpressible rather than filtered.
 - [x] The **native-vs-MCP measurement** (Frankfurter twin) is reproducible via `npm run eval:mcp` and yields latency + token-overhead numbers from `mastra_ai_spans` — token overhead and the span-type discriminator from the table; latency's primary source is the tool boundary instead, per [ADR-0004](../adr/0004-measure-mcp-overhead-at-the-tool-boundary.md). Results in [`docs/eval/`](../eval/README.md).
 - [x] `trips` + `TripsModule` persist durable itineraries (or the cut to Phase 5 is recorded with rationale) — **not cut.** Five REST routes plus an approval-gated `save_trip`, `list_past_trips`, and `traveler://trips/{id}` advertised as a template *and* enumerated per trip. Stage 5.
 - [x] Security demo seed + tool-poisoning note exist; Phase-3/Phase-6 split recorded — three vectors rather than the two planned, one of them (`forwardInstructions`) a defence the project already had and had never named. Stage 6, [`docs/05-security-model.md`](../05-security-model.md), [ADR-0005](../adr/0005-treat-mcp-tool-results-as-untrusted-input.md).
-- [ ] MCP stays on spec **2025-11-25** and SDK **`^1.x`**; lockfile-guard proves no v2 packages present.
-- [ ] `@mastra/nestjs` absent; identity enters only via `createAgentRequestContext`.
-- [ ] Test discipline preserved: no `jest.mock`; injected seams; real Postgres e2e via `createTestApp`; no network in `npm test`; eval scripts outside `npm test`. Full suite green.
-- [ ] ADR-0003 (stdio-first custom server) committed.
+- [x] MCP stays on spec **2025-11-25** and SDK **`^1.x`**; lockfile-guard proves no v2 packages present — `@mastra/mcp@1.15.0` and `@modelcontextprotocol/sdk@1.30.0` pinned exact; `src/mcp/__tests__/mcp-sdk-boundary.spec.ts` scans `package-lock.json` at every depth and also asserts a 1.x copy *exists*, so dropping the dependency cannot pass. Zero occurrences of the five v2 packages in the lockfile, checked 2026-08-16.
+- [x] `@mastra/nestjs` absent; identity enters only via `createAgentRequestContext` — zero occurrences in `package-lock.json`; the single mention anywhere in `src/` is the doc comment in `request-context.ts` explaining why (ADR-0002).
+- [x] Test discipline preserved: no `jest.mock`; injected seams; real Postgres e2e via `createTestApp`; no network in `npm test`; eval scripts outside `npm test`. Full suite green — **687** (491 unit + 196 e2e) on 2026-08-16. The only three matches for `jest.mock` in the repository are comments asserting its absence. Stage 4 added a real `MCPClient` to `npm test` through the HTTP `fetch` seam, and stage 6 a real one against a hostile server, both with no socket.
+- [x] ADR-0003 (stdio-first custom server) committed — and joined by [ADR-0004](../adr/0004-measure-mcp-overhead-at-the-tool-boundary.md) and [ADR-0005](../adr/0005-treat-mcp-tool-results-as-untrusted-input.md), all three registered in `docs/adr/README.md`.
+
+**Phase 3 is complete.** Six of the seven stages were built; stage 7 was optional
+from the outset and is closed as further work with its cost assessed above.

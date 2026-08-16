@@ -38,7 +38,7 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/04-api-contract.md`](docs/04-api-contract.md) | When adding, changing, or consuming an HTTP endpoint. Canonical route catalogue. |
 | [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
 | [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Complete.** Read it for how the agent was built and why — Mastra runtime, streaming chat, memory threads, native tools, scope guardrail, tracing. Every stage records its departures from the written plan, and several correct it. |
-| [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | **Active.** The current plan. MCP client and servers, HITL approval, the native-vs-MCP measurement. Read its §2 and §5 before touching anything MCP — §5 records which API facts were verified and which are still flagged `[verify at install]`. |
+| [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | **Complete.** Read it before touching anything MCP. Its §5 records which API facts were verified against installed packages and which turned out to be drift; every stage records its departures, and several correct the plan rather than the code. Stage 7 is closed as further work with a cost assessment. |
 | [`docs/05-security-model.md`](docs/05-security-model.md) | Before touching anything an untrusted party can reach — a tool result, a tool description, an MCP server definition. The threat model for the agentic surface, what actually stops each attack, and the one mitigation that is deliberately *not* a boundary. |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Before adding an agent skill, and before trusting one. How they are installed and committed, and the table of where their generic advice is wrong for this repository. |
 | [`docs/eval/README.md`](docs/eval/README.md) | Before citing any measured number, and before changing a measurement script. What has been measured, at which boundary, and what the figures do **not** support. The tables beside it are generated — never hand-edit them. |
@@ -54,7 +54,9 @@ version shipped this week. The rest of its caveats are in
 [`docs/07-agent-skills.md`](docs/07-agent-skills.md) §4.
 
 Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named in
-section 4 below. **Plan 03 is active** — 01 and 02 are complete.
+section 4 below. **No plan is active** — 01, 02 and 03 are all complete. Phase 4
+is next and its plan is not written yet; write `docs/plans/04-<slug>.md` when
+that phase begins, not before (§5.2).
 
 ---
 
@@ -105,8 +107,11 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > a session that trusts a stale checklist will redo or skip work. Tick a box in
 > the same commit that earns it.
 
-- **Phase:** 3 of 6 — *MCP integration* — is **in progress**, on
+- **Phase:** 3 of 6 — *MCP integration* — is **COMPLETE**, on
   [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
+  **Phase 4 (frontend) is next and has no plan yet** — write
+  `docs/plans/04-<slug>.md` when it begins, not before (§5.2). The frontend
+  directory is still empty and must not be scaffolded ahead of that plan.
   Stages 0 through 5 are complete: the agent consumes an external MCP
   server (Mapbox, over stdio), this project exposes one of its own
   (`travel-profile`, all three primitives, Inspector-proven), both write tools
@@ -122,7 +127,12 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   [`docs/05-security-model.md`](docs/05-security-model.md) — which says in as
   many words that the shield is *not* a boundary and that identity and approval
   are. It also found and fixed a defect that had made **every real-model turn
-  fail since stage 5** (§4.6.69). Only stage 7 remains, and it is optional.
+  fail since stage 5** (§4.6.69). **Stage 7 was optional and is not built** —
+  closed as further work with its cost assessed rather than left open, because
+  every piece of its plumbing was verified to exist and the blocker is the OAuth
+  and identity design around it, plus a second cost stage 6 uncovered:
+  `requireApproval` is inert on the MCP path, so exposing the real-data server
+  over HTTP would need the HITL gate rebuilt at that boundary (§4.6.79).
   Phase 2 is complete
   (phases are defined in
   [`docs/00-project-overview.md`](docs/00-project-overview.md) §6)
@@ -140,8 +150,17 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   one is Mastra again, and it is invisible in the types: an input processor is
   passed no `writer`, so the fixed refusal cannot be streamed from where it is
   decided (§4.5.48).
-- **Focus:** backend only. The frontend directory is intentionally empty; its
-  structure will be decided later and is **not** to be scaffolded proactively.
+- **Completed plan:** [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md),
+  stages 0–6; stage 7 was optional and is closed as further work with its cost
+  assessed (§4.6.79). The facts each stage settled are in §4.6, and **what the
+  next phase inherits is §4.7**. This plan departed from itself more than either
+  of the others, and almost always because an installed package disagreed with
+  the documentation it was written from — read the departure blocks before
+  trusting §5.
+- **Focus:** backend, and it is now feature-complete for phases 1–3. The frontend
+  directory is still empty and must **not** be scaffolded before
+  `docs/plans/04-<slug>.md` exists; §4.7 is what that plan should be written
+  against.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -879,7 +898,7 @@ Facts stage 7 settled:
 | 4 | Frankfurter MCP twin: native-vs-MCP measurement | **complete** |
 | 5 | `trips` table + `TripsModule` | **complete** |
 | 6 | Security demonstration prep | **complete** |
-| 7 | *(stretch)* Streamable HTTP exposure of the custom server | not started |
+| 7 | *(stretch)* Streamable HTTP exposure of the custom server | **not built, by decision** |
 
 Facts stage 0 settled:
 
@@ -1535,6 +1554,92 @@ Facts stage 6 settled:
     (`schemaVersion` left the create request), so both export scripts were run.
     The pre-existing `tsc` error count (§4.6.8) is still **12**.
 
+Fact stage 7 settled by *not* happening:
+
+79. **Stage 7 is closed as further work, and the plumbing was verified present
+    before it was declined** — `startHTTP`, `createOAuthMiddleware`,
+    `generateProtectedResourceMetadata`, the `WWW-Authenticate` builder and
+    `mapAuthInfoToUser` all exist in `@mastra/mcp@1.15.0`. So this is a decision
+    about cost, not a limitation, and the cost has two parts. Serving Streamable
+    HTTP with per-user identity makes this project an OAuth **resource server**
+    under spec 2025-11-25 — Protected Resource Metadata, token audience
+    validation, and a decision about who issues tokens, when Itinera issues its
+    own JWTs (ADR-0001) which are not OAuth access tokens. And **stage 6 added a
+    second cost the plan could not have known**: `requireApproval` is inert on
+    the MCP path (§4.6.21, §4.6.39), so exposing the real-data server would need
+    the entire HITL gate rebuilt at that boundary, because the one stage 3 built
+    lives in `POST /agent/chat/approval`. What the thesis loses is one sentence,
+    and it is narrow: Streamable HTTP is *consumed* and measured (§4.6.54); what
+    is undemonstrated is this project **serving** it. State the asymmetry that
+    precisely — "consumes, does not serve" — rather than claiming the transport
+    generally.
+
+### 4.7 What phase 4 inherits
+
+The same category as §4.2, for the phase that is now next. A frontend does not
+need to know how the agent works; it needs to know what the wire looks like and
+which of its behaviours are decisions rather than accidents. **Read
+[`docs/04-api-contract.md`](docs/04-api-contract.md) first** — it is the
+canonical catalogue, and `backend/openapi.json` is generated from the running
+application, so a client can be generated from it rather than hand-written.
+
+A complete, authenticated API: **23 paths / 30 operations**, 687 green specs,
+and a Postman collection derived from the OpenAPI document. What a client author
+will otherwise rediscover the hard way:
+
+1. **`POST /agent/chat` is an AI SDK v6 UI message stream**, written to the
+   Express response directly — not JSON, not SSE-of-your-own-design. Use the AI
+   SDK's client to read it. The thread id arrives as the **`X-Thread-Id`
+   header**, set before the body starts.
+2. **A refused turn withholds `X-Thread-Id`** and the thread is withdrawn
+   (§4.6.5). A client must not assume the header is always present, and must not
+   create a conversation entry from a turn that has none.
+3. **A guardrail refusal arrives as text plus a `data-tripwire` part.** The text
+   is injected by `withFixedRefusal`, so a client rendering only text shows a
+   sensible refusal; a client that wants to *style* a decline reads the tripwire
+   part (§4.5.48).
+4. **An approval is two parts for one event** — `tool-approval-request` and
+   `data-tool-call-approval`, the second carrying `toolName` and the full `args`
+   (§4.6.38). Render the args: they are what the user is being asked to approve.
+   A client that ignores both renders an empty assistant message.
+5. **Answering an approval is a second request**, `POST /agent/chat/approval`
+   with `{ threadId, approved, toolCallId? }`, and it streams the continuation
+   back exactly as the opening turn did. **The client never sends a `runId`** —
+   the server finds the suspended run from the JWT, which is what makes
+   approving somebody else's write unexpressible (§4.6.35). There is also
+   `GET /agent/threads/{id}/pending-approval` for a page reloaded mid-approval,
+   and it serves the args out of the snapshot.
+6. **Progress events are `data-agent-step` chunks and are `transient`** — they
+   reach the client and are deliberately never persisted, so a history read
+   replays the conversation without them (§4.5.47). Render them as ephemeral
+   status, not as messages.
+7. **Message history pages backwards: page 0 is the newest page**, while
+   messages inside a page read oldest-first (§4.5.23). This is the only
+   paginated endpoint in the API; the thread list is unpaginated.
+8. **A thread created with a title is never auto-titled**, so a client that
+   sends a title on `POST /agent/threads` opts that conversation out of
+   generated titles permanently (§4.5.25). Titles otherwise appear a second or
+   two after the first message — poll or refetch.
+9. **`emailVerified` is not in the access token** and never goes stale there;
+   read it from `GET /users/me` (§4.2.13). Revoking sessions revokes refresh
+   tokens only, so an access token stays valid for its TTL.
+10. **The error envelope is uniform except in two places**, both documented: the
+    health probes, and a failure *after* a stream has begun — where the status
+    line is already sent and the response simply ends (§4.5.17). A streaming
+    client needs a truncation path that does not expect an error body.
+11. **Every route can answer 429** with `Retry-After`; only the health probes opt
+    out (§4.2.20).
+12. **`PATCH /trips/{id}` takes `title` and `status` only.** The itinerary
+    changes exactly one way — the agent proposes and the user approves — and the
+    DTO is closed, so sending `itinerary` is a 400 rather than an ignored key
+    (§4.6.63). Neither `POST /trips` nor `save_trip` accepts `schemaVersion`.
+
+Two things phase 4 must **not** assume: that the agent can read a map (Mapbox is
+optional configuration, and the prompt tells the truth either way, §4.6.13), and
+that a tool result is trustworthy content — it may carry an `untrustedContent`
+marker, which is a signal to a client too, not only to the model
+([`docs/05-security-model.md`](docs/05-security-model.md)).
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -1570,7 +1675,8 @@ Documents already anticipated — create them when their phase begins, not befor
 |---|---|---|
 | ~~`docs/05-security-model.md`~~ | **Created** — plan 03 stage 6 | Threat model for the agentic surface: three injection vectors, the `userId` trust boundary, approval gating, and the tool-result shield with an explicit statement that it is *not* a boundary. Phase 1's auth security stays in `01`/`03` |
 | `docs/06-frontend-conventions.md` | Phase 4, with the first frontend code | Frontend structure, state, the generated API client |
-| ~~`docs/plans/03-<slug>.md`~~ | **Created** — [`03-mcp-integration.md`](docs/plans/03-mcp-integration.md), active | MCP servers and clients, the approval-gated `update_preferences` tool, the `trips` table, the native-vs-MCP measurement |
+| ~~`docs/plans/03-<slug>.md`~~ | **Created and complete** — [`03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | MCP servers and clients, the approval-gated write path, the `trips` table, the native-vs-MCP measurement, the security demonstration |
+| `docs/plans/04-<slug>.md` | Phase 4, when the frontend begins | The frontend plan. Write it against §4.7, which lists what the wire actually looks like and which behaviours are decisions |
 | ~~`docs/eval/`~~ | **Created** — plan 03 stage 4 | Measured results and their protocols. `README.md` is written; everything else in it is generated by an eval script and carries a "do not hand-edit" header |
 
 Creating a document is not finished until it is **registered**: add it to §2
