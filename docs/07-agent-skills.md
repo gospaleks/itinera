@@ -3,7 +3,7 @@
 > How third-party agent skills are installed, committed, and reconciled with this
 > repository. Read before adding a skill, and before trusting one.
 >
-> Status: living document. Last updated 2026-08-07.
+> Status: living document. Last updated 2026-08-16.
 
 ---
 
@@ -66,6 +66,18 @@ broken skill. What actually decides discovery is on disk:
 | Skill | Version | Source | Covers |
 |---|---|---|---|
 | `mastra` | 2.1.0 | `https://github.com/mastra-ai/skills` | Mastra agents, workflows, tools, memory, storage; API lookup, errors, migrations |
+| `frontend-design` | — | `https://github.com/anthropics/skills` | Visual design direction, typography, avoiding templated defaults. Consulted **before** any styling work in phase 4 |
+| `shadcn` | — | `https://github.com/shadcn-ui/ui` | shadcn/ui components, registries, presets, CLI. Ships with shadcn CLI v4 |
+| `vercel-react-best-practices` | 1.0.0 | `https://github.com/vercel-labs/agent-skills` | React/Next.js performance rules from Vercel Engineering — 40+ rules, waterfalls, bundle size |
+
+The three frontend skills were installed at plan 04 stage 0 (2026-08-16), which
+is the phase that gives them something to apply advice to (§5). `frontend-design`
+and `shadcn` carry no version in their frontmatter; `skills-lock.json` records a
+`computedHash` for each, which is the reproducible statement about *which* bytes.
+
+**The plan's source URL for `shadcn` was wrong and is corrected here**: it listed
+`github.com/shadcn/ui`; the repository is `shadcn-ui/ui`. Plan 04 already caught
+this as `[API DRIFT]`, and the installed skill confirms it.
 
 ### 3.1 How the Mastra skill finds the truth
 
@@ -89,16 +101,26 @@ Each row is a place a session would go wrong by following the skill literally.
 | `mastra` | `ls node_modules/@mastra/` — all paths are relative to the repository root | **There is no root `node_modules` and no root `package.json`.** Backend and frontend are independent projects (`01-architecture.md` §2). Prefix every path with `backend/`, e.g. `backend/node_modules/@mastra/core/dist/docs/`. Following it literally finds nothing, concludes the packages are not installed, and falls through to remote docs — the exact version drift the skill exists to prevent |
 | `mastra` | "Mastra requires ES2022 modules. CommonJS will fail." | False for this backend, which is CommonJS — no `"type": "module"`, `module: nodenext` resolving as CJS — and Mastra works. The evidence is the running application and a green suite. The claim is aimed at `create-mastra` scaffolds. Do not "fix" `tsconfig.json` on its authority; the only real friction was Jest, solved in `backend/jest.esm-interop.js` |
 | `mastra` | `npm run dev`, then Mastra Studio on `http://localhost:4111` | Neither exists here. The script is `npm run start:dev`, and this project deliberately never mounts Mastra's own server — `adr/0002-first-party-agent-http-surface.md` |
+| `shadcn` | Injects `` !`npx shadcn@latest info --json` `` into its own context as "Current Project Context", and every later instruction ("use the actual alias", "reference `isRSC`", "never assume `lucide-react`") reads from it | **That command must run inside `frontend/`.** From the repository root it answers `"config": null, "preset": null, "components": []` — verified 2026-08-16 — because `components.json` is in `frontend/`. A session that loads the skill from the root therefore gets an *empty* project context and no error, and will not know the base is Base UI, the icon library is HugeIcons, or which components exist. **The same root-path trap as the `mastra` row above**, and worth stating twice because the two skills fail identically and for the same structural reason: this repository has no root project |
+| `shadcn` | `cli.md`'s `init` flag table is the full reference | It is not — the table omits flags the installed CLI has, including `--pointer`, which plan 04's pinned scaffold command uses. `npx shadcn@latest init --help` against the installed CLI (4.18.0) is the authority; the skill's table is a summary |
+| `vercel-react-best-practices` | Rules are written for React **and Next.js**, and a large share concern Server Components, `app/` routing, `next/dynamic`, and server-side data fetching | This frontend is a **Vite SPA in React Router data mode** — no SSR, no RSC (`components.json` records `"rsc": false`). Take the client-side rules (bundle size, waterfalls, memoisation, list keys, context splitting) and ignore the Next-specific ones rather than inventing an equivalent |
 
 ## 5. Planned, not yet installed
 
 Added when their phase begins, not before — the same discipline `CLAUDE.md` §5.2
-applies to documents. `frontend/` is still empty, so these would supply generic
-advice with nothing to apply it to.
+applies to documents.
 
-| Skill | Command | Add when |
-|---|---|---|
-| `frontend-design` | `npx skills add https://github.com/anthropics/skills --skill frontend-design` | Phase 4, with the first frontend code |
-| `shadcn` | `npx skills add https://github.com/shadcn/ui --skill shadcn` | Phase 4, once shadcn/ui is actually in use |
+*Nothing is currently pending.* Phase 4's three skills were installed at stage 0
+and moved to §3; `frontend/` is now scaffolded, so they have code to apply advice
+to. Any skill added later gets the §2 normalisation and, on first disagreement, a
+row in §4.
 
-Each gets the §2 normalisation and, on first disagreement, a row in §4.
+### 5.1 One trap in the installer itself
+
+`npx skills add` writes relative to the **current working directory** and does
+not look for a repository root. Run from `backend/`, it creates
+`backend/.agents/`, `backend/.claude/` and a second `backend/skills-lock.json`
+that contains only the skills installed in that run — silently, with a success
+message. This happened at stage 0 and was undone. Check `Get-Location` before
+installing, and confirm afterwards that the repository root's `skills-lock.json`
+still lists **every** skill, not just the new ones.

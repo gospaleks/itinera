@@ -28,7 +28,7 @@
 | Rate limiting | `@nestjs/throttler` | Custom middleware | First-party, per-route configuration |
 | Agent framework | Mastra 1.x, mounted by first-party controllers | Bare AI SDK, LangGraph.js | Ships an MCP client *and* server, approval primitives, memory, tracing. The first-party NestJS adapter was evaluated and rejected — `docs/adr/0002` |
 | MCP | Spec **2025-11-25**, `@modelcontextprotocol/sdk` **^1.x** | Spec 2026-07-28, SDK v2 | v2 SDK is prerelease; Mastra and Mapbox do not negotiate the new revision yet |
-| Frontend | Vite + React 19 + Tailwind v4 + shadcn/ui + AI Elements | Next.js | The backend is NestJS; Next.js would add a second server for nothing. Scaffolding command in §6 — **not run yet** |
+| Frontend | Vite 8 + React 19 + Tailwind v4 + shadcn/ui (**Base UI** generation) | Next.js | The backend is NestJS; Next.js would add a second server for nothing. Scaffolded at plan 04 stage 0 — dependencies in §7 |
 | Orchestration | Docker Compose | Kubernetes, cloud | Local, reproducible, sufficient for a defence |
 
 ---
@@ -669,21 +669,115 @@ is to document what remains rather than to game the scanner:
 
 ---
 
-## 6. Frontend scaffolding — phase 4, not run yet
+## 6. Frontend scaffolding — run at plan 04 stage 0 (2026-08-16)
 
-`frontend/` is deliberately empty until phase 4 (`CLAUDE.md` §4). When it begins,
-the stack in §1 is created with:
+`frontend/` was empty until phase 4 (`CLAUDE.md` §4). The stack in §1 was created
+with the pinned command, from the repository root:
 
 ```bash
-npx shadcn@latest init --preset b1Z6BvbGa --template vite --pointer
+npx shadcn@latest init --name frontend --template vite --preset b1Z6BvbGa --pointer
 ```
 
 Recorded verbatim because the preset id is opaque: it identifies a specific
 shadcn configuration the repository owner chose, and nothing in this repository
 would let it be reconstructed. "Initialise shadcn with our preset" is not a
-recoverable instruction.
+recoverable instruction. `--name frontend` is the one addition to plan 04's
+command — the plan's form assumes the shell is already inside the target
+directory, and `init` needs `--name` to create the project rather than adopt an
+existing one. **Do not re-run it over the populated tree.**
 
-The two frontend agent skills that pair with this — `frontend-design` and
-`shadcn` — are listed in [`07-agent-skills.md`](07-agent-skills.md) §5, and are
-installed in the same phase for the same reason: generic advice is worth nothing
-until there is code to apply it to.
+What the preset resolves to, decoded with `npx shadcn@latest preset decode b1Z6BvbGa`
+and confirmed against the generated `components.json`:
+
+| Field | Value |
+|---|---|
+| style | `vega` (`components.json` records `base-vega`) |
+| base | **`base` — Base UI (`@base-ui/react`)**, not Radix |
+| baseColor / theme / chartColor | `zinc` / `blue` / `blue` |
+| iconLibrary | **`hugeicons`** |
+| font / fontHeading | `inter` / inherit |
+| radius | `large` |
+| menuAccent / menuColor | `subtle` / `default` |
+
+The `base` field is the consequential one and the preset code does **not** encode
+it — it came from the CLI's default. It decides component APIs (`render` instead
+of Radix's `asChild`) and which toast implementation applies; see
+[`06-frontend-conventions.md`](06-frontend-conventions.md) §2.1.
+
+The three frontend agent skills — `frontend-design`, `shadcn` and
+`vercel-react-best-practices` — were installed in the same stage and are recorded
+in [`07-agent-skills.md`](07-agent-skills.md) §3, with the places they mislead in
+its §4.
+
+---
+
+## 7. Frontend dependencies (installed 2026-08-16)
+
+`frontend/` is an independent npm project; nothing here is shared with
+`backend/`. Versions are as resolved at install, recorded so drift is visible.
+
+### 7.1 From the scaffold
+
+`react` / `react-dom` 19.2.6, `vite` 8, `typescript` 6, `tailwindcss` 4 with
+`@tailwindcss/vite`, `@base-ui/react` 1.7, `@hugeicons/react` +
+`@hugeicons/core-free-icons`, `@fontsource-variable/inter`, `tw-animate-css`,
+`class-variance-authority`, `clsx`, `tailwind-merge`, plus ESLint 10, Prettier 3
+with `prettier-plugin-tailwindcss`, and `@vitejs/plugin-react`.
+
+`shadcn` itself is a **runtime** dependency in the scaffold's `package.json`,
+which looks wrong and is not: `src/index.css` does `@import "shadcn/tailwind.css"`,
+so the package must resolve at build time. No JavaScript from it is bundled.
+
+### 7.2 Added at stage 0
+
+| Dependency | Version | Rationale (hard rule 1) |
+|---|---|---|
+| `ai` | 6.0.256 | `DefaultChatTransport`, UI-message-stream types, `readUIMessageStream`. **Must stay on the v6 line** — §7.3 |
+| `@ai-sdk/react` | 3.0.259 | `useChat` against the backend's AI SDK v6 stream. **Must stay on the v3 line** — §7.3 |
+| `@tanstack/react-query` | 5.101.4 | Every non-chat fetch, cache and mutation. There is no React Query v6 |
+| `@tanstack/react-query-devtools` | 5.101.4 | dev only |
+| `axios` | 1.19.0 | HTTP client; chosen for interceptors, which is what makes the single-flight refresh one place instead of every call site |
+| `react-router` | 8.3.0 | Routing in data mode. **The package is `react-router`, not `react-router-dom`** — v7 consolidated them and v8 removed the old name entirely |
+| `react-hook-form` | 7.85.0 | Form state, consumed only through the `FormBase` layer (plan 04 D8) |
+| `@hookform/resolvers` | 5.9.0 | `zodResolver`; supports Zod 4 |
+| `zod` | 4.4.3 | Boundary validation, and **exactly** the backend's version — §7.4 |
+
+Deferred with their consumers, deliberately, because hard rule 1 wants a
+consumer rather than an anticipated one: `react-map-gl` + `mapbox-gl` (stage 5,
+the trip map) and `vitest` + `@testing-library/react` (stage 6, the smoke suite).
+
+**`sonner` was installed and removed in the same stage.** Plan 04's dependency
+table lists it as "shadcn's recommended toast", which is true for Radix and React
+Aria projects and false for this one: the scaffold's base is Base UI, and the
+shadcn registry's `toast` component wraps `@base-ui/react/toast` and exports
+`Toaster`, `toast` and `useToastManager` with no third-party dependency. Adding
+`sonner` would have shipped a second toast system alongside a primitive the
+project already has.
+
+### 7.3 The AI SDK pair rule
+
+`ai` and `@ai-sdk/react` version together, and the npm `latest` tag points at the
+**wrong** pair for this backend. Verified against the live registry 2026-08-16:
+
+| Package | `latest` | `ai-v6` dist-tag | Installed |
+|---|---|---|---|
+| `ai` | 7.0.66 | 6.0.256 | **6.0.256** |
+| `@ai-sdk/react` | 4.0.69 | 3.0.259 | **3.0.259** |
+
+The backend runs `ai@6.0.244`. A plain `npm install ai @ai-sdk/react` adopts the
+v7/v4 pair, which compiles and then disagrees with the server's stream format at
+runtime — the same class of trap as hard rule 5's `@mastra/mcp@1.16.0`, where one
+ordinary install command crosses a protocol line with no compile error. Always
+install as `ai@6` and `@ai-sdk/react@3`.
+
+### 7.4 Zod resolves to v3 unless you ask for v4
+
+`npm install zod` alongside `ai@6` produced **3.25.76**, not the `latest` 4.4.3.
+The `@ai-sdk/*` packages declare `peer zod@"^3.25.76 || ^4.1.8"`, and npm picks
+the lowest version satisfying every constraint rather than the newest. Nothing
+fails — Zod 3 is a working library, and the mismatch with the backend's Zod 4
+would only surface as schema-API differences much later.
+
+Requesting `zod@^4` explicitly fixed it. The frontend now runs **4.4.3, the same
+version as the backend**, which is what makes "one schema idea on both sides of
+the wire" (plan 04 D5) literally true rather than approximately true.

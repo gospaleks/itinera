@@ -39,7 +39,9 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
 | [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Complete.** Read it for how the agent was built and why — Mastra runtime, streaming chat, memory threads, native tools, scope guardrail, tracing. Every stage records its departures from the written plan, and several correct it. |
 | [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | **Complete.** Read it before touching anything MCP. Its §5 records which API facts were verified against installed packages and which turned out to be drift; every stage records its departures, and several correct the plan rather than the code. Stage 7 is closed as further work with a cost assessment. |
+| [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md) | **Active.** Read it before any frontend work. Stack decisions with rationale (D1–D8), the verified wire contract, the Design blueprint, and the stage plan. Its §5 pins were written before installing — read stage 0's departure block for which of them turned out to be wrong. |
 | [`docs/05-security-model.md`](docs/05-security-model.md) | Before touching anything an untrusted party can reach — a tool result, a tool description, an MCP server definition. The threat model for the agentic surface, what actually stops each attack, and the one mitigation that is deliberately *not* a boundary. |
+| [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) | Before writing any frontend code. Folder and naming law, the `import.meta.env` boundary, the Base UI generation, the dev proxy, and the table of where plan 04 is already known to be wrong. |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Before adding an agent skill, and before trusting one. How they are installed and committed, and the table of where their generic advice is wrong for this repository. |
 | [`docs/eval/README.md`](docs/eval/README.md) | Before citing any measured number, and before changing a measurement script. What has been measured, at which boundary, and what the figures do **not** support. The tables beside it are generated — never hand-edit them. |
 
@@ -53,10 +55,19 @@ literally finds nothing and falls back to remote documentation for whatever
 version shipped this week. The rest of its caveats are in
 [`docs/07-agent-skills.md`](docs/07-agent-skills.md) §4.
 
+**The `shadcn` skill is installed too**, and it needs the same correction as
+`mastra` in every session, for the identical structural reason: it injects
+`` !`npx shadcn@latest info --json` `` as its "Current Project Context", and that
+command must run **inside `frontend/`**. From the repository root it answers
+`"config": null` with no error, and every later instruction that reads the
+project context — the import alias, the icon library, the primitive base, the
+installed component list — then reads nothing. The rest of its caveats, and those
+of `frontend-design` and `vercel-react-best-practices`, are in
+[`docs/07-agent-skills.md`](docs/07-agent-skills.md) §4.
+
 Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named in
-section 4 below. **No plan is active** — 01, 02 and 03 are all complete. Phase 4
-is next and its plan is not written yet; write `docs/plans/04-<slug>.md` when
-that phase begins, not before (§5.2).
+section 4 below. **[`docs/plans/04-frontend.md`](docs/plans/04-frontend.md) is
+active** — 01, 02 and 03 are complete.
 
 ---
 
@@ -107,11 +118,14 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > a session that trusts a stale checklist will redo or skip work. Tick a box in
 > the same commit that earns it.
 
-- **Phase:** 3 of 6 — *MCP integration* — is **COMPLETE**, on
+- **Phase:** 4 of 6 — *Frontend* — is **IN PROGRESS**, on
+  [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md). **Stage 0 is
+  complete**: `frontend/` is scaffolded and runnable, three agent skills are
+  installed and registered, and [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md)
+  exists. Stages 1–6 are not started. Progress and the facts stage 0 settled are
+  in §4.8.
+- **Phase 3 of 6** — *MCP integration* — is **COMPLETE**, on
   [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
-  **Phase 4 (frontend) is next and has no plan yet** — write
-  `docs/plans/04-<slug>.md` when it begins, not before (§5.2). The frontend
-  directory is still empty and must not be scaffolded ahead of that plan.
   Stages 0 through 5 are complete: the agent consumes an external MCP
   server (Mapbox, over stdio), this project exposes one of its own
   (`travel-profile`, all three primitives, Inspector-proven), both write tools
@@ -139,7 +153,7 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 - **Completed plan:** [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md),
   all nine stages
 - **Completed plan:** [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md),
-  all eight stages. **No plan is active.** The facts each stage settled are in
+  all eight stages. The facts each stage settled are in
   §4.5 below. Stage 1 departed from the written plan — see
   [`docs/adr/0002`](docs/adr/0002-first-party-agent-http-surface.md) — and
   stages 2, 3, 4, 5 and 6 each recorded their own departures in the plan itself.
@@ -157,10 +171,15 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   of the others, and almost always because an installed package disagreed with
   the documentation it was written from — read the departure blocks before
   trusting §5.
-- **Focus:** backend, and it is now feature-complete for phases 1–3. The frontend
-  directory is still empty and must **not** be scaffolded before
-  `docs/plans/04-<slug>.md` exists; §4.7 is what that plan should be written
-  against.
+- **Active plan:** [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md),
+  stage 0 of 6 complete. Its §5 pin table and several of its stage-0 tasks were
+  written before anything was installed, and four of them turned out to be wrong
+  — the toast library, the Zod resolution, the AI SDK tags, and the stated reason
+  for the dev proxy. All four are recorded in §4.8 and in
+  [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) §7.
+- **Focus:** frontend. The backend is feature-complete for phases 1–3 and phase 4
+  adds **no backend endpoint** — the frontend consumes the existing 30 operations
+  only. §4.7 is the wire contract it is written against.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -1640,6 +1659,92 @@ that a tool result is trustworthy content — it may carry an `untrustedContent`
 marker, which is a signal to a client too, not only to the model
 ([`docs/05-security-model.md`](docs/05-security-model.md)).
 
+### 4.8 Plan 04 progress
+
+| Stage | Scope | State |
+|---|---|---|
+| 0 | Cleanup, scaffold & baseline | **complete** |
+| 1 | API foundation (token holder, axios, single-flight refresh, query client) | not started |
+| 2 | Auth feature, D8 form layer & app shell | not started |
+| 3 | Chat core (transport, streaming, threads, history) | not started |
+| 4 | HITL approval | not started |
+| 5 | Trips & profile | not started |
+| 6 | Polish, hardening & docs | not started |
+
+Facts stage 0 settled — same "not re-derivable from one file" category as §4.2:
+
+1. **The scaffold's primitive base is Base UI, not Radix, and the preset does not
+   encode it.** `components.json` records `"style": "base-vega"` and
+   `npx shadcn@latest info` reports `"base": "base"`; the dependency is
+   `@base-ui/react`. Preset codes carry style, colours, icons, font and radius —
+   `base` came from the CLI's default. It changes component APIs: custom triggers
+   use the **`render` prop**, not `asChild`. Most shadcn examples found by
+   searching are the Radix generation and will not compile here.
+2. **`sonner` is wrong for this project and was removed the day it was
+   installed.** Plan 04's dependency table calls it "shadcn's recommended toast",
+   which holds for Radix and React Aria projects; the shadcn skill's own rule is
+   that **Base UI projects use the registry `toast` component**, which wraps
+   `@base-ui/react/toast` and exports `Toaster`, `toast` and `useToastManager`
+   with no third-party dependency. Verified against the live registry item.
+3. **`npm install zod` gives Zod 3, not Zod 4.** Alongside `ai@6` it resolves to
+   **3.25.76**, because the `@ai-sdk/*` packages declare
+   `peer zod@"^3.25.76 || ^4.1.8"` and npm picks the lowest satisfying version.
+   Nothing fails — Zod 3 works, and the divergence from the backend would surface
+   much later as schema-API differences. `zod@^4` must be requested explicitly;
+   the frontend is now on **4.4.3, byte-identical to the backend's pin**.
+4. **The AI SDK `latest` tag is the wrong pair for this backend, and it is one
+   install command wide** — the same shape as hard rule 5. `ai@latest` is
+   **7.0.66** and `@ai-sdk/react@latest` is **4.0.69**; those version *with each
+   other* and not with the backend's `ai@6.0.244`. The v6 line lives behind the
+   `ai-v6` dist-tag. Installed as `ai@6` (6.0.256) and `@ai-sdk/react@3`
+   (3.0.259). Always name the major.
+5. **The dev proxy is necessary, but not for the reason plan 04 gives.** The plan
+   says it keeps the refresh cookie same-origin; that cookie is
+   `sameSite: 'strict'`, and a *site* is a registrable domain with the port
+   excluded, so `localhost:5173` and `localhost:3000` are the same site and the
+   cookie travels either way — and `CORS_ORIGINS` already lists the Vite origin.
+   The real reason is **`X-Thread-Id`**: under CORS a script may read only the
+   seven safelisted response headers unless the server sends
+   `Access-Control-Expose-Headers`, and `main.ts`'s `enableCors()` sets no
+   `exposedHeaders`. Verified by request — the backend answers a cross-origin
+   call with `Access-Control-Allow-Origin` and `-Allow-Credentials` and **no**
+   expose header — so cross-origin `res.headers.get('X-Thread-Id')` is `null`
+   silently, and §4.7.1 breaks looking like an application bug. **This is a
+   constraint on deployment**, which phase 4 defers: serve one origin, or add
+   `exposedHeaders: ['X-Thread-Id']` to the backend.
+6. **The scaffold ships a lint error against its own generated component.**
+   `react-refresh/only-export-components` fails `ui/button.tsx`, because every
+   shadcn component exports its `cva` variants beside the component. The rule is
+   disabled for `src/components/ui/**` alone — that directory is registry-owned
+   and rewritten by the CLI, so a lint error there is not ours to fix in the file.
+7. **`npx skills add` writes relative to the current working directory** and does
+   not search for a repository root. Run from `backend/` it silently creates
+   `backend/.agents/`, `backend/.claude/` and a second `skills-lock.json`
+   containing only that run's skills. This happened here and was undone. After
+   any install, confirm the root `skills-lock.json` still lists *every* skill.
+8. **The `shadcn` skill has the same root-path trap as `mastra`.** It injects
+   `npx shadcn@latest info --json` as its project context; from the repository
+   root that answers `"config": null, "components": []` with no error, so the
+   skill's alias, icon-library and base guidance all read from nothing. Run it
+   inside `frontend/`.
+9. **`openapi.json` was confirmed current**, not assumed: `npm run db:migrate`
+   then `npm run openapi:export` produced **no diff**. Still 23 paths / 30
+   operations, matching §4.6.78.
+10. **Two directories from plan 04's folder tree were deliberately not created.**
+    `components/ai-elements/` waits for stage 3 to decide between Vercel AI
+    Elements and shadcn's own chat primitives (`MessageScroller`, `Message`,
+    `Bubble`, `Marker`, `Attachment`) — the skill's critical rules mandate the
+    latter for chat UI in a shadcn project, which the plan was written before.
+    `stores/` waits for D3 to be reversed, which nothing yet suggests.
+11. **The wordmark has exactly one home**, `src/components/common/Brand.tsx`.
+    There is no logo asset; every place a mark belongs renders `<Brand />` so
+    that adding one later is a single-file edit. A second inline "Itinera" in the
+    tree is a convention violation.
+12. **`src/env.ts` is the only reader of `import.meta.env`**, mirroring the
+    backend's `process.env` boundary (§4.2.4) for the same reason. Unlike the
+    backend it is **not** yet enforced by a spec — the smoke suite arrives at
+    stage 6, and this is a candidate for it.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -1674,9 +1779,10 @@ Documents already anticipated — create them when their phase begins, not befor
 | Document | Create when | Contents |
 |---|---|---|
 | ~~`docs/05-security-model.md`~~ | **Created** — plan 03 stage 6 | Threat model for the agentic surface: three injection vectors, the `userId` trust boundary, approval gating, and the tool-result shield with an explicit statement that it is *not* a boundary. Phase 1's auth security stays in `01`/`03` |
-| `docs/06-frontend-conventions.md` | Phase 4, with the first frontend code | Frontend structure, state, the generated API client |
+| ~~`docs/06-frontend-conventions.md`~~ | **Created** — plan 04 stage 0 | Frontend folder and naming law, the `import.meta.env` boundary, the Base UI generation, the dev proxy, and where plan 04 is already known to be wrong. Sections for the data layer, the form law and the layout law are stubbed and filled by the stage that settles each |
 | ~~`docs/plans/03-<slug>.md`~~ | **Created and complete** — [`03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | MCP servers and clients, the approval-gated write path, the `trips` table, the native-vs-MCP measurement, the security demonstration |
-| `docs/plans/04-<slug>.md` | Phase 4, when the frontend begins | The frontend plan. Write it against §4.7, which lists what the wire actually looks like and which behaviours are decisions |
+| ~~`docs/plans/04-<slug>.md`~~ | **Created and active** — [`04-frontend.md`](docs/plans/04-frontend.md) | The frontend plan, written against §4.7 |
+| `docs/plans/05-<slug>.md` | Phase 5, when it begins | Not before (§5.2) |
 | ~~`docs/eval/`~~ | **Created** — plan 03 stage 4 | Measured results and their protocols. `README.md` is written; everything else in it is generated by an eval script and carries a "do not hand-edit" header |
 
 Creating a document is not finished until it is **registered**: add it to §2
@@ -1809,7 +1915,31 @@ npm run openapi:export            # write openapi.json
 npm run postman:export            # regenerate postman/ from openapi.json
 ```
 
-Agent skills (from the repository root, not `backend/`):
+Frontend (run from `frontend/`, which is an independent npm project — there is no
+root `package.json` and nothing is shared with `backend/`):
+
+```bash
+npm run dev                       # Vite dev server, http://localhost:5173
+                                  # proxies /api/v1 to :3000 — see §4.8.5 for why
+                                  # that is load-bearing rather than convenient
+npm run build                     # tsc -b && vite build
+npm run preview                   # serve the production build
+npm run typecheck                 # tsc --noEmit
+npm run lint                      # eslint .
+npm run format                    # prettier --write
+
+# shadcn components are added by the CLI, which owns src/components/ui/.
+# Run it INSIDE frontend/ — from the repository root it finds no components.json
+# and reports an empty project with no error (§4.8.8).
+npx shadcn@latest add <component>
+npx shadcn@latest info            # the project context the shadcn skill reads
+```
+
+`frontend/.env` is copied from `frontend/.env.example`; both are separate from
+the backend's. Only `VITE_`-prefixed variables reach the browser, every one of
+them is public, and `src/env.ts` is the only module allowed to read them.
+
+Agent skills (from the repository root, not `backend/` — see §4.8.7):
 
 ```bash
 # restore the installer's copy under .agents/ — the committed skill lives in
@@ -1842,7 +1972,10 @@ itinera/
 ├─ CLAUDE.md              # this file
 ├─ README.md
 ├─ .claude/skills/        # agent skills, committed — see docs/07-agent-skills.md
-│  └─ mastra/             #   .agents/ holds the installer's copy and is ignored
+│  ├─ mastra/             #   .agents/ holds the installer's copy and is ignored
+│  ├─ frontend-design/    #   consult BEFORE any styling work (phase 4)
+│  ├─ shadcn/             #   run its CLI inside frontend/, never the repo root
+│  └─ vercel-react-best-practices/  # mostly Next-oriented; take the client rules
 ├─ .vscode/settings.json  # points ESLint and TypeScript at backend/ — see the file
 ├─ docker-compose.yml     # PostgreSQL + PostGIS + pgvector, Mailpit
 ├─ infra/db/              # database image and init scripts (creates itinera_test)
@@ -1853,6 +1986,7 @@ itinera/
 │  ├─ 03-backend-conventions.md
 │  ├─ 04-api-contract.md
 │  ├─ 05-security-model.md   # threat model for the agentic surface — see §2
+│  ├─ 06-frontend-conventions.md  # frontend folder/naming law, env boundary — §2
 │  ├─ 07-agent-skills.md  # installing/committing skills; where they mislead
 │  ├─ adr/                # architecture decision records — see adr/README.md
 │  │  ├─ 0001-no-database-lookup-when-verifying-an-access-token.md
@@ -1867,7 +2001,8 @@ itinera/
 │  └─ plans/
 │     ├─ 01-bootstrap-and-auth.md
 │     ├─ 02-agent-core.md
-│     └─ 03-mcp-integration.md   # active
+│     ├─ 03-mcp-integration.md
+│     └─ 04-frontend.md          # active
 ├─ backend/               # NestJS 11 API — see docs/01-architecture.md §3
 │  ├─ src/                #   config, common, database, agent, modules, scripts
 │  │  ├─ agent/           #     Mastra instance, identity contract, /api/v1/agent
@@ -1886,5 +2021,15 @@ itinera/
 │  ├─ .env.example        #   mirrors src/config/env.schema.ts
 │  ├─ README.md           #   setup, scripts, variables, the auth flows
 │  └─ openapi.json        #   generated, committed
-└─ frontend/              # empty until phase 4 — do not scaffold
+└─ frontend/              # Vite 8 + React 19 SPA — see docs/06-frontend-conventions.md
+   ├─ src/
+   │  ├─ app/             #   providers.tsx, router.tsx (stages 1–2)
+   │  ├─ features/        #   auth/, chat/, threads/, trips/, profile/
+   │  ├─ components/      #   ui/ (CLI-owned), forms/, common/, theme/
+   │  ├─ lib/             #   axios, queryClient, authToken, errors, utils
+   │  ├─ test/            #   smoke tests (stage 6)
+   │  └─ env.ts           #   the ONLY reader of import.meta.env
+   ├─ components.json     #   shadcn config: style base-vega, base "base", hugeicons
+   ├─ vite.config.ts      #   @ alias + the /api/v1 dev proxy — read its comment
+   └─ .env.example        #   mirrors src/env.ts; every VITE_ value is public
 ```

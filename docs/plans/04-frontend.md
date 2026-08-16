@@ -6,7 +6,10 @@ This plan defines how the Itinera frontend (`frontend/`, currently empty) is sca
 
 ## Status & prerequisites
 
-- **Status:** Not started. `frontend/` is empty and must be scaffolded per Stage 0.
+- **Status:** **Stage 0 complete (2026-08-16); stages 1–6 not started.** `frontend/`
+  is scaffolded, runnable and wired to the backend through the dev proxy. Read
+  Stage 0's *Departures* block before trusting the pin table in §5 — four of its
+  entries were wrong, including one dependency that must not be installed.
 - **Phases 1–3:** COMPLETE. NestJS 11 / Express 5 / Node 24 backend; Mastra 1.x runtime (`@mastra/core@1.57.0`, `ai@6.0.244`, AI SDK v6 contract); 23 paths / 30 operations under `/api/v1`, documented in `openapi.json` and `docs/04-api-contract.md`; 687 backend specs.
 - **Prerequisites for Stage 0:** backend runnable locally on `:3000`; `openapi.json` current; Node ≥ 22.22 (React Router v8's stated floor of Node.js ≥ 22.22.0 and React ≥ 19.2.7; Vite 7+ is required only for framework mode, which we do not use) — the repo's Node 24 satisfies this; the Mapbox token available for `.env`.
 - **Independence:** `backend/` and `frontend/` are independent projects; there is no root `package.json`. All commands in this plan run inside `frontend/`.
@@ -63,6 +66,13 @@ Each decision carries a one-paragraph thesis-defence rationale.
 **Two adaptation notes, recorded so they are not rediscovered:** (a) the ported components use **Lucide** icons (`EyeIcon`, `CalendarIcon`, …) while this project's scaffold preset ships **HugeIcons** — swap icons during the port (or incrementally; it is a cosmetic seam, not a structural one); (b) the components target the **current shadcn registry generation** — the `Field` family, `InputGroup`, and Base-UI-style `render` props — **[verify at install]** that the `b1Z6BvbGa` preset scaffold produces that same generation (`npx shadcn@latest add field input-group select checkbox input`), and adjust imports if the generated primitives differ.
 
 ## Key API facts verified (current as of August 2026)
+
+> **Stage 0 has now installed these. Read its *Departures* block first.** The
+> table below is research done before installing; four entries proved wrong —
+> `sonner` (wrong primitive base), `zod` (resolves to v3 unless asked for v4), the
+> AI SDK tags (both halves of the pair now default to the v7 line), and the stated
+> reason for the dev proxy. The as-installed versions are in
+> [`02-tech-stack.md`](../02-tech-stack.md) §7, which is the authority.
 
 **Package pins** (`[verify at install]` where the exact patch cannot be confirmed without installing):
 
@@ -128,10 +138,102 @@ Each decision carries a one-paragraph thesis-defence rationale.
 **Settles for later stages:** the folder law, the alias, the proxy, and the theming tokens every subsequent component relies on.
 
 **Definition of Done:**
-- [ ] `npm run dev` serves a themed blank shell; light/dark toggle flips `.dark` on `<html>`.
-- [ ] Three skills installed and registered in `docs/07-agent-skills.md §5`.
-- [ ] Dev proxy forwards `/api/v1/*` to `:3000` with cookies intact.
-- [ ] Plan 04 registered in `CLAUDE.md §4`; `openapi.json` confirmed current.
+- [x] `npm run dev` serves a themed blank shell; light/dark toggle flips `.dark` on `<html>`.
+- [x] Three skills installed and registered in `docs/07-agent-skills.md` **§3** (the task said §5, which is the *planned* list — installing them is what moves them out of it).
+- [x] Dev proxy forwards `/api/v1/*` to `:3000` with cookies intact.
+- [x] Plan 04 registered in `CLAUDE.md §4`; `openapi.json` confirmed current.
+
+**Verified, 2026-08-16.** `npm run typecheck`, `npm run lint` and `npm run build`
+all pass. `curl http://localhost:5173/api/v1/health/live` answers **200** through
+the proxy, and Vite transforms `/src/main.tsx` with every import resolving, so the
+module graph is sound at runtime and not merely at compile time. `openapi.json`
+was re-exported against the running backend after `npm run db:migrate` and
+produced **no diff** — still 23 paths / 30 operations.
+
+*One honest gap:* the theme toggle is verified by build and by reading
+`ThemeProvider`'s `root.classList.add(resolvedTheme)` path, not by a click in a
+browser — there is no browser automation in this repository and adding one for a
+single assertion was not worth a dependency. The provider is the scaffold's own.
+
+**Departures from this plan, and corrections to it.** Stage 0 is the stage that
+turns §5's pin table from research into fact, and four of its entries were wrong.
+Each is recorded in `CLAUDE.md` §4.8 and in
+[`06-frontend-conventions.md`](../06-frontend-conventions.md) §7.
+
+1. **`sonner` is wrong for this scaffold and is not installed.** The dependency
+   table calls it "shadcn's recommended toast". That holds for Radix and React
+   Aria projects; this preset resolves to the **Base UI** generation
+   (`components.json` → `"style": "base-vega"`, `"base": "base"`,
+   `@base-ui/react`), and the shadcn skill's own rule is that Base UI projects use
+   the registry **`toast`** component — which wraps `@base-ui/react/toast` and
+   exports `Toaster`, `toast`, `useToastManager` with no third-party package.
+   Verified against the live registry item. `sonner` was installed and removed the
+   same day. **Strike the `sonner` row from the dependency table.**
+2. **`zod` must be requested as `zod@^4` explicitly.** `npm install zod` alongside
+   `ai@6` resolved to **3.25.76**: the `@ai-sdk/*` packages declare
+   `peer zod@"^3.25.76 || ^4.1.8"` and npm takes the lowest satisfying version.
+   Nothing errors, which is what makes it dangerous. Now **4.4.3**, identical to
+   the backend.
+3. **The AI SDK pins moved and the `latest` trap is worse than §5 states.** §5
+   warns that `@ai-sdk/react@latest` is 4.0.58; it is now **4.0.69**, and
+   `ai@latest` is **7.0.66** — so *both* halves of the pair now default wrong,
+   not just one. The v6 line is behind the `ai-v6` dist-tag: installed `ai@6`
+   (**6.0.256**) and `@ai-sdk/react@3` (**3.0.259**). Two other pins drifted
+   upward harmlessly: `react-hook-form` 7.85.0 (plan said 7.66.1),
+   `@hookform/resolvers` 5.9.0 (plan said 5.2.2), `react-router` 8.3.0 (plan said
+   8.2.0), `axios` 1.19.0.
+4. **The dev proxy's stated rationale is wrong, though the proxy is right.** The
+   plan says it keeps the refresh cookie same-origin. That cookie is
+   `sameSite: 'strict'`, and a *site* excludes the port, so `localhost:5173` and
+   `localhost:3000` are the same site and it travels either way; `CORS_ORIGINS`
+   already lists the Vite origin. The **real** reason is `X-Thread-Id`: the
+   backend's `enableCors()` sets no `exposedHeaders`, verified by request, so
+   cross-origin `res.headers.get('X-Thread-Id')` would be `null` silently and
+   Stage 3's whole thread-capture contract would break looking like a bug. This
+   also becomes a deployment constraint — one origin, or add the expose header.
+5. **The scaffold command needs `--name frontend`.** §5's form assumes the shell
+   is already inside the target directory; `init` creates a project only when
+   `--name` is given. `--pointer` *does* exist on CLI 4.18.0 despite being absent
+   from the shadcn skill's `cli.md` flag table.
+6. **`components/ai-elements/` and `stores/` were not created.** The first because
+   shadcn now ships its own chat primitives and Stage 3 must choose (see the
+   research note below); the second because D3 rules a store out and an empty
+   directory would imply otherwise.
+7. **The scaffold ships one lint error against its own component.**
+   `react-refresh/only-export-components` fails `ui/button.tsx`, and will fail
+   every shadcn component, because they all export their `cva` variants. The rule
+   is disabled for `src/components/ui/**` alone.
+
+**Research carried into later stages** (raised by the repository owner during
+stage 0; recorded here rather than acted on, because neither belongs to stage 0):
+
+- **`@shadcn/helpers/ai-sdk`** (`createChat()`, `user()`, `assistant()`,
+  `writer.tool()`, `transport()` with `delayMs`/`fallback`, and a
+  `needsApproval: true` option) is a **scripted transport for building chat UI
+  without a model**, not a production transport — it does not replace
+  `DefaultChatTransport` against `/api/v1/agent/chat`. That makes it valuable
+  rather than irrelevant: the chat model's free tier is **5 requests a minute and
+  20 a day** (`CLAUDE.md` §4.6.50), and Stages 3–4 need to iterate on streaming
+  parts, tool cards and the approval card many times over. Building that UI
+  against a scripted stream and switching to the real transport at the end is the
+  obvious move. **Stage 3 must verify** the reading above against the installed
+  package before depending on it, and must confirm it does not constrain
+  `prepareSendMessagesRequest`, which Stage 4's endpoint override needs.
+- **`Questionnaire`** (`Questionnaire.Root`/`Item`/`Choices`/`Choice`/`Input`/
+  `Progress`/`Previous`/`Skip`/`Next`/`Submit`, answers read via `FormData`,
+  per-item `onStatusChange` reporting `unanswered`/`answered`/`skipped`) is
+  documented as suiting "agent clarification prompts". It is **not** the right
+  component for the HITL gate — that is a binary approve/decline over a proposed
+  `args` payload, which is a confirmation, not a questionnaire. Where it does fit
+  is **Stage 5's travel-preferences intake**: ten closed fields that currently
+  plan to be one long form would read far better as a guided one-question-at-a-time
+  flow, and `skipped` maps cleanly onto the preferences document's "unset is
+  `null`" rule. Stage 5 decides; it is an alternative to the D8 form for that one
+  screen, not a replacement for the D8 layer.
+- **The wordmark placeholder is already a single seam.**
+  `src/components/common/Brand.tsx` renders the text "Itinera" and is the only
+  place permitted to; every screen renders `<Brand />`, so dropping in a logo
+  asset later is a one-file edit.
 
 ### Stage 1 — API foundation
 
@@ -381,7 +483,7 @@ Exact spacing, radii, shadows, typography scale, iconography details (HugeIcons 
 | `react-map-gl` ^8.1 + `mapbox-gl` ^3 (≥3.5.0) | Declarative Mapbox GL v3 map for itinerary rendering (D4). |
 | `react-hook-form` + `@hookform/resolvers` | Form state + Zod resolver; consumed exclusively through the D8 form layer. |
 | `zod` ^4 | Boundary validation, mirrors backend (D5). |
-| `sonner` | Toasts (rate-limit, errors) — shadcn's recommended toast. |
+| ~~`sonner`~~ | **Struck at stage 0 — do not install.** Recommended for Radix/React Aria projects; this scaffold is the **Base UI** generation, where the shadcn registry's own `toast` component (`@base-ui/react/toast`; exports `Toaster`, `toast`, `useToastManager`) is the answer and adds no dependency. |
 | `vitest` + `@testing-library/react` (dev) | Minimal smoke tests. |
 | **Rejected: `zustand`** | Not added — module holder + Context meets the need (D3). |
 | **Rejected: `next-themes`** | Not added — Next-oriented; the shadcn Vite dark-mode uses a small custom `ThemeProvider` (Context + `.dark` class on `<html>`). |
