@@ -1,0 +1,436 @@
+# Plan 04 — Frontend
+
+## Purpose
+
+This plan defines how the Itinera frontend (`frontend/`, currently empty) is scaffolded and built into an end-to-end MVP that exercises every capability delivered in Phases 1–3: authenticated access, streaming agentic chat, human-in-the-loop (HITL) approval of write tools, transparent agent-step visibility, guardrail refusals, durable trips, and the versioned preferences profile. It is the single source of truth for the frontend's stack decisions, folder architecture, wire-contract handling, and stage-by-stage delivery, at the same register and rigor as `02-agent-core.md` and `03-mcp-integration.md`. Deployment is explicitly out of scope for this phase.
+
+## Status & prerequisites
+
+- **Status:** Not started. `frontend/` is empty and must be scaffolded per Stage 0.
+- **Phases 1–3:** COMPLETE. NestJS 11 / Express 5 / Node 24 backend; Mastra 1.x runtime (`@mastra/core@1.57.0`, `ai@6.0.244`, AI SDK v6 contract); 23 paths / 30 operations under `/api/v1`, documented in `openapi.json` and `docs/04-api-contract.md`; 687 backend specs.
+- **Prerequisites for Stage 0:** backend runnable locally on `:3000`; `openapi.json` current; Node ≥ 22.22 (React Router v8's stated floor of Node.js ≥ 22.22.0 and React ≥ 19.2.7; Vite 7+ is required only for framework mode, which we do not use) — the repo's Node 24 satisfies this; the Mapbox token available for `.env`.
+- **Independence:** `backend/` and `frontend/` are independent projects; there is no root `package.json`. All commands in this plan run inside `frontend/`.
+
+## Scope
+
+### Deliverables
+
+1. A Vite + React 19 + TypeScript SPA scaffolded with the pinned shadcn preset command.
+2. Tailwind CSS v4 with shadcn/ui CSS variables and a Vite-idiomatic dark-mode toggle.
+3. An axios + TanStack Query data layer (default query function, per-hook mutations, single-flight refresh interceptor) plus a hand-written Zod schema layer per feature.
+4. A reusable form architecture: `FormBase` (react-hook-form `Controller` over shadcn `Field` primitives) plus a minimal set of typed field components ported from the owner's prior project (Decision D8).
+5. An `@ai-sdk/react` `useChat` chat integrated with a custom transport (Bearer auth, `X-Thread-Id` capture) and Vercel AI Elements UI.
+6. Full HITL approval UX (approval card from both stream parts, continuation stream via the separate approval endpoint, mid-approval rehydration).
+7. Trips (list/detail/timeline + Mapbox map), profile/preferences form, and all auth flows.
+8. New doc `docs/06-frontend-conventions.md`; three agent skills installed and registered; a `frontend/README.md`.
+9. A minimal Vitest smoke-test setup.
+10. A recorded **Design blueprint** — layout, navigation, and thread-action placement — that bounds the UI's structure so implementation sessions do not drift, while deferring all pixel-level decisions to the `frontend-design` skill.
+
+### Explicitly deferred
+
+- Deployment / hosting / production CORS & cookie-domain configuration (repo owner's decision — addressed once the MVP demo exists).
+- Comprehensive frontend test coverage (thesis contribution is MCP, not FE test breadth; backend carries 687 specs).
+- i18n (project non-goal — English UI, English content only).
+- Any generated OpenAPI client (owner decided: hand-written types + Zod).
+- Offline/PWA, SSR/SSG (SPA only, non-framework mode).
+- Field components beyond the initial set (`TextareaField`, `OtpField`, `DateTimeField` and any multi-select field) — added later **by the same D8 pattern**, when a feature needs them, not before. `DateTimeField` in particular would pull in `date-fns`, which is deferred with it (hard rule 1: no dependency without a consumer).
+
+## Decisions settled by this plan
+
+Each decision carries a one-paragraph thesis-defence rationale.
+
+**D1 — Page-component naming: `*Page.tsx` (PascalCase suffix).** The owner delegated the choice between `*.page.tsx` and `*Page.tsx`. We adopt `LoginPage.tsx`, `ChatPage.tsx`, etc. The convention already fixed for the project is "component files in PascalCase"; `login.page.tsx` violates that (dotted lowercase), whereas `LoginPage.tsx` is a strict PascalCase filename that a reader immediately recognises as a routed page by its `Page` suffix. One rule, no exceptions, no lint carve-out — the least-surprise choice that keeps a single casing law across the tree.
+
+**D2 — No global `defaultMutationFn`; mutations are per-hook `mutationFn` in dedicated files.** React Query maintainer Dominik "TkDodo" Dorfmeister, answering TanStack/query GitHub Discussion #8192 ("Default mutation function, POST, PATCH, etc", Oct 20 2024), confirms a global `defaultMutationFn` is possible but not idiomatic: asked whether a `defaultInsertFn`/`defaultUpdateFn` could exist, he answers "No because react-query isn't tied to http," adding that distinguishing PUT/PATCH/DELETE/POST is "up to you. You can pass it in as part of the variables, or you can set meta to contain that." A single global mutation function cannot cleanly express those verbs against different endpoints, and its one endorsed use (resuming persisted offline mutations) does not apply to Itinera. We therefore keep the owner's mandated per-hook structure (`features/trips/hooks/useCreateTrip.ts` etc.), each hook owning its `mutationFn` (typed axios call), `onSuccess` invalidation, and error mapping. This is symmetrical with the backend's explicit-handler philosophy and keeps every write auditable in one file.
+
+**D3 — Auth state: module-level token holder + React Context; NOT Zustand.** The access token must be read *synchronously by non-React code* (the axios request interceptor and the chat transport's custom `fetch`). A plain module-level holder (`src/lib/authToken.ts`: `let accessToken; getToken(); setToken(); clearToken()`) satisfies that cleanly; a thin React Context (`AuthProvider`) exposes reactive login/logout status and the current user to components. Zustand would add a new dependency whose only advantage here — reactive cross-component subscription — is already met by Context, and the project's hard rule requires recorded rationale for every dependency. Rejecting Zustand keeps the dependency budget honest without losing anything. The token lives in memory only, never `localStorage` (backend mandate); identity survives reload via boot-time `POST /auth/refresh` → `GET /users/me`.
+
+**D4 — Map: `react-map-gl` (vis.gl) over Mapbox GL JS v3, not hand-rolled `useEffect`.** `react-map-gl` is the maintained React wrapper for Mapbox GL JS; its `react-map-gl/mapbox` entry point requires `mapbox-gl >= 3.5.0`, the current published version is 8.1.2, and the v8.1 line (Oct 2025) rewrote the Mapbox GL wrapper to use `Proxy` for improved camera synchronization — it supports Mapbox GL v3 and React 19 and exposes a declarative `<Map>`, `<Marker>`, `<Source>`/`<Layer>` API. Hand-rolling `mapbox-gl` in `useEffect` would re-implement camera/lifecycle sync that the wrapper already solves and would fight React 19's effect semantics. The itinerary document already carries lat/lon per item, so the map is pure render-from-data (markers + a day route line); lazy-loading it keeps it off the chat bundle. Map loads count against the Mapbox free tier — acceptable for a thesis demo.
+
+**D5 — API types are hand-written TypeScript + Zod per feature.** Per the owner and the backend's "validation at the boundary with Zod" philosophy, each feature owns `features/<feature>/api/schemas.ts` (Zod schemas + `z.infer` types). We *parse* critical/high-value responses (auth payloads, trips, preferences, the error envelope) and stay pragmatic elsewhere (list endpoints may be typed without runtime parse). This mirrors the server's boundary-validation stance client-side where it earns its place, and keeps the type surface readable and reviewable rather than a generated blob.
+
+**D6 — Routing: React Router v8 in data mode (`createBrowserRouter`), SPA/non-framework.** We use the current major with `createBrowserRouter` + `RouterProvider`, a `ProtectedRoute` layout route rendering `<Outlet/>` (redirects to `/login` with `state.from`), and lazy route splitting so auth, chat, and trips load independently.
+
+**D7 — Streaming auth: shared module token store + a pre-flight/401-aware transport `fetch`.** The chat endpoint uses `fetch` (not axios, not `EventSource`) so the Bearer token stays in the `Authorization` header and out of URLs. Because a failure *after* the stream starts has no error envelope, a 401 must be resolved *before* the stream begins: the transport's custom `fetch` reads the shared token, and on a pre-stream 401 triggers the same single-flight refresh used by axios, then retries once.
+
+**D8 — Form architecture: react-hook-form + shadcn `Field` primitives behind a `FormBase` wrapper, with a minimal set of typed field components.** Every form in the application is built from react-hook-form (RHF) with `zodResolver` and rendered through shadcn/ui — never a hand-rolled `<form>` with ad-hoc labels and error text. The mechanism is a set of components the repository owner already built and proved in a prior project, ported into `src/components/forms/`:
+
+- **`FormBase`** is the core (named export; every field uses it). It is a generic wrapper around RHF's `Controller` that renders the shadcn **`Field` family** (`Field`, `FieldContent`, `FieldLabel`, `FieldDescription`, `FieldError`), injects `id` and `aria-invalid` into the control via a render-prop, sets `data-invalid` on the `Field`, and supports `horizontal` and `controlFirst` layout flags (used by checkbox-style fields where the control precedes the label). Its `FormControlProps` / `FormControlFunc<ExtraProps>` types keep every field fully generic over `TFieldValues`/`TName`/`TTransformedValues`, so field usage is type-safe against the form's Zod-inferred shape with no casts.
+- **Field components** are thin typed wrappers (default exports): the initial set for this phase is **`InputField`**, **`PasswordInputField`** (shadcn `InputGroup` + visibility toggle button), **`SelectField`** (shadcn `Select` with `placeholder`/`renderValue` and pass-through `selectProps`/`triggerProps`/`contentProps`), and **`CheckboxField`** (`controlFirst horizontal` layout). `TextareaField`, `OtpField`, `DateTimeField` and any multi-select field are **deferred** and added by the same pattern when a feature needs them.
+
+**Rationale:** the pattern makes every form-bearing component read as *schema + `useForm` + a declarative list of fields* — no per-field `Controller` boilerplate, no duplicated label/error/aria wiring, and one place where accessibility and invalid-state styling are decided. It is the client-side mirror of the backend's "validation at the boundary with Zod": the Zod schema is the single source of the form's shape, RHF enforces it at input time, and the field layer is pure presentation. Porting proven components is also the honest cost decision — the pattern is already debugged, and the thesis gains a consistent, defensible form story across auth, preferences, and trips.
+
+**Two adaptation notes, recorded so they are not rediscovered:** (a) the ported components use **Lucide** icons (`EyeIcon`, `CalendarIcon`, …) while this project's scaffold preset ships **HugeIcons** — swap icons during the port (or incrementally; it is a cosmetic seam, not a structural one); (b) the components target the **current shadcn registry generation** — the `Field` family, `InputGroup`, and Base-UI-style `render` props — **[verify at install]** that the `b1Z6BvbGa` preset scaffold produces that same generation (`npx shadcn@latest add field input-group select checkbox input`), and adjust imports if the generated primitives differ.
+
+## Key API facts verified (current as of August 2026)
+
+**Package pins** (`[verify at install]` where the exact patch cannot be confirmed without installing):
+
+| Package | Pin | Notes |
+|---|---|---|
+| `ai` | `^6` (backend is `6.0.244`) | Import `DefaultChatTransport`, `readUIMessageStream`, types from here. |
+| `@ai-sdk/react` | `^3` (latest v6-line tag `3.0.246`, published under the `ai-v6` dist-tag Aug 6 2026) | **Pair rule:** ai v6 ↔ @ai-sdk/react v3 (ai v7 ↔ @ai-sdk/react v4). The npm `latest` tag now points at `@ai-sdk/react` **4.0.58**, which targets ai v7 — do NOT install it; it would skew against the `6.0.244` backend. |
+| `@tanstack/react-query` | `5.101.4` (current npm release) | React Query stays on the v5 line; there is no React Query v6 (only Solid Query v6 betas exist). |
+| `@tanstack/react-query-devtools` | `5.101.4` | dev only |
+| `axios` | latest 1.x `[verify at install]` | |
+| `react-router` | `^8` (v8.0.0 shipped June 17 2026; current v8.2.0, July 2026) | **[API DRIFT]** — see below. |
+| `react-map-gl` | `^8.1` (current 8.1.2) | import from `react-map-gl/mapbox`; requires `mapbox-gl >= 3.5.0` peer. |
+| `mapbox-gl` | `^3` (≥ 3.5.0) `[verify at install]` | v3; requires its CSS import. |
+| `react-hook-form` | `7.66.1` `[verify at install]` | |
+| `@hookform/resolvers` | `5.2.2` `[verify at install]` | Supports Zod 4. |
+| `zod` | `^4` (match backend Zod 4) | |
+| `ai-elements` CLI | `@latest` | installer, not a runtime dep |
+| `sonner` | latest `[verify at install]` | toasts (shadcn's recommended toast) |
+
+**[API DRIFT] React Router package name.** The owner's brief says `react-router-dom`. Per the official React Router v8 announcement (dated 2026-06-17), **v8.0.0 shipped June 17 2026, with v8.2.0 the current release as of July 2026**; v8 is ESM-only, **removes the `react-router-dom` package entirely** (it was consolidated into a single `react-router` package as of v7 in Nov 2024), and marks React Router v6 and Remix v2 End-of-Life. Install `react-router` and import `createBrowserRouter`, `RouterProvider`, `Navigate`, `Outlet`, `useNavigate`, etc. from `react-router`. Version floors: Node.js ≥ 22.22.0, React ≥ 19.2.7 (Vite 7+ is required for framework mode only). We use **data mode**, not framework mode, so the Vite-7 floor does not bind us, but we should be on a current Vite/React regardless. *Rationale for the plan: record `react-router` as the install target and treat "react-router-dom" as the historical name.*
+
+**[API DRIFT] shadcn agent-skill source.** The owner's brief lists `https://github.com/shadcn/ui`. The correct repository is **`shadcn-ui/ui`**, and the official shadcn skill ships with shadcn CLI v4 at `skills/shadcn/SKILL.md`. Install with `npx skills add https://github.com/shadcn-ui/ui --skill shadcn`. The skill's own rule matches the owner's workflow: search the registry first, own the source, never fetch raw files from GitHub, always use the CLI.
+
+**shadcn registry components the form layer needs** `[verify at install]`: `field` (the `Field`/`FieldContent`/`FieldLabel`/`FieldDescription`/`FieldError` family), `input`, `input-group` (for `PasswordInputField`), `select`, `checkbox` — all installed via the shadcn CLI, source-owned, not runtime dependencies. The ported field components import exactly these paths (`@/components/ui/field`, `@/components/ui/input-group`, …).
+
+**AI SDK v6 client contract (verified against ai-sdk.dev):**
+
+- `useChat({ transport, messages, onData, onError, onFinish, sendAutomaticallyWhen })` — v5+ is transport-based; `headers`/`body`/`credentials` are no longer top-level hook options, they live on `DefaultChatTransport` or per-`sendMessage`.
+- `DefaultChatTransport({ api, headers, credentials, fetch, prepareSendMessagesRequest })`. `headers` may be a function (for a fresh Bearer). `fetch` is a `FetchFunction` `(input, init) => Promise<Response>` explicitly usable "as a middleware to intercept requests" and responses — this is how we read `X-Thread-Id` (read headers only; never consume the body the SDK needs, `.clone()` if you must).
+- Message `parts` union: `text`, `reasoning`, `tool-<NAME>` (typed tool parts with `state`), `data-<NAME>` (custom data parts), and approval parts. A tool-approval-requested part carries `approval = { id, approved?, reason?, isAutomatic? }`; `approval.approved === undefined` is the only state in which a response is callable.
+- `addToolApprovalResponse({ id, approved, reason? })` — **mutates local UI state only; it does not itself POST anywhere.** The subsequent request is a normal `sendMessage()` driven by `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses`, going to the transport's `api`. (See Stage 4 for how Itinera redirects it to the separate approval endpoint.)
+- **Transient data parts are delivered ONLY via the `onData` callback and never appear in `message.parts`** (they are not added to history). This is the correct channel for `data-agent-step`. Type-safety for transient parts still requires declaring them in the custom `UIMessage` `DATA_PARTS` type parameter.
+- `readUIMessageStream({ message, stream })` + `setMessages` allow manual consumption/merge outside the built-in flow (Stage 4 fallback).
+- `prepareSendMessagesRequest` can return `{ api, body, headers, credentials }` and thereby **override the target URL per request** — the documented building block for the approval-continuation redirect.
+- Stop/abort: `stop()`; unmount aborts the fetch, which the backend treats as a cancel.
+
+**Wire contract the frontend must honour** (from `docs/04-api-contract.md` / `CLAUDE.md §4.7`): all 17 points from the brief are load-bearing and encoded in Stages 3–5 below. Key ones: `X-Thread-Id` is a *response header* set before the body and is *withheld* on a refused conversation-start; a guardrail refusal is `text` + `data-tripwire` with `finishReason: "other"` and is not persisted; a HITL approval is `tool-approval-request` + `data-tool-call-approval` (two parts, one event); answering is a second request to `POST /agent/chat/approval` `{ threadId, approved, toolCallId? }` (never `runId`); `GET /agent/threads/{id}/pending-approval` rehydrates a mid-approval reload; `data-agent-step` progress is transient; message history at `GET /agent/threads/{id}/messages?page=&perPage=` is **backwards-paginated (page 0 = newest), oldest-first within a page**, the only paginated endpoint; the error envelope is `{ statusCode, errorCode, message, details? }` **[verify at install against the uploaded `openapi.json`]** except health probes and mid-stream failures (no envelope after the stream begins); every route can return 429 + `Retry-After`; chat and approval are 10/min each.
+
+**Preferences fields** (profile form, `[verify at install against openapi.json]`): `homeCity`, `budgetTier` (`budget|mid|comfort`), `currency`, `interests` (enum array), `pace`, `mornings`, `dietary`, `accommodationType`, `mobility`, `avoid`. Closed versioned document; absence is `null`, never an absent field; changes take effect on the next agent turn automatically (server-injected).
+
+**Identity is never client-supplied.** No endpoint takes a `userId`; the JWT carries identity; `save_trip`/approval find the suspended run from the JWT. The frontend never sends `userId` anywhere — verified against the operation list.
+
+## Stages
+
+### Stage 0 — Cleanup, scaffold & baseline
+
+**Goal:** Reconcile Phase-3 docs into Phase-4 readiness and stand up a runnable, styled, empty-but-wired SPA.
+
+**Tasks:**
+- Register Plan 04 in `CLAUDE.md §4`; verify `openapi.json` freshness against the running backend; fix any stale Phase-3 doc references.
+- Install the three agent skills (with the §2 normalisation from `docs/07-agent-skills.md`):
+  - `npx skills add https://github.com/anthropics/skills --skill frontend-design`
+  - `npx skills add https://github.com/shadcn-ui/ui --skill shadcn` **[corrected source]**
+  - `npx skills add https://github.com/vercel-labs/agent-skills --skill vercel-react-best-practices`
+- Scaffold with the pinned command (run inside `frontend/`): `npx shadcn@latest init --preset b1Z6BvbGa --template vite --pointer`.
+- Add Tailwind v4 + shadcn CSS variables; confirm `bg-background`/`text-foreground` tokens resolve; add the `.dark` class strategy on `<html>`.
+- Base config: path alias `@/*`; ESLint + Prettier (stance: lint on, format on save, no heavy custom rules); `.env` with `VITE_API_URL` and `VITE_MAPBOX_TOKEN`; Vite dev proxy `/api/v1 → http://localhost:3000` with `changeOrigin: true` so the refresh cookie is same-origin in dev (no CORS). Production proxy/CORS is out of scope.
+- Create the folder skeleton (see Architecture below) and the initial `docs/06-frontend-conventions.md`.
+- Install core deps and record each in the dependency table.
+
+**Files:** `frontend/` (new), `components.json`, `vite.config.ts`, `tsconfig*.json`, `.env.example`, `src/index.css`, `docs/06-frontend-conventions.md`, `CLAUDE.md`, `docs/07-agent-skills.md`.
+
+**Settles for later stages:** the folder law, the alias, the proxy, and the theming tokens every subsequent component relies on.
+
+**Definition of Done:**
+- [ ] `npm run dev` serves a themed blank shell; light/dark toggle flips `.dark` on `<html>`.
+- [ ] Three skills installed and registered in `docs/07-agent-skills.md §5`.
+- [ ] Dev proxy forwards `/api/v1/*` to `:3000` with cookies intact.
+- [ ] Plan 04 registered in `CLAUDE.md §4`; `openapi.json` confirmed current.
+
+### Stage 1 — API foundation
+
+**Goal:** A typed, resilient data layer shared by every non-chat request and by the chat transport's auth.
+
+**Tasks:**
+- `src/lib/authToken.ts`: module-level token holder (`getToken/setToken/clearToken`).
+- `src/lib/axios.ts`: instance with `baseURL = VITE_API_URL`, `withCredentials: true`; request interceptor attaches `Authorization: Bearer <token>`; response interceptor implements **single-flight refresh**: on 401 (and not already retried), if a refresh is in flight, queue the request on the shared promise; else set `isRefreshing`, `POST /auth/refresh`, on success update the token holder and flush the queue, on failure `clearToken()` + redirect to `/login`. The refresh request itself is flagged to avoid infinite loops.
+- `src/lib/queryClient.ts`: `QueryClient` with a **`defaultQueryFn`** adapted from the TanStack docs — `queryKey[0]` is the URL path, `queryKey[1]` (optional) is a params object: `const [path, params] = queryKey; const { data } = await api.get(path, { params }); return data;`. Sensible `staleTime`, `retry` (no retry on 4xx).
+- `src/lib/errors.ts` + a shared Zod `errorEnvelopeSchema` (`{ statusCode, errorCode, message, details? }`); a helper that narrows axios errors to the envelope and a fallback for envelope-less failures.
+- Query-key conventions doc section: `['/trips']`, `['/trips/:id']`, `['/agent/threads']`, `['/users/me/preferences']`, etc.
+
+**Files:** `src/lib/{authToken,axios,queryClient,errors}.ts`, `src/app/providers.tsx` (QueryClientProvider), conventions doc update.
+
+**Settles for later stages:** every `useQuery` needs only a key; every mutation hook imports `api`; the transport imports `authToken` + the refresh routine.
+
+**Definition of Done:**
+- [ ] Concurrent 401s trigger exactly one `POST /auth/refresh`; all retried after.
+- [ ] Refresh failure clears token and redirects to `/login`.
+- [ ] `useQuery({ queryKey: ['/agent/status'] })` returns data with no explicit `queryFn`.
+- [ ] Error envelope parsed via Zod; envelope-less errors handled without throwing on `.details`.
+
+### Stage 2 — Auth feature, form layer & app shell
+
+**Goal:** The D8 form architecture in place, all auth flows, protected routing, boot-time session restore, and the themed layout.
+
+**Tasks:**
+- **Port the D8 form layer** into `src/components/forms/`: `FormBase.tsx` (named export, core), then `fields/InputField.tsx`, `fields/PasswordInputField.tsx`, `fields/SelectField.tsx`, `fields/CheckboxField.tsx` (default exports). Prerequisite shadcn components via CLI: `field`, `input`, `input-group`, `select`, `checkbox`. Swap Lucide icons for HugeIcons during the port (the preset's icon library); `[verify at install]` that the generated `Field`/`InputGroup` primitives match the ported imports and adjust if the registry generation differs. Record the pattern in `docs/06-frontend-conventions.md` ("every form = Zod schema + `useForm` + D8 fields; new field kinds are added by the same pattern, never inline `Controller`s in pages").
+- `AuthProvider` (Context) wrapping the module token holder; exposes `user`, `status`, `login/logout/logoutAll`.
+- Boot sequence: on app mount, attempt `POST /auth/refresh`; on success `GET /users/me` (read `emailVerified` here — it is NOT in the token) and hydrate; on failure render as logged-out.
+- Pages: `LoginPage`, `RegisterPage`, `VerifyEmailPage` (token from the email link → `POST /auth/verify-email`), `ForgotPasswordPage`, `ResetPasswordPage`; `ChangePassword` lives in settings. **All built on the D8 fields** — `InputField` (email), `PasswordInputField` (password/confirm), with `zodResolver` over `features/auth/api/schemas.ts`.
+- `ProtectedRoute` layout route (`<Outlet/>`, redirect to `/login` with `state.from`); `createBrowserRouter` tree with lazy chunks.
+- App shell **per the Design blueprint**: shadcn `sidebar` (brand, New chat, nav, thread-list zone placeholder, footer user menu with theme toggle and logout / logout-all), slim header, a non-blocking "verify your email" banner for unverified users; `frontend-design` skill consulted before styling.
+
+**Files:** `src/components/forms/**`, `src/features/auth/**`, `src/app/{router,providers}.tsx`, `src/components/common/AppShell.tsx`, `src/components/theme/*`.
+
+**Settles for later stages:** authenticated context, redirect law, the shell every page renders into, and **the form pattern Stages 4–5 reuse** (preferences form, trip forms, approval-adjacent inputs).
+
+**Definition of Done:**
+- [ ] `FormBase` + the four initial fields compile against the scaffold's shadcn primitives and render label/description/error with correct `aria-invalid`/`data-invalid` wiring.
+- [ ] Auth pages contain no inline `Controller` — only D8 fields over Zod schemas.
+- [ ] Reload while logged in restores session via refresh → `/users/me`.
+- [ ] Unauthenticated access to a protected route redirects to `/login` and returns after login.
+- [ ] Register → (optional) verify → login → logout and logout-all all work end-to-end.
+- [ ] Unverified users see a dismissible, non-blocking verify prompt.
+
+### Stage 3 — Chat core
+
+**Goal:** Streaming chat with thread management, history, AI Elements rendering, and robust stream-failure handling.
+
+**Tasks:**
+- `useChat` wired to a **custom transport**. Design (settled):
+  - `DefaultChatTransport({ api: '/api/v1/agent/chat', credentials: 'include', headers: () => ({ Authorization: 'Bearer ' + getToken() }), fetch: authThreadFetch, prepareSendMessagesRequest })`.
+  - `authThreadFetch` wraps global `fetch`: pre-flight — if no token, refresh first; call fetch; on a **pre-stream 401** run the single-flight refresh and retry once (must happen before the body streams, since there is no post-stream envelope); on success read `res.headers.get('X-Thread-Id')` and, when present, store it as the active thread id; return the untouched `Response` to the SDK (read headers only — never consume the body).
+  - `prepareSendMessagesRequest` sends `{ message: <lastUserText>, threadId? }` to match the backend body contract (1–4000 char trimmed message + optional `threadId`), sending only the latest user turn (server owns history).
+- Chat screen composition **per the Design blueprint**: centred reading column, header with the open thread's title + rename/delete actions, pinned composer with stop/countdown states.
+- Thread sidebar **per the Design blueprint**: `GET /agent/threads` (unpaginated) → list; `title === null` renders a "New conversation" placeholder; row `⋯` menu carries **Rename** (dialog, D8 `InputField`, notes the auto-title opt-out) and **Delete** (`AlertDialog` confirm — irreversible); `POST /agent/threads` (omit `title` to keep auto-naming; supplying a title opts out permanently); `PATCH /agent/threads/{id}` rename; `DELETE` → 204. After a turn completes, refetch the thread list (auto-titles land a second or two later).
+- **`X-Thread-Id` handling:** capture from the response header via `authThreadFetch`; send as `threadId` next turn. A refused conversation-start withholds the header — do NOT create a sidebar entry from such a turn; the next message starts with no `threadId`.
+- Message rendering via AI Elements: `Conversation`/`ConversationContent`/`ConversationScrollButton` (autoscroll), `Message`/`MessageContent`, `Response` (streaming markdown) for text parts, `Reasoning` (collapsible) for reasoning parts, `Tool` for `tool-*` parts (with an "external content" hint when a tool output carries `untrustedContent`).
+- History loading with **backwards pagination**: on thread open fetch `page=0` (newest), render oldest-first within the page; "scroll up to load older" fetches `page+1`; seed `useChat`'s `messages` from the returned AI SDK UI message format so history and live replies share one type.
+- Streaming states: `status` drives the composer (disabled while streaming), a `Loader`/shimmer, and the stop button (`stop()`); unmount aborts.
+- **Guardrail refusal:** render the `text` parts normally (they read as a sensible decline); additionally style the decline by reading the `data-tripwire` part (`{ reason, metadata: { category, language, refusal }, processorId }`, `finishReason: "other"`). A refused turn is not persisted, so it is absent on reload — expected.
+- **Error/truncation path:** `onError` + `finishReason` handling that does NOT expect an error body (mid-stream failure truncates with no envelope; a mid-generation provider failure arrives as an error part in-stream); pre-stream provider exhaustion is `MODEL_UNAVAILABLE` 503 with an envelope, surfaced as a toast.
+- **Rate-limit UX:** 429 + `Retry-After` on chat → toast with the retry-after seconds and a disabled-composer countdown.
+- **Transient `data-agent-step`:** consume via `onData` (transient parts never reach `message.parts`); render as ephemeral status using AI Elements `Task`/`ChainOfThought`, collapsing/clearing when the turn finishes; never persist as a message.
+
+**Files:** `src/features/chat/**` (`ChatPage.tsx`, `hooks/useItineraChat.ts`, `transport/authThreadFetch.ts`, components), `src/features/threads/**`, `src/components/ai-elements/*` (installed via CLI).
+
+**Settles for later stages:** the transport, the message-part switchboard, and the thread lifecycle that Stage 4 extends for approvals.
+
+**Definition of Done:**
+- [ ] First message on a fresh thread captures `X-Thread-Id` and reuses it next turn.
+- [ ] A guardrail-refused first turn creates NO sidebar entry and shows a styled decline.
+- [ ] History renders via one message type; scroll-up loads older pages correctly (page 0 newest).
+- [ ] Stop aborts server generation; a mid-stream truncation shows a graceful "response interrupted" state, not a crash.
+- [ ] 429 shows a countdown; agent-step progress shows transiently and disappears on finish.
+
+### Stage 4 — HITL approval (hardest integration point)
+
+**Goal:** A correct, demo-grade approval flow: render the request, answer it against the *separate* approval endpoint, merge the continuation into the same assistant message, and rehydrate on reload.
+
+**Design (settled after dedicated research):**
+- **Reading the request:** a HITL approval is TWO parts for one event — `tool-approval-request` (protocol-level, `approvalId = "<runId>::<toolCallId>"`, `toolCallId`) and `data-tool-call-approval` (`{ runId, toolCallId, toolName, args }`). The confirmation card is built from the **second** (`args` is the exact proposed change). Handling is NOT optional — ignoring both renders an empty assistant message.
+- **The continuation problem.** In AI SDK v6, `addToolApprovalResponse` only mutates local state, and the built-in `sendAutomaticallyWhen` would re-POST the whole history to the transport's `api` (the chat endpoint). Itinera's contract instead requires the answer to go to a *different* endpoint, `POST /agent/chat/approval` `{ threadId, approved, toolCallId? }` (never `runId` — the server finds the suspended run from the JWT), and that endpoint streams the **continuation of the same assistant message**. The v6-idiomatic solution is to override the target per-request in **`prepareSendMessagesRequest`**: detect an `approval-responded` part on the last message and return `{ api: '/api/v1/agent/chat/approval', body: { threadId, approved, toolCallId } }`; a normal turn returns the standard chat body. The `api` field on the prepared request overrides the transport default (confirmed in the useChat API reference). `credentials`/Bearer flow through the same custom `fetch`; `X-Thread-Id` is always present on the approval response.
+  - For the continuation to merge into the paused assistant message (not spawn a new one), the *server* must emit the continuation **without a new message id** and with proper step boundaries — this is the documented continuation pattern (shadcn's AI SDK helper describes exactly this: the continuation streams as a new step of the paused assistant message, the helper "omits the continuation's message id so the merge stays in place"). **[verify at install]** that the backend's `toAISdkStream` continuation omits the id so the client merges in place.
+  - **Fallback if merge-in-place is unreliable:** manual consumption — `fetch` the approval stream through `authThreadFetch`, `readUIMessageStream({ message: pausedMessage, stream })`, and `setMessages` to splice parts into the paused message. Heavier (loses automatic status/abort integration), but fully under our control.
+- **Rendering:** use the AI Elements `Confirmation` component family (`Confirmation`, `ConfirmationRequest`, `ConfirmationActions`, `ConfirmationAction`, `ConfirmationAccepted`, `ConfirmationRejected`) driven by the tool part's `approval` state; buttons call our approval flow (approve/decline). Distinct bodies:
+  - `update_preferences` → a **diff-style** card (preference delta: field → old/new).
+  - `save_trip` → a **meaningful itinerary preview** (destination, dates, day-by-day items) rendered from `args`, never raw JSON.
+- **Decline flow:** answer with `approved: false`; the continuation reflects the denied path; the card switches to its rejected state.
+- **Mid-approval rehydration:** on thread load, call `GET /agent/threads/{id}/pending-approval` → `{ pending: { toolCallId, toolName, args, suspendedAt } | null }`; if pending, re-render the confirmation card from the server snapshot's `args` (a page reloaded mid-approval must recover).
+- **Rate limit:** approval is a separate 10/min counter from chat — surface it independently.
+
+**Files:** `src/features/chat/approval/**` (`ApprovalCard.tsx`, `PreferencesDiff.tsx`, `TripPreview.tsx`, `useApprovalContinuation.ts`), transport `prepareSendMessagesRequest` extension, `usePendingApproval.ts`.
+
+**Settles for later stages:** the trip-preview renderer is reused by Stage 5's trip detail.
+
+**Definition of Done:**
+- [ ] An approval renders a card from `data-tool-call-approval.args`, not an empty message.
+- [ ] Approve → `POST /agent/chat/approval` → continuation appears in the SAME assistant message.
+- [ ] Decline → denied path renders; no write occurs.
+- [ ] Reload mid-approval re-shows the card from `pending-approval`.
+- [ ] `save_trip` shows an itinerary preview; `update_preferences` shows a field diff.
+- [ ] The client never sends `runId`.
+
+### Stage 5 — Trips & profile
+
+**Goal:** Durable-data screens: trips list/detail with a map, and the preferences/profile forms.
+
+**Tasks:**
+- Trips list: `GET /trips` (no itinerary bodies; derived `destination/startDate/endDate/dayCount`) → cards; create is agent-driven, but `POST /trips` exists as a client writer (closed Zod itinerary schema: `destination` required, ≤30 days, ≤12 items/day; never send `schemaVersion` — rejected; `status` not accepted on create).
+- Trip detail: `GET /trips/{id}` (full document) → **day-by-day timeline** (reuse Stage 4's `TripPreview` renderer) + **Mapbox map** (`react-map-gl/mapbox`, lazy-loaded): `<Marker>` per item from stored lat/lon, a `<Source>`/`<Layer>` line for each day's route; import `mapbox-gl/dist/mapbox-gl.css`; token from `VITE_MAPBOX_TOKEN`. Do NOT assume the agent can read a map (Mapbox MCP is optional backend config) — the map is a pure client render of the stored document.
+- `PATCH /trips/{id}` — title and status ONLY (`draft|planned|completed|archived`); itinerary changes are rejected (they flow only via agent + approval). `DELETE /trips/{id}` → 204 (403 for another user's trip vs 404 for nonexistent) — handle both.
+- Profile/preferences: `GET/PATCH /users/me` and `GET/PATCH /users/me/preferences` — **a D8-field form** over the ~10 closed fields (verify names against `openapi.json`): `SelectField` for the closed enums (`budgetTier`, `pace`, `mornings`, `accommodationType`), `InputField` for `homeCity`/`currency`, `CheckboxField` where a boolean fits; the enum-array fields (`interests`, `dietary`) get a multi-select field **built by the D8 pattern when this stage reaches them** (new `fields/` component over shadcn primitives — the one anticipated field addition of the phase). `null` = unset; a PATCH takes effect on the next agent turn automatically (nothing else to send).
+- Settings: `ChangePassword` form (D8: `PasswordInputField` ×3); email-verify prompt + `POST /auth/resend-verification`.
+- All forms: `react-hook-form` + `zodResolver`, feature schemas, D8 fields only — no inline `Controller`s.
+
+**Files:** `src/features/trips/**` (`TripsListPage.tsx`, `TripDetailPage.tsx`, `TripMap.tsx`, `hooks/useCreateTrip.ts`, `useUpdateTrip.ts`, `useDeleteTrip.ts`, `api/schemas.ts`), `src/features/profile/**`, `src/components/forms/fields/*` (multi-select addition).
+
+**Settles for later stages:** none downstream; this completes the feature surface.
+
+**Definition of Done:**
+- [ ] Trips list and detail render from the API; the map shows markers + day routes from stored lat/lon.
+- [ ] `PATCH` title/status works; sending an itinerary body is rejected gracefully; delete handles 204/403/404.
+- [ ] Preferences form loads current values (nulls as empty), saves via PATCH, and a subsequent agent turn reflects the change — built entirely from D8 fields.
+- [ ] Change-password and resend-verification work.
+
+### Stage 6 — Polish, hardening & docs
+
+**Goal:** Demo-ready finish and durable documentation.
+
+**Tasks:**
+- Refine transient `data-agent-step` progress UI (chain-of-thought that collapses on finish); the `untrustedContent` "external content" hint on tool outputs; empty states; loading skeletons; toast polish.
+- Smoke tests (Vitest + Testing Library): render `App`, auth-token holder logic (set/get/clear), `defaultQueryFn` URL building (key → path + params), and one D8 form render (label/error wiring). Record that comprehensive FE testing is deferred (rationale above).
+- Finalise `docs/06-frontend-conventions.md` (structure, state, conventions, hand-written API layer, query-key law, naming law, **the D8 form law**, and the **Design blueprint** carried over from this plan as the layout law); register it in `CLAUDE.md §2/§8`.
+- Update `CLAUDE.md §4` with a `§4.8`-style "what Phase 5 inherits" note; write `frontend/README.md`.
+
+**Files:** `src/**` polish, `src/test/**`, `vitest.config.ts`, `docs/06-frontend-conventions.md`, `CLAUDE.md`, `frontend/README.md`.
+
+**Definition of Done:**
+- [ ] `npm run test` passes the smoke suite.
+- [ ] Conventions doc finalised and registered; README present.
+- [ ] `CLAUDE.md §4` has the Phase-5 handoff note.
+
+## Architecture (folder tree)
+
+```
+frontend/
+  src/
+    app/            # providers.tsx, router.tsx (createBrowserRouter)
+    features/
+      auth/         { components/, hooks/, api/schemas.ts, *Page.tsx }
+      chat/         { components/, approval/, transport/, hooks/, ChatPage.tsx }
+      threads/      { components/, hooks/ }
+      trips/        { components/, hooks/, api/schemas.ts, *Page.tsx }
+      profile/      { components/, hooks/, api/schemas.ts, *Page.tsx }
+    components/
+      ui/           # shadcn/ui (CLI-owned)
+      ai-elements/  # Vercel AI Elements (CLI-owned)
+      forms/        # D8: FormBase.tsx + fields/ (InputField, PasswordInputField,
+                    #     SelectField, CheckboxField; extended by the same pattern)
+      common/       # cross-feature shared (AppShell, etc.)
+      theme/        # ThemeProvider, ModeToggle
+    lib/            # axios.ts, queryClient.ts, authToken.ts, errors.ts, utils.ts
+    stores/         # only if a non-auth store proves necessary (none planned)
+    test/           # smoke tests + setup
+```
+
+Conventions: PascalCase component files (`ChatMessage.tsx`); `use`-prefixed hooks (`useDebounce.ts`); pages `*Page.tsx` (D1); shared cross-feature components in `components/common/`; **every form uses D8 fields over a Zod schema — inline `Controller`s in pages are a convention violation**.
+
+## Design blueprint (layout & navigation)
+
+This section bounds the UI's *structure* so implementation sessions share one picture and do not drift. It deliberately fixes nothing at the pixel level — spacing, typography, exact colour usage and micro-interactions are decided at implementation time with the **`frontend-design` skill consulted before any styling work** (the skill is installed in Stage 0 for exactly this). Two laws frame everything below: only shadcn CSS variables (`bg-background`, `text-foreground`, `border`, `muted`, …) so dark mode is automatic, and AI Elements defaults are kept unless a contract in this plan says otherwise.
+
+### App shell (authenticated)
+
+The classic agentic-app shell: a collapsible left sidebar, a slim per-page header, and the page content. Built on the shadcn `sidebar` component family (collapsible on desktop, sheet/drawer under `lg`).
+
+```
+┌──────────────┬────────────────────────────────────────────────────┐
+│  SIDEBAR     │ HEADER  <thread title | page title>   [⋯ actions]  │
+│              ├────────────────────────────────────────────────────┤
+│ ◆ Itinera    │                                                    │
+│ [ + New chat]│              Conversation (reading column)         │
+│              │   user bubble (right-aligned)                      │
+│ Nav          │   assistant message                                │
+│  • Chat      │     ├ reasoning (collapsed)                        │
+│  • Trips     │     ├ tool card (+ "external content" hint)        │
+│  • Profile   │     ├ approval card (Confirmation, inline)         │
+│ ──────────── │     └ text (streamed markdown)                     │
+│ Threads      │   transient agent-step strip (collapses on finish) │
+│  ▸ Rome trip │                                                    │
+│  ▸ New conv… │              ▼ scroll-to-bottom button             │
+│  ▸ …      ⋯  ├────────────────────────────────────────────────────┤
+│ ──────────── │  Composer (PromptInput)            [stop]/[send]   │
+│ [UserMenu ▾] │  429 → disabled composer + retry countdown         │
+└──────────────┴────────────────────────────────────────────────────┘
+```
+
+### Sidebar
+
+Top to bottom, four zones:
+
+1. **Brand** — logo/wordmark, doubles as a link to `/chat`.
+2. **Primary action + nav** — a prominent **New chat** button (starts a fresh conversation: clears the active thread, sends the next message with no `threadId`); below it the primary nav: **Chat**, **Trips**, **Profile/Settings**.
+3. **Thread list** (scrollable, fills the remaining height) — the caller's conversations, most recently active first (the API's order). The active thread is highlighted; `title === null` renders a muted *"New conversation"* placeholder. **Thread actions live on the row**: hover/focus reveals a `⋯` `DropdownMenu` with **Rename** (dialog with a D8 `InputField`; renaming permanently opts out of auto-titling — say so in the dialog's description) and **Delete** (an `AlertDialog` confirm — the delete is irreversible and the transcript is not archived, so the confirm copy states that). After a turn completes the list refetches, which is when auto-titles appear.
+4. **User menu** (footer) — avatar + display name, opening a `DropdownMenu`: theme toggle (light/dark), Settings (change password), **Log out**, **Log out of all devices**. An unverified account shows a small badge here in addition to the non-blocking banner.
+
+### Chat screen
+
+- **Header:** the open thread's title (or the placeholder) on the left; on the right the same rename/delete actions as the sidebar row, scoped to the open thread. A brand-new conversation (no thread yet, or a refused start that withheld `X-Thread-Id`) shows "New conversation" and no actions.
+- **Conversation:** a centred reading column (roughly `max-w-3xl`) inside AI Elements `Conversation` with autoscroll and the scroll-to-bottom button. User messages are right-aligned bubbles; assistant messages fill the column. Within an assistant message the part order is whatever the stream produced: `Reasoning` collapsed by default, `Tool` cards compact (with the `untrustedContent` hint when marked), the approval `Confirmation` card visually distinct (accent border; primary Approve, outline Decline; both disabled once answered), streamed markdown via `Response`.
+- **Transient agent steps:** the `data-agent-step` chain-of-thought renders as an ephemeral strip attached to the in-flight assistant message and collapses when the turn finishes — never as a message, never persisted (it will be absent from history, and that is correct).
+- **Composer:** AI Elements `PromptInput` pinned to the bottom of the column. Enter sends, Shift+Enter breaks a line; a character counter appears near the 4000 limit; while streaming the send button becomes **stop**; under a 429 the composer disables and shows the `Retry-After` countdown.
+- **Scroll-up history:** reaching the top of the loaded transcript fetches the next (older) page per the backwards-pagination contract, prepending without scroll jump.
+
+### Trips & profile screens
+
+- **Trips list:** a card grid — title, destination, date range, `status` as a shadcn `Badge`, day count. Card click → detail.
+- **Trip detail:** two-pane on desktop — the day-by-day **timeline** (Stage 4's `TripPreview` renderer) on the left, the **map** sticky on the right; stacked (timeline, then map) under `lg`. Header carries title + status with the `PATCH`-able controls (rename, status select) and delete.
+- **Profile/Settings:** a single centred column of D8 forms in sections — profile, travel preferences, security (change password). No sidebar-within-a-page; the left app sidebar is the only navigation.
+
+### Empty & edge states (fixed here because they encode contracts)
+
+- **No threads:** the chat area shows a welcome block with AI Elements `Suggestion` chips (example travel prompts) — the first send creates the thread.
+- **Refused first turn:** the decline renders in place (styled via `data-tripwire`), but **no sidebar entry appears** and the header stays "New conversation" — the blueprint makes the withheld-`X-Thread-Id` contract visible rather than surprising.
+- **No trips:** an empty state pointing at chat ("plan one with the agent") with a `POST /trips` manual-create as the secondary action.
+- **Pending approval on load:** the rehydrated confirmation card renders at the bottom of the transcript, above the composer.
+
+### What the blueprint does NOT fix
+
+Exact spacing, radii, shadows, typography scale, iconography details (HugeIcons per the preset), animation, and colour accents — all deferred to implementation with the `frontend-design` skill. The blueprint is the map; the skill draws the streets.
+
+## Dependency table (destined for `docs/02-tech-stack.md`)
+
+| Dependency | Rationale (hard-rule-1) |
+|---|---|
+| `react`, `react-dom` 19 | Fixed stack. |
+| `vite` | Fixed build tool. |
+| `tailwindcss` v4 | Fixed; shadcn theming. |
+| `@ai-sdk/react` ^3 | `useChat` for the v6 UI message stream (pairs with backend `ai@6.0.244`). |
+| `ai` ^6 | `DefaultChatTransport`, stream types, `readUIMessageStream`. |
+| `ai-elements` (CLI) | shadcn-based AI/chat components; installs source, not a runtime dep. |
+| `@tanstack/react-query` 5.101.4 | All non-chat fetching/caching/mutations. |
+| `axios` 1.x | HTTP client + interceptors for single-flight refresh. |
+| `react-router` ^8 | Routing (data mode, protected routes). |
+| `react-map-gl` ^8.1 + `mapbox-gl` ^3 (≥3.5.0) | Declarative Mapbox GL v3 map for itinerary rendering (D4). |
+| `react-hook-form` + `@hookform/resolvers` | Form state + Zod resolver; consumed exclusively through the D8 form layer. |
+| `zod` ^4 | Boundary validation, mirrors backend (D5). |
+| `sonner` | Toasts (rate-limit, errors) — shadcn's recommended toast. |
+| `vitest` + `@testing-library/react` (dev) | Minimal smoke tests. |
+| **Rejected: `zustand`** | Not added — module holder + Context meets the need (D3). |
+| **Rejected: `next-themes`** | Not added — Next-oriented; the shadcn Vite dark-mode uses a small custom `ThemeProvider` (Context + `.dark` class on `<html>`). |
+| **Deferred: `date-fns`** | Arrives only with `DateTimeField`, which no Phase-4 feature needs (D8 deferral). |
+
+## Risks & mitigations
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| AI SDK v6 client/server version skew | Med | High | Pin `ai@^6` + `@ai-sdk/react@^3` (never v4 — npm `latest` is now 4.0.58, which targets ai v7); assert the pair rule in the dependency table; smoke-test a real stream early in Stage 3. |
+| AI Elements assume Next.js | Low | Med | Components ship a `"use client"` directive that Vite ignores; they wrap shadcn/ui and `useChat` and work on Vite + React. `Response` (streaming markdown) and `Confirmation` are the load-bearing ones — install and render early; if any component pulls a Next-only import, we own the source and strip it. **[verify at install]** |
+| Approval continuation merge complexity | High | High | Primary: `prepareSendMessagesRequest` `api`-override to `/agent/chat/approval` (Stage 4). Fallback: manual `readUIMessageStream` + `setMessages` merge. Confirm server omits the continuation message id **[verify at install]**. |
+| Ported D8 components target a different shadcn registry generation than the preset scaffolds | Med | Low | The components import the `Field` family, `InputGroup`, and Base-UI-style `render` props; verify against the `b1Z6BvbGa` output at Stage 2 and adjust imports — the pattern (FormBase render-prop over `Controller`) survives either generation. Lucide→HugeIcons swap is cosmetic and can be incremental. |
+| `react-router-dom` name drift | High | Low | Install `react-router` (v8, ESM-only); update imports; recorded as [API DRIFT]. |
+| Zod 4 + `@hookform/resolvers` compatibility | Low | Med | `@hookform/resolvers` 5.2.2 supports Zod 4; if the classic `zodResolver` hits the known resolver issue, use the `standardSchemaResolver` path. **[verify at install]** |
+| `react-map-gl` React 19 support | Low | Med | v8.1 (current 8.1.2) supports React 19 + Mapbox GL v3 (requires `mapbox-gl >= 3.5.0`); lazy-load; if issues, fall back to direct `mapbox-gl` in an effect (D4 fallback). |
+| Free-tier model quota slows live demo | Med | Med | Script the demo flows; pre-warm; keep prompts short; have a recorded fallback; surface `MODEL_UNAVAILABLE` 503 gracefully. |
+| Mapbox free-tier map-load ceiling | Low | Low | Mapbox's pricing gives 50,000 free web map loads/month (a load is counted "every time Mapbox GL JS initializes on a webpage or in a web app"; overage bills at $5 per 1,000 loads) — ample for a thesis demo. Lazy-load the map so only trip-detail views count. |
+| Stream 401 after body starts (no envelope) | Med | Med | Resolve auth *before* the stream: pre-flight refresh + pre-stream 401 retry in `authThreadFetch` (D7). |
+
+## Thesis relevance
+
+The frontend is where the thesis's core principles — **transparency** and **bounded autonomy** (docs/00-project-overview.md §3.2) — become *demonstrable* rather than merely implemented server-side.
+
+| Thesis theme | Frontend demonstration |
+|---|---|
+| Bounded autonomy / human-in-the-loop | The HITL approval cards (Stage 4): the model cannot write preferences or save a trip without an explicit human approve/decline against a separate, JWT-scoped endpoint. This is the visible enactment of the approval-gated write tools. |
+| Transparency of reasoning & action | Reasoning parts (collapsible), `Tool` call display, and the transient `data-agent-step` chain-of-thought make the agent's steps observable in real time. |
+| Guardrails / scope control | `data-tripwire` rendering shows refusals as first-class, styled declines, demonstrating the three-layer scope guardrail to the user. |
+| Trust boundaries | The `untrustedContent` "external content" hint surfaces the backend's trust marking to the user — data-provenance awareness in the UI. |
+| Durable, auditable state | Trips as the source of truth, rendered as an itinerary timeline + map, and preferences as a closed versioned document, show the system's durable state directly. |
+| Validation at every boundary | The D8 form layer mirrors the backend's Zod-at-the-boundary philosophy on the client: one schema is the source of a form's shape, enforced at input time — the same argument, both sides of the wire. |
+| MCP-derived capability | The map and trip data ultimately trace to MCP-integrated tools (Mapbox MCP optional; travel-profile MCP), and the UI renders their durable outputs without assuming the agent can "see" a map. |
+
+## Out of scope
+
+- Deployment, hosting, production CORS/cookie-domain, CI/CD.
+- Comprehensive/e2e test coverage; visual regression.
+- i18n / RTL / localisation.
+- Generated OpenAPI client.
+- SSR/SSG/PWA/offline.
+- Any new backend endpoint (the frontend consumes the existing 30 operations only).
+- D8 field components without a Phase-4 consumer (`TextareaField`, `OtpField`, `DateTimeField` + `date-fns`).
+
+## Phase-level Definition of Done
+
+- [ ] All six stages' DoDs met.
+- [ ] A user can register/verify/login, chat with streaming responses, see agent steps and reasoning, hit a guardrail refusal, approve/decline a `save_trip` and an `update_preferences`, reload mid-approval and recover, browse trips with a working map, edit preferences and see them affect the next turn, and manage account/password — all against the live backend with in-memory-only access tokens and single-flight refresh.
+- [ ] Every form in the application is built from the D8 layer (`FormBase` + fields) over a feature Zod schema; no inline `Controller`s.
+- [ ] `docs/06-frontend-conventions.md` finalised and registered in `CLAUDE.md §2/§8`; Plan 04 registered in `CLAUDE.md §4`; `§4.8` Phase-5 handoff note written; `frontend/README.md` present.
+- [ ] Dependency table merged into `docs/02-tech-stack.md`; three agent skills registered in `docs/07-agent-skills.md §5`.
+- [ ] Smoke tests pass; comprehensive FE testing explicitly recorded as deferred.
