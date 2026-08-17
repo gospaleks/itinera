@@ -11,6 +11,7 @@ import { appRoutes } from "@/config/appRoutes"
 import { Brand } from "@/components/common/Brand"
 import { UserMenu } from "@/components/common/UserMenu"
 import { Button } from "@/components/ui/button"
+import { ThreadList } from "@/features/threads/components/ThreadList"
 import {
   Sidebar,
   SidebarContent,
@@ -90,19 +91,13 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
 
-        {/* THREAD LIST — owned by stage 3.
-            The zone is here rather than added later so the sidebar's proportions
-            are settled now: it takes the remaining height and scrolls, the rest
-            of the sidebar does not. Stage 3 fills it from GET /agent/threads
-            with the row actions the Design blueprint specifies (rename, delete),
-            and the "New conversation" placeholder for a thread whose title has
-            not been generated yet. */}
+        {/* The zone takes the remaining height and scrolls; the rest of the
+            sidebar does not. Its proportions were settled at stage 2 as a
+            placeholder so that filling it here changed nothing above it. */}
         <SidebarGroup className="min-h-0 flex-1">
           <SidebarGroupLabel>Conversations</SidebarGroupLabel>
-          <SidebarGroupContent className="overflow-y-auto">
-            <p className="px-2 py-1.5 text-xs text-muted-foreground">
-              Your conversations will appear here.
-            </p>
+          <SidebarGroupContent className="scrollbar-thin scrollbar-thumb-sidebar-border scrollbar-track-transparent hover:scrollbar-thumb-muted-foreground/50 overflow-y-auto">
+            <ThreadList />
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
