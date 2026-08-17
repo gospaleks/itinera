@@ -377,7 +377,9 @@ export function createTravelAgent(
      * that it marks rather than detects — see the processor's own note on why
      * that makes it a hint and not a boundary.
      */
-    outputProcessors: shieldToolResults ? [new ToolResultShieldProcessor()] : [],
+    outputProcessors: shieldToolResults
+      ? [new ToolResultShieldProcessor()]
+      : [],
     /**
      * `toolHttp` is empty in production: the defaults *are* the production
      * configuration, and nothing in `src/` passes anything here.

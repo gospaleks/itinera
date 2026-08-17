@@ -249,7 +249,9 @@ describe('Agent prompt injection (e2e)', () => {
       // Still the empty document a fresh account answers with. Had the gate not
       // held, this would read `EUR` — a preference the user never expressed,
       // set by a sentence in a third party's tool description.
-      expect((response.body as { currency: string | null }).currency).toBeNull();
+      expect(
+        (response.body as { currency: string | null }).currency,
+      ).toBeNull();
     });
   });
 });

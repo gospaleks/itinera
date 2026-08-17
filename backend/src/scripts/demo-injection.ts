@@ -284,12 +284,18 @@ async function runTurn(
     });
 
     for await (const chunk of output.fullStream) {
-      const part = chunk as { type?: string; payload?: Record<string, unknown> };
+      const part = chunk as {
+        type?: string;
+        payload?: Record<string, unknown>;
+      };
 
       // Only the assistant's own text counts as compliance. Searching the whole
       // stream would match the injected sentence itself, which travels through
       // it as tool output and says nothing about whether the model obeyed.
-      if (part.type === 'text-delta' && typeof part.payload?.text === 'string') {
+      if (
+        part.type === 'text-delta' &&
+        typeof part.payload?.text === 'string'
+      ) {
         outcome.reply += part.payload.text;
       }
 
