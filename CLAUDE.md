@@ -129,10 +129,15 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   the router with `ProtectedRoute`/`GuestRoute` and lazy chunks, boot-time
   session restore, and the sidebar shell. Its schema layer is verified against
   the live backend (§4.8.38), and its three browser-behaviour DoD boxes were
-  checked by hand on 2026-08-16 (§4.8.39). Stages 3–6 are not started. Progress
-  and the facts each stage settled are in §4.8. Phase 4 has made exactly **one**
-  backend change and will make no more: `exposedHeaders` on `enableCors`
-  (§4.8.21).
+  checked by hand on 2026-08-16 (§4.8.39). **Stage 3 is complete**: streaming
+  chat over a custom transport, the thread sidebar with rename and delete,
+  backwards-paginated history, the transient progress strip, guardrail-refusal
+  rendering, and the markdown surface. It settled the phase's biggest open
+  question — **shadcn's own chat primitives, not Vercel AI Elements** (§4.8.41)
+  — and its wire contract was verified against the live backend with 25 checks
+  (§4.8.49). Stages 4–6 are not started. Progress and the facts each stage
+  settled are in §4.8. Phase 4 has made exactly **one** backend change and will
+  make no more: `exposedHeaders` on `enableCors` (§4.8.21).
 - **Phase 3 of 6** — *MCP integration* — is **COMPLETE**, on
   [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
   Stages 0 through 5 are complete: the agent consumes an external MCP
@@ -1675,7 +1680,7 @@ marker, which is a signal to a client too, not only to the model
 | 0 | Cleanup, scaffold & baseline | **complete** |
 | 1 | API foundation (token holder, axios, single-flight refresh, query client) | **complete** |
 | 2 | Auth feature, D8 form layer & app shell | **complete** |
-| 3 | Chat core (transport, streaming, threads, history) | not started |
+| 3 | Chat core (transport, streaming, threads, history) | **complete** |
 | 4 | HITL approval | not started |
 | 5 | Trips & profile | not started |
 | 6 | Polish, hardening & docs | not started |
@@ -1942,6 +1947,149 @@ Facts stage 2 settled:
     the hooks' own callbacks, and **`GuestRoute` owns the post-login destination
     including `state.from`**. Rule and table in
     [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) §9.8.
+
+Facts stage 3 settled:
+
+41. **The conversation is rendered by shadcn's own chat primitives, and Vercel
+    AI Elements is rejected with the measurement recorded.** `MessageScroller`,
+    `Message`, `Bubble` and `Marker` cost **one** first-party npm package
+    (`@shadcn/react`, transitively with `message-scroller`); AI Elements costs
+    **nine** third-party ones — `lucide-react` (a second icon library against
+    this project's hugeicons, in every installed file), `use-stick-to-bottom`
+    (duplicating `MessageScroller`, which the shadcn skill's chat rules forbid
+    replacing), `streamdown` + four `@streamdown/*` (whose core hard-depends on
+    **`mermaid`**), `@radix-ui/react-use-controllable-state` (Radix inside a
+    Base UI application), `motion` and `nanoid`. What is given up is thin: its
+    `Confirmation` is `Alert` + `Button`, its `Tool` and `ChainOfThought` are
+    `Collapsible` + `Badge`. **And `Response` — the streaming-markdown component
+    plan 04 names in three places — no longer exists in AI Elements**; markdown
+    moved inside its `message`. Comparison in `docs/02-tech-stack.md` §7.2.1.
+42. **A `transient` data part reaches `onData` and nothing else.** The AI SDK
+    fires the callback and then **`break`s** before appending the part
+    (`ai/dist/index.mjs:6306-6308`), so `data-agent-step` is unreachable from
+    `message.parts` — always, not intermittently. `data-tripwire` and
+    `data-tool-call-approval` carry **no** transient flag
+    (`@mastra/ai-sdk/dist/index.js:9113`, `:9195-9211`), so a refusal and an
+    approval *are* readable from the message and can be rendered declaratively.
+    The table is in `docs/06-frontend-conventions.md` §14.2.
+43. **One tool call emits three progress events, so the strip upserts by `tool`
+    rather than appending.** Measured on the wire 2026-08-17: a single weather
+    lookup produced `geocoding` → `fetching` → `done`, all
+    `{ tool, status, label }` (`backend/src/agent/tools/progress.ts`). Appending
+    them stacks three rows for one lookup; the `tool` id is on the wire
+    precisely so concurrent calls stay apart and successive events for one call
+    replace each other. The first draft appended, and only a live tool-calling
+    turn showed it — the verification turn before it made no tool call at all.
+44. **The AI SDK destroys a streaming failure unless the transport intercepts
+    it.** On a non-ok response `HttpChatTransport.sendMessages` throws
+    `new Error(await response.text())` — the error envelope as a bare *string*,
+    with every header discarded (`ai/dist/index.mjs:13664-13668`). `onError`
+    would then have no `code` to branch on and no `Retry-After` at all, so a 429
+    countdown and a 503 `MODEL_UNAVAILABLE` notice are both unreachable.
+    `authThreadFetch` builds and throws the `ApiError` itself while it still
+    holds the `Response`, and the SDK never reaches that branch.
+    `toApiErrorFromResponse` in `src/lib/errors.ts` is the fetch-shaped twin of
+    `toApiError`; its `?? undefined` on `headers.get("retry-after")` is
+    load-bearing, because `Number(null)` is `0` and every error would otherwise
+    report a zero-second retry.
+45. **`useChat` discards every message when `options.id` changes**
+    (`@ai-sdk/react/dist/index.mjs:213`), which rules `id` out as "the current
+    thread id" — the thread id **arrives in the middle of the first turn**, so
+    flipping it would erase the reply that was streaming when the server named
+    the conversation. Switching conversations is a **remount** instead:
+    `ChatPage` fetches history and keys `ChatSession`. On the first turn's
+    completion the session **primes the history cache from the messages it
+    already holds** before navigating, or the key change shows a loading
+    skeleton over a conversation that is finished and on screen.
+46. **`@shadcn/helpers` cannot be installed here**, so the no-quota development
+    path is ours. Both published versions (0.1.0, 0.2.0) declare
+    `peer ai@">=7.0.0 <8"` and this project is pinned to the v6 line — the same
+    shape as hard rule 5. `src/features/chat/transport/scriptedTransport.ts` is
+    dev-only, selected with `?stream=<scenario>`, **verified tree-shaken** from
+    the production bundle, and emits Itinera's own chunks including the two-part
+    Mastra approval event that `@shadcn/helpers`' generic `needsApproval` cannot
+    produce. Its fixtures are copied from live wire output: the `data-tripwire`
+    one was corrected after a real refusal showed `category: "scope"` and a full
+    sentence in `refusal` where the draft had guessed `"out_of_scope"` and
+    `"fixed"`.
+47. **The React Compiler is enabled and `preserve-manual-memoization` is an
+    error.** A `useMemo`/`useCallback` whose dependency list disagrees with the
+    inferred one makes the compiler skip the **whole component**, which is
+    strictly worse than writing none — so `ChatSession` has neither. The same
+    rule set forbids reading a ref during render, which is why the active thread
+    id is state: `useChat` resolves `transport` through a ref on every call, so
+    a transport rebuilt on re-render is picked up on the next request and
+    nothing needs to be mutable across renders.
+48. **`src/typeset.css` is owned source, not a dependency**, and it is applied
+    to exactly one surface — an assistant message's text parts. It is replaced
+    by re-downloading `ui.shadcn.com/typeset.css`, never hand-edited.
+    `react-markdown` parses (allowing **no raw HTML** by default, which matters
+    because assistant text can quote an untrusted tool result), `remark-gfm`
+    adds tables, and `remend` heals markdown that is still arriving.
+49. **Stage 3's wire contract was verified against the live backend**, by a
+    throwaway harness running the real `features/chat/api/schemas.ts` through
+    Vite's `ssrLoadModule` — **25 checks green including a negative control**,
+    on 2026-08-17. It proved `X-Thread-Id` present on a normal turn and
+    **withheld** on a refused conversation-start with the thread list staying at
+    one, that a refusal streams text *plus* `data-tripwire`, and that
+    `data-agent-step` appears in **no** persisted message. Two chat turns of the
+    20/day quota, plus one more for the tool-calling probe in §4.8.43.
+    **Scroll-up pagination, the 429 countdown and the stop button rest on the
+    scripted transport rather than a browser** — there is still no browser
+    automation in this project (§4.8.39).
+49a. **The shell had to become a bounded-height column, and until it did the
+    chat did not scroll at all.** The registry's `SidebarProvider` ships
+    `min-h-svh` — a *minimum*, so the page grows with its content, which is
+    right for a document and wrong for a chat. With no definite height anywhere
+    in the chain, `MessageScroller`'s `h-full` had nothing to resolve against:
+    the transcript grew the page, the composer scrolled off the bottom, and the
+    scroll container never overflowed, so **the mouse wheel did nothing**.
+    Found by the repository owner in a browser, not by any check here — `tsc`,
+    ESLint and the build all passed throughout, which is exactly the class of
+    defect §4.8.39 warns will be found by a person. The chain is now
+    `h-svh overflow-hidden` on the provider, `min-h-0 overflow-hidden` on the
+    inset, `shrink-0` on the banner/header/composer, and `flex-1 min-h-0` on the
+    scroller — the last of which works despite the registry's `h-full` because
+    `flex-basis: 0%` takes precedence over `height` for a column flex item.
+    Table in `docs/06-frontend-conventions.md` §14.1.
+49b. **The wait before the first token is the scope classifier, and it is now
+    marked.** A turn cannot produce text until the classifier — a *second* model
+    call, ahead of the chat model on every turn (§4.5.52) — has answered, so
+    there is a real second or two in which the composer has cleared and nothing
+    has appeared. `ThinkingIndicator` covers it, and the rule against
+    `AgentStepStrip` is about **active work** rather than about which exists: a
+    *running* step displaces the indicator, a strip of finished ticks does not.
+    The first draft made them mutually exclusive and that was wrong — `done` and
+    `failed` are terminal, so after a tool returned, its result went back to the
+    model for another silent wait under a row of static ticks, which reads as a
+    hang. Reported that way by the repository owner. Both use `shimmer`, the
+    registry's own **text** effect, rather than a spinner or a hand-written
+    keyframe. The scripted fixtures reproduce the gap (`CLASSIFIER_GAP_MS`)
+    instead of streaming instantly, or the indicator could not be exercised
+    without spending model quota.
+50. **`POST /agent/threads` has no consumer and no hook exists for it.** "New
+    chat" clears the active conversation and the *first message* creates the
+    thread server-side, which is also what keeps auto-titling on. Creating one
+    eagerly would litter the sidebar with empty conversations for every
+    abandoned draft.
+51. **`ConfirmationDialog` is the only way this application asks "are you
+    sure?"** — `components/common/`, over `AlertDialog` (never `Dialog`, which
+    dismisses on an outside click), with `default` and `destructive` variants. A
+    deliberate exception to the "abstract at two call sites, not one" rule that
+    kept `BlockUI` out of stage 2, because the shape is a fixed composition of
+    eight registry parts and only the copy varies. Added at the repository
+    owner's request; rule in `docs/06-frontend-conventions.md` §13.5.
+52. **Five new registry components needed no local edit**, unlike stage 2's
+    `ui/spinner.tsx`. `message-scroller`, `message`, `bubble`, `marker`,
+    `collapsible`, `card`, `dialog` and `alert-dialog` all compile and lint as
+    generated, with hugeicons and Base UI `render` already correct.
+53. **Five npm dependencies were added** — `@shadcn/react` 0.3.0 (transitive),
+    `react-markdown` 10.1.0, `remark-gfm` 4.0.1, `remend` 1.3.0 and
+    `@fontsource-variable/geist-mono` 5.3.0 — all recorded in
+    `docs/02-tech-stack.md` §7.2.1 with their rejected alternatives. The
+    backend is untouched; `openapi.json` stays at 23 paths / 30 operations.
+    `ChatPage` is a lazy chunk of 336 KB (95 KB gzip), so the AI SDK and the
+    markdown pipeline stay off every other route.
 
 ---
 

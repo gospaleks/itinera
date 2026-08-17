@@ -754,6 +754,50 @@ shadcn registry's `toast` component wraps `@base-ui/react/toast` and exports
 `sonner` would have shipped a second toast system alongside a primitive the
 project already has.
 
+### 7.2.1 Added at stage 3 (installed 2026-08-17)
+
+| Dependency | Version | Rationale (hard rule 1) |
+|---|---|---|
+| `@shadcn/react` | 0.3.0 | Arrives transitively with the registry's `message-scroller`. First-party, headless, and it is the whole runtime cost of the chat UI |
+| `react-markdown` | 10.1.0 | Renders assistant prose. Emits **plain unstyled HTML**, which is exactly what `typeset` styles, and allows **no raw HTML** by default — load-bearing, since assistant text can quote an untrusted tool result |
+| `remark-gfm` | 4.0.1 | Tables, strikethrough and autolinks. The agent writes day-by-day tables |
+| `remend` | 1.3.0 | Heals markdown that is still arriving, so an open `**` or fence does not render as literal characters and then reflow. **Zero dependencies**, and it is the package `streamdown` uses internally for this |
+| `@fontsource-variable/geist-mono` | 5.3.0 | `--font-mono`, which `typeset` needs for code spans |
+
+`src/typeset.css` is **owned source, not a dependency** — 12 KB downloaded from
+`ui.shadcn.com/typeset.css`, committed, and replaced by re-downloading rather
+than hand-edited.
+
+**Rejected: Vercel AI Elements.** Plan 04 stages 3–5 were written against it, and
+the conflict was left for stage 3 to settle (`06-frontend-conventions.md` §7).
+Measured against the live registries on 2026-08-17, the shadcn primitives cost
+**one** first-party npm package and AI Elements costs nine third-party ones:
+`lucide-react` (a second icon library, in every installed file, against this
+project's hugeicons), `use-stick-to-bottom` (duplicating `MessageScroller`,
+which the shadcn skill's chat rules forbid replacing),
+`streamdown` + `@streamdown/{code,math,mermaid,cjk}` (whose core hard-depends on
+**`mermaid`**), `@radix-ui/react-use-controllable-state` (Radix inside a Base UI
+application), `motion`, and `nanoid`. What would have been gained is thin: its
+`Confirmation` is `Alert` + `Button`, its `Tool` and `ChainOfThought` are
+`Collapsible` + `Badge`. And **`Response`, the streaming-markdown component plan
+04 names, no longer exists in AI Elements** — markdown moved inside its `message`
+via streamdown. Its sources were read as reference; none was installed.
+
+**Rejected: `streamdown`.** The markdown renderer AI Elements now uses. It ships
+its own Tailwind classes, which would fight `typeset` rather than compose with
+it, and its dependency list is 16 packages including `mermaid`.
+
+**Rejected: `@shadcn/helpers`.** It provides exactly the scripted transport
+stage 3 wanted (`createChat().user().assistant()`), and **cannot be installed
+here**: both published versions (0.1.0, 0.2.0) declare
+`peer ai@">=7.0.0 <8"`, while this project is pinned to the v6 line against the
+backend (§7.3). Taking it past its peer range for a development convenience is
+the shape of mistake hard rule 5 exists to prevent. The fixtures in
+`src/features/chat/transport/scriptedTransport.ts` replace it, are dev-only, and
+emit chunk shapes copied from the live wire — including the two-part Mastra
+approval event, which `@shadcn/helpers`' generic `needsApproval` does not
+produce.
+
 ### 7.3 The AI SDK pair rule
 
 `ai` and `@ai-sdk/react` version together, and the npm `latest` tag points at the

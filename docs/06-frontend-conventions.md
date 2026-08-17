@@ -217,7 +217,8 @@ produces broken or non-idiomatic code.
 | `sonner` for toasts (dependency table) | The scaffold's base is **Base UI**, and the shadcn rule is that Base UI projects use the registry `toast` component. `sonner` was installed at stage 0 and removed the same day; it is not a dependency. |
 | `zod ^4` installs cleanly | `npm install zod` alongside `ai@6` resolves to **3.25.76**, because `@ai-sdk/*` peers accept `^3.25.76 \|\| ^4.1.8` and npm picks the lower satisfying version. `zod@^4` must be requested explicitly; it is now pinned at 4.4.3, matching the backend exactly. |
 | `ai` and `@ai-sdk/react` at `latest` | `latest` is `ai@7` / `@ai-sdk/react@4`, which target each other and **not** this backend. The v6 line is behind the `ai-v6` dist-tag. See §8. |
-| Vercel AI Elements render the conversation (stages 3–4) | Not yet false, but no longer obviously right: shadcn now ships its own chat primitives (`MessageScroller`, `Message`, `Bubble`, `Marker`, `Attachment`) and the skill's critical rules mandate them for chat UI in a shadcn project. Stage 3 decides and records; stage 0 only notes the conflict. |
+| Vercel AI Elements render the conversation (stages 3–4) | **Settled at stage 3: they do not.** The conversation is shadcn's own `MessageScroller` / `Message` / `Bubble` / `Marker`, which cost **one** first-party npm package against AI Elements' nine third-party ones — and `Response`, the streaming-markdown component the plan names, has since been **removed** from AI Elements. Full comparison in [`02-tech-stack.md`](02-tech-stack.md) §7.2.1; the chat law is §14 below. |
+| `Response` (AI Elements) renders streaming markdown | It no longer exists. Markdown is `react-markdown` + `remark-gfm` + `remend`, styled by shadcn `typeset` — §14.3. |
 | `npx skills add https://github.com/shadcn/ui` | The plan already corrects this to `shadcn-ui/ui`; both the source and the skill name are as installed in [`07-agent-skills.md`](07-agent-skills.md) §3. |
 | **[verify at install]** that the scaffold's shadcn primitives match the ported D8 components | They match **exactly** — checked against the live `base-vega` registry sources before writing any code. `Field` takes `orientation`, `FieldError` takes `errors?: Array<{message?: string} \| undefined>`, `InputGroupButton` has a real `icon-xs` size, Base UI `Select.Value` takes `placeholder` and a `ReactNode \| ((value) => ReactNode)` child, `Checkbox` takes `onCheckedChange`. The port needed **no structural change** — only the Lucide→HugeIcons swap and one a11y fix. |
 | The app has both a `/profile` and a `/settings` route | One page. The plan's own Design blueprint describes a *single* centred column holding "profile, travel preferences, security (change password)", so `/settings` had nothing of its own to show and put two sidebar entries on one destination. `settings` was removed from `appRoutes.ts` at stage 2. |
@@ -635,6 +636,35 @@ render"** — its stated purpose is "prevents rendering 0 or NaN". The hazard is
 non-boolean operand, not `&&`. One rule satisfies both. See
 [`07-agent-skills.md`](07-agent-skills.md) §4.
 
+### 13.5 A confirmation is `ConfirmationDialog`, never a hand-built `AlertDialog`
+
+`components/common/ConfirmationDialog.tsx`. Two variants, and the difference is
+not cosmetic:
+
+- **`destructive`** marks an action that **cannot be undone**. It changes the
+  default icon, the action button's variant, and the confirm label's register
+  together.
+- **`default`** is everything else, including actions that are merely
+  significant. Reaching for `destructive` to add emphasis is how an interface
+  teaches people to click through red buttons.
+
+Everything else is props: `title`, `description`, `icon`, `confirmLabel`,
+`cancelLabel`, `isPending`.
+
+**Always an `AlertDialog`, never a `Dialog`.** The two differ in exactly the
+property that matters here — an alert dialog does not dismiss on an outside
+click, because the answer must be deliberate. A confirmation built from `Dialog`
+looks identical and is dismissible by accident.
+
+A destructive confirmation's `description` must say **what is lost**. "Are you
+sure?" with nothing after it is not a confirmation.
+
+This is a deliberate exception to §13.4's "a wrapper abstracted from two call
+sites is a guess": the *shape* here is not being guessed at — a confirmation is
+a fixed composition of eight registry parts, and only the copy varies. Without
+it every site repeats ~40 lines whose only interesting content is four strings,
+and re-decides the accessible wiring each time.
+
 ### 13.4 `BlockUI` — stage 3, not before
 
 A wrapper that decides pending / error / empty / data once, so §13.1 and §13.2
@@ -652,3 +682,267 @@ boot gate and `/users/me`) — the auth screens are mutations, which report
 two call sites is a guess at what the other call sites will need. Stage 3 has
 five at once (thread list, message history, pending approval) and introduces it
 there.
+
+**Built at stage 3**, `components/common/BlockUI.tsx`. `skeleton` is required
+rather than optional — every caller here knows the shape of its result, and a
+required prop is what stops a spinner appearing in a slot with a known size.
+`isEmpty` defaults to "an empty array", so anything else must say so. The error
+branch reads `error.code`, never `error.message`, for the reason in §9.7.
+
+---
+
+## 14. Chat law (stage 3)
+
+### 14.1 The conversation is shadcn's chat primitives
+
+`MessageScroller` / `Message` / `Bubble` / `Marker`, and everything AI-specific
+— reasoning, tool card, progress strip, composer — is composed from primitives
+already installed. Vercel AI Elements was measured against them and rejected;
+the numbers are in [`02-tech-stack.md`](02-tech-stack.md) §7.2.1.
+
+**`MessageScroller` owns scroll behaviour and nothing else may.** Streaming
+follow, yielding when the user scrolls up, `scrollAnchor` on the turn's user
+message, and `preserveScrollOnPrepend` for backwards pagination are all built
+in. There is no `useStickToBottom`, no `ResizeObserver` and no `scrollTop`
+arithmetic anywhere in `features/chat/`, and adding one is a regression rather
+than a fix. Where composition genuinely cannot express something, read state
+from `useMessageScroller` / `useMessageScrollerVisibility` instead.
+
+The composer is `InputGroup` + `InputGroupTextarea` + `InputGroupButton` — never
+a raw `Textarea` inside an `InputGroup`.
+
+**The shell is a bounded-height column, and every link in the chain must say
+so.** This is the one layout rule in the project that breaks loudly when it is
+broken, and it broke once already:
+
+| Element | Required classes | Why |
+|---|---|---|
+| `SidebarProvider` | `h-svh overflow-hidden` | The registry ships `min-h-svh` — a *minimum*, which lets the page grow with its content. Right for a document, wrong for a chat |
+| `SidebarInset` | `min-h-0 overflow-hidden` | A flex item does not shrink below its content unless told to |
+| the banner, the header, the composer | `shrink-0` | Otherwise they surrender their height to the transcript instead of it scrolling |
+| `MessageScroller` | `flex-1 min-h-0` | It ships `h-full`, which claims the whole parent and leaves the composer none |
+
+With any of these missing the symptom is the same and does not look like a
+layout bug: the transcript grows the page, the composer scrolls off the bottom,
+and **the mouse wheel does nothing** — because the scroll container never
+overflows, so there is nothing for it to scroll.
+
+`flex-1` works on `MessageScroller` despite its `h-full` because `flex-basis: 0%`
+takes precedence over `height` for a column flex item; the scroller then takes
+exactly the space the composer does not.
+
+**`ScrollArea` is not an option for the transcript, and this is not a
+preference.** The shadcn chat rules name `MessageScroller` and say not to reach
+for `ScrollArea`, and the reason is mechanical: `ScrollArea` brings its own
+scroll container, while streaming follow, `scrollAnchor`, `preserveScrollOnPrepend`
+and `MessageScrollerButton` all operate on the viewport element `MessageScroller`
+owns. Swapping it in does not restyle the scrollbar — it removes four behaviours
+and leaves the jump-to-latest button inert.
+
+### 14.1.1 Scrollbars are styled with `scrollbar-color`, not replaced
+
+A scroll container this project owns carries three utilities:
+
+```
+scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent
+hover:scrollbar-thumb-muted-foreground/50
+```
+
+The registry's `message-scroller` already sets `scrollbar-width: thin`, but it
+sets a **`scrollbar-color` only under `data-autoscrolling:`** — where it makes
+the bar transparent so it disappears while the view is following a stream. In
+the resting state no colour is set at all, so the thumb falls back to the
+operating system's, which is the grey slab Windows draws and the thing that
+makes an otherwise finished screen look unfinished.
+
+These are Tailwind 4's own utilities and they write the same
+`--tw-scrollbar-thumb` custom property the registry's variant writes, so the two
+compose instead of fighting: while autoscrolling the `[data-autoscrolling]`
+selector still wins on specificity and the bar stays hidden; the moment the user
+scrolls, it appears in the theme's border colour. Colours come from tokens
+(`--border`, `--sidebar-border`, `--muted-foreground`), so dark mode needs no
+`dark:` override — §13's rule, unchanged.
+
+Applied to the transcript viewport and to the sidebar's conversation list. Any
+new scroll container gets the same three.
+
+### 14.2 Transient parts and persisted parts are different channels
+
+This is the single most confusing thing about the stream, so it is a table.
+
+| Part | Transient? | Where a client reads it | Survives a reload? |
+|---|---|---|---|
+| `data-agent-step` | **yes** | `onData` **only** | no — and that is correct |
+| `data-tripwire` | no | `message.parts` *and* `onData` | no — a refused turn persists nothing |
+| `data-tool-call-approval` | no | `message.parts` | until the run resolves |
+| `text`, `reasoning`, `tool-*` | no | `message.parts` | yes |
+
+The mechanism is not a convention: a chunk carrying `transient: true` fires
+`onData` and then **`break`s** before the part is appended
+(`ai/dist/index.mjs:6306-6308`). So looking for `data-agent-step` in
+`message.parts` finds nothing — always, not intermittently.
+
+**`data-agent-step` is upserted by its `tool` id, never appended.** One tool call
+emits several events as it progresses — verified on the wire 2026-08-17, a single
+weather lookup produced `geocoding` → `fetching` → `done`. Appending them stacks
+three rows for one lookup; the `tool` field is on the wire precisely so
+concurrent calls stay apart and successive events for one call replace each
+other.
+
+**An unrecognised part renders nothing, silently.** The part union is the AI
+SDK's and grows with every tool the agent gains; throwing or rendering a
+placeholder would turn a forward-compatible stream into a broken screen. The
+schema layer makes the same choice — `parts` is `z.array(z.unknown())`, because
+a closed union would *strip* an unknown part rather than reject it.
+
+### 14.2.1 The wait before the first token is marked, and by exactly one thing
+
+A turn does not begin producing text immediately: the **scope classifier is a
+second model call that runs ahead of the chat model on every turn** (`CLAUDE.md`
+§4.5.52), so there is a real second or two in which the composer has cleared and
+nothing has appeared. Unmarked, that reads as a dropped message.
+
+Two components cover it, and the rule between them is about **active work**, not
+about which one exists:
+
+- `AgentStepStrip` shows whenever there are steps at all.
+- `ThinkingIndicator` shows whenever **nothing is actively running** and the
+  assistant has produced nothing drawable — which is true before the first step,
+  and true again between a tool returning and the model resuming.
+
+So a running step displaces the indicator, and a strip of finished ticks does
+not. That second case is not hypothetical: `done` and `failed` are terminal, and
+after a tool returns its result goes back to the model for another silent wait.
+A strip of static ticks through that wait reads as a hang — which is exactly how
+it was first reported.
+
+The progression is deliberately vague-to-specific: "Thinking…" gives way to
+"Locating Niš…", and back to "Thinking…" while the model digests the answer.
+
+The condition for the indicator asks whether the **assistant** has produced
+anything drawable, not whether the last message has content — immediately after
+sending, the last message is the *user's*, which does have content, so the
+simpler test hides the indicator exactly when it is needed.
+
+`shimmer`, never a spinner and never a custom keyframe. It is the registry's own
+utility, it is what `ReasoningBlock` and `AgentStepStrip` already use for
+in-progress text, and it is a **text** effect (`background-clip: text`) — a word
+that breathes rather than a widget that spins.
+
+The scripted fixtures reproduce the gap (`CLASSIFIER_GAP_MS`) rather than
+streaming instantly, or the indicator would be untestable without spending model
+quota — the same reasoning that keeps the fixtures' payload shapes copied from
+the live wire.
+
+### 14.2.2 A gated tool call has no state of its own, so the badge infers it
+
+`input-available` on a tool part means "the call was made, no output came back",
+and that is **two** situations. While the turn is live it means the tool is
+working. Once the turn has ended it means the tool never ran — either the stream
+was interrupted, or, far more often, the call is gated behind an approval and
+the run is suspended in `mastra_workflow_snapshot`.
+
+`ToolCard` therefore takes `streaming` and shows "Running" with a spinner only
+in the first case; the second is "Waiting for approval", with no spinner. A
+spinner that can never resolve is not a neutral default — after a reload it is
+the whole screen's worth of evidence that the application has hung, which is how
+it was first reported.
+
+### 14.2.3 An approval renders the proposal, not the payload
+
+The point of a human-in-the-loop gate is that a **person** decides, and a person
+cannot decide about a JSON object. `save_trip` renders as an itinerary,
+`update_preferences` as a list of fields; the literal payload stays available
+behind "Show exact request".
+
+Those readers (`ProposedTrip`, `ProposedPreferences`) are deliberately
+**lenient**, which is a departure from §10's validate-at-the-boundary rule and
+the one place it is correct to depart. These args are the *model's* proposal:
+they have not been through the tool's own validation, and this card is the one
+screen where a malformed proposal could be **seen** rather than merely rejected.
+A schema that threw here would replace the evidence with an error.
+
+Note that `data-*` parts are **not persisted** — `mastra_messages` holds
+`step-start`, `text` and `tool-invocation` only (`CLAUDE.md` §4.5.47) — so after
+a reload the approval card is gone and only the tool part remains. Nothing is
+lost: the run's snapshot is the source of truth and
+`GET /agent/threads/{id}/pending-approval` reads the args back out of it. Doing
+so is stage 4's, along with the approve and decline controls.
+
+### 14.3 Markdown: one surface, one stylesheet
+
+`react-markdown` + `remark-gfm` parse; `remend` heals markdown that is still
+arriving; `src/typeset.css` styles it. Applied to **exactly one surface** — an
+assistant message's text parts, via `features/chat/components/Markdown.tsx`. Not
+user bubbles, not tool cards, not the progress strip.
+
+`react-markdown` allows no raw HTML by default, and that default is
+security-relevant rather than incidental: assistant text can quote a tool result,
+and a tool result is untrusted input ([`05-security-model.md`](05-security-model.md)).
+
+`Markdown` is `memo`ised on its text because it re-renders on **every delta**.
+
+### 14.4 The transport, and the two things only it can do
+
+`features/chat/transport/`. Chat does not go through axios (plan 04 D7): the
+token must stay in a header and the body must stay a stream.
+
+- **It calls the same `refreshAccessToken`** as the axios interceptor, from
+  `lib/session.ts`. Two single-flight implementations are two racers, and a
+  replayed refresh is treated as theft (§9.3).
+- **It builds the `ApiError` itself.** Left alone the SDK answers a non-ok
+  response with `new Error(await response.text())` — the envelope as a bare
+  string, headers discarded (`ai/dist/index.mjs:13664-13668`) — so `onError`
+  would have no `code` to branch on and no `Retry-After` at all. `authThreadFetch`
+  throws `toApiErrorFromResponse(response)` while it still holds the `Response`,
+  and the SDK never reaches that branch.
+- **A pre-stream 401 is the only recoverable one**, and only `UNAUTHENTICATED`
+  qualifies (§9.4). It must be resolved *before* the body streams, because after
+  that there is no error envelope at all (§14.5).
+- It reads `X-Thread-Id` from the response and **returns the `Response`
+  untouched**. Reading `response.body` here would lock the stream the SDK is
+  about to consume; the error path reads a `clone()`.
+
+### 14.5 Failure after the status line has no envelope
+
+| Condition | What the UI does |
+|---|---|
+| pre-stream 401 `UNAUTHENTICATED` | refreshed and retried once inside the transport; invisible |
+| pre-stream 503 `MODEL_UNAVAILABLE` | toast; the composer stays usable |
+| 429 `RATE_LIMITED` | toast plus a disabled composer counting `Retry-After` down. Never the server's own message (§9.7) |
+| mid-stream truncation | `onFinish`'s `isDisconnect`, or a non-`ApiError` in `onError`. A "response was interrupted" `Marker` on the message — not a toast, not a crash |
+| user pressed stop | `onFinish`'s `isAbort`. No notice at all |
+
+### 14.6 A thread switch is a remount
+
+`useChat` recreates its `Chat` and discards every message when `options.id`
+changes (`@ai-sdk/react/dist/index.mjs:213`). That rules `id` out as "the current
+thread id", because **the thread id arrives in the middle of the first turn** —
+the server names the conversation in `X-Thread-Id`, and flipping `id` then would
+erase the reply that was streaming when it arrived.
+
+So `ChatPage` fetches history and mounts `<ChatSession key={threadId ?? "new"}>`;
+React's `key` does the resetting and `useChat` is given no `id` at all. When the
+first turn finishes, `ChatSession` **primes the history cache from the messages
+it already has** and only then navigates — without that, the key change would
+show a loading skeleton over a conversation that is finished and on screen.
+
+### 14.7 A turn with no `X-Thread-Id` creates nothing
+
+Not an edge case to guard against but the contract (`CLAUDE.md` §4.7.2): the one
+turn that both started a conversation and was refused as out of scope has its
+thread withdrawn and its header withheld. No sidebar entry, no navigation, no
+title. The decline renders in place and the next message starts a conversation
+properly.
+
+### 14.8 Manual memoisation must match what the React Compiler infers
+
+The compiler is enabled here, and `react-hooks/preserve-manual-memoization` is
+an **error**. A `useMemo`/`useCallback` whose dependency list disagrees with the
+inferred one makes the compiler skip the *whole component* — strictly worse than
+writing none. `ChatSession` therefore has neither; the compiler memoises it.
+
+The same rule set rejects reading a ref during render, which is why the active
+thread id is state rather than a ref: `useChat` resolves its `transport` through
+a ref on every call, so a transport rebuilt on re-render is picked up on the next
+request and nothing needs to be mutable across renders.

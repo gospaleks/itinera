@@ -425,11 +425,130 @@ will be found by a person, not by a run.
 **Settles for later stages:** the transport, the message-part switchboard, and the thread lifecycle that Stage 4 extends for approvals.
 
 **Definition of Done:**
-- [ ] First message on a fresh thread captures `X-Thread-Id` and reuses it next turn.
-- [ ] A guardrail-refused first turn creates NO sidebar entry and shows a styled decline.
-- [ ] History renders via one message type; scroll-up loads older pages correctly (page 0 newest).
-- [ ] Stop aborts server generation; a mid-stream truncation shows a graceful "response interrupted" state, not a crash.
-- [ ] 429 shows a countdown; agent-step progress shows transiently and disappears on finish.
+- [x] First message on a fresh thread captures `X-Thread-Id` and reuses it next turn.
+- [x] A guardrail-refused first turn creates NO sidebar entry and shows a styled decline.
+- [x] History renders via one message type; scroll-up loads older pages correctly (page 0 newest).
+- [x] Stop aborts server generation; a mid-stream truncation shows a graceful "response interrupted" state, not a crash.
+- [x] 429 shows a countdown; agent-step progress shows transiently and disappears on finish.
+
+**What the ticks rest on, 2026-08-17.** `npm run typecheck`, `npm run lint` and
+`npm run build` all pass. The wire contract was verified against the **live
+backend** by a throwaway harness that loaded the real
+`features/chat/api/schemas.ts` through Vite's `ssrLoadModule` and ran it over
+real responses — the same method stages 1 and 2 used, and deleted afterwards.
+**25 checks, all green, including a negative control** proving the schemas can
+still reject.
+
+What it established, none of it re-derivable by reading code:
+
+| Check | Result |
+|---|---|
+| `X-Thread-Id` readable on a chat response | present |
+| `X-Thread-Id` on a refused conversation-start | **withheld**, and the thread list stayed at one |
+| stream chunk types | `start`, `start-step`, `text-start/delta/end`, `finish-step`, `finish` |
+| a refusal's chunks | text **plus** `data-tripwire`, with **no** `transient` flag — so it reaches `message.parts` |
+| persisted part types after a turn | `text` only; **no** `data-agent-step` |
+| `GET /agent/threads`, `…/messages`, `…/pending-approval`, `PATCH …` | all parse against the client schemas |
+
+A second, focused probe spent one more turn on a question that **must** call a
+tool, because the first turn did not and `data-agent-step` is what the progress
+strip is built on. It found the shape on the wire is `{ tool, status, label }`
+and that **one tool call emits three events** — `geocoding` → `fetching` →
+`done`. That is the finding that changed the code: the strip upserts by `tool`
+rather than appending, or a single weather lookup stacks three rows.
+
+**Three things are not covered by any automated check**, and the reason is
+stage 2's unchanged (§4.8.39): no browser automation exists in this project.
+Scroll-up pagination, the 429 countdown and the stop button were built against
+the scripted transport (departure 3) rather than clicked through in a browser.
+The scripted fixtures are themselves copied from live wire output, not invented
+— the `data-tripwire` fixture was corrected after the live run showed
+`category: "scope"` and a full sentence in `refusal`, where the first draft had
+guessed. A fixture that guesses is a fixture that passes while the real shape
+fails.
+
+**Departures from this plan, and corrections to it.**
+
+1. **AI Elements is not used, and one of its named components no longer
+   exists.** This plan's Stage 3 and 4 tasks are written around
+   `Conversation`/`Message`/`Response`/`Tool`/`Confirmation`. Measured against
+   the live registries: the shadcn primitives cost **one** first-party npm
+   package (`@shadcn/react`, transitively with `message-scroller`) and AI
+   Elements costs **nine** third-party ones — including `lucide-react` against
+   this project's hugeicons, `use-stick-to-bottom` duplicating `MessageScroller`,
+   `@radix-ui/react-use-controllable-state` inside a Base UI application, and
+   `streamdown`, whose core hard-depends on **`mermaid`**. And **`Response` has
+   been removed from AI Elements** — markdown moved inside its `message`. Its
+   sources were read as reference; none was installed. Full comparison in
+   [`02-tech-stack.md`](../02-tech-stack.md) §7.2.1, the resulting law in
+   [`06-frontend-conventions.md`](../06-frontend-conventions.md) §14.
+2. **Markdown is `react-markdown` + `remark-gfm` + `remend`, styled by shadcn
+   `typeset`** — a stylesheet built for streaming (`margin-block-start` only, no
+   forward-looking selectors, so an appended block never restyles the ones above
+   it). `react-markdown` allows no raw HTML by default, which matters because
+   assistant text can quote an untrusted tool result. `src/typeset.css` is owned
+   source, replaced by re-downloading rather than edited.
+3. **The no-quota development path is our own transport, because
+   `@shadcn/helpers` cannot be installed.** Stage 0's research block recommends
+   it; both published versions declare `peer ai@">=7.0.0 <8"` and this project is
+   pinned to the v6 line. `transport/scriptedTransport.ts` replaces it — dev-only,
+   tree-shaken from production (verified: no fixture string appears in the built
+   bundle), selected with `?stream=<scenario>`, and it emits **Itinera's** chunks
+   including the two-part Mastra approval event that `@shadcn/helpers`' generic
+   `needsApproval` cannot produce.
+4. **A thread switch is a remount, not a `useChat` `id` change.** `useChat`
+   recreates its `Chat` and discards every message when `options.id` changes
+   (`@ai-sdk/react/dist/index.mjs:213`), and **the thread id arrives mid-turn** —
+   so using it as `id` would erase the first reply of every new conversation at
+   the moment the server named it. `ChatPage` keys `ChatSession` instead, and
+   primes the history cache from the messages it already holds before navigating,
+   so the remount is invisible rather than a skeleton over a finished
+   conversation.
+5. **The transport builds its own `ApiError`, and this plan does not anticipate
+   it.** On a non-ok response the SDK throws `new Error(await response.text())` —
+   the envelope as a bare string with the headers discarded
+   (`ai/dist/index.mjs:13664-13668`). `onError` would therefore have no `code`
+   and no `Retry-After`, making this stage's own "429 → countdown" and
+   "`MODEL_UNAVAILABLE` → toast" requirements unreachable. `authThreadFetch`
+   throws while it still holds the `Response`; `toApiErrorFromResponse` was added
+   to `lib/errors.ts` for it.
+6. **`POST /agent/threads` has no consumer and no hook was written.** This plan
+   lists creating a thread up front. Nothing needs it: "New chat" clears the
+   active conversation and the *first message* creates it server-side, which is
+   also what keeps auto-titling on. A `useCreateThread` with no call site is dead
+   code, and creating threads eagerly would litter the sidebar with empty ones
+   for every abandoned draft.
+7. **`ConfirmationDialog` was added at the repository owner's request.** A shared
+   `components/common/` wrapper over `AlertDialog` with `default` and
+   `destructive` variants, rather than each site rebuilding the eight-part
+   composition. Recorded as a deliberate exception to the "abstract at two call
+   sites, not one" rule in
+   [`06-frontend-conventions.md`](../06-frontend-conventions.md) §13.5, with the
+   reason the shape is not a guess.
+8. **The React Compiler rejected the first draft's manual memoisation.**
+   `react-hooks/preserve-manual-memoization` is an error in this project, and a
+   `useMemo`/`useCallback` whose deps disagree with the inferred set makes the
+   compiler **skip the whole component**. `ChatSession` now has neither. The same
+   rule set forbids reading a ref during render, which is why the active thread
+   id is state — `useChat` resolves `transport` through a ref per call, so
+   nothing needs to be mutable across renders.
+9. **Stage 3 renders the approval and cannot answer it, deliberately.** Plan 04
+   scopes approve/decline to stage 4, and the boundary is real rather than
+   arbitrary: answering is a *second* HTTP request whose response streams the
+   continuation of the same assistant message. But rendering it is stage 3's,
+   because a client that ignores both approval parts shows an **empty assistant
+   message** (§4.7.4). `PendingApprovalNotice` therefore shows what is proposed
+   — an itinerary for `save_trip`, a field list for `update_preferences`, with
+   the raw payload demoted behind a disclosure — and `ToolCard` reports a gated
+   call as "Waiting for approval" rather than "Running", because after a reload
+   the turn has ended and a spinner that can never resolve reads as a hang.
+   Stage 4 adds the controls and the `pending-approval` rehydration that brings
+   the card back after a reload; until then the run stays suspended and nothing
+   is lost.
+10. **Five shadcn components arrived with zero local edits**, unlike stage 2's
+   `spinner.tsx`. `message-scroller`, `message`, `bubble`, `marker` and
+   `collapsible` (plus `card`, `dialog`, `alert-dialog`) all compile and lint as
+   generated, with hugeicons and Base UI `render` already correct.
 
 ### Stage 4 — HITL approval (hardest integration point)
 
