@@ -61,7 +61,10 @@ export function VerifyEmailBanner() {
   }
 
   return (
-    <Alert className="rounded-none border-x-0 border-t-0">
+    // `shrink-0` because the shell is a bounded-height flex column since stage
+    // 3: without it the banner would give up its own height to the chat
+    // transcript below rather than the transcript scrolling.
+    <Alert className="shrink-0 rounded-none border-x-0 border-t-0">
       <HugeiconsIcon icon={MailValidation01Icon} aria-hidden="true" />
       <AlertTitle>Confirm your email address</AlertTitle>
       <AlertDescription className="flex flex-wrap items-center gap-x-3 gap-y-2">

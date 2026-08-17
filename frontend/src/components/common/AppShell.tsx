@@ -23,10 +23,24 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 export function AppShell() {
   return (
     <TooltipProvider>
-      <SidebarProvider>
+      {/*
+        The shell is a **bounded-height** column, and every link in the chain
+        below says so. The registry ships the wrapper as `min-h-svh` — a
+        *minimum*, which lets the page grow with its content — and that is right
+        for an ordinary document and wrong for a chat: with no definite height
+        anywhere, the transcript grows the page instead of scrolling inside it,
+        the composer scrolls off the bottom, and the scroll container never
+        becomes scrollable at all, so the mouse wheel does nothing.
+
+        So: `h-svh` makes the height definite, `overflow-hidden` stops the
+        document itself from scrolling, and each descendant carries `min-h-0` so
+        it may shrink below its content — which a flex item does not do by
+        default, and which is what actually hands the overflow to the scroller.
+      */}
+      <SidebarProvider className="h-svh overflow-hidden">
         <AppSidebar />
 
-        <SidebarInset className="min-w-0">
+        <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
           <VerifyEmailBanner />
 
           <div className="flex min-h-0 flex-1 flex-col">
