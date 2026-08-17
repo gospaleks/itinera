@@ -160,6 +160,71 @@ function codeForStatus(status: number): ApiErrorCode {
  * timeout; and an aborted request. Anything this function throws would be
  * thrown from inside a `catch`, replacing the real failure with a second one.
  */
+/**
+ * The same normalisation, for a `fetch` `Response` instead of an axios error.
+ *
+ * The streaming chat endpoint is the only thing in this application that does
+ * not go through axios (plan 04 D7 — the token must stay in a header and the
+ * body must stay a stream), so its failures arrive as a `Response` object and
+ * `toApiError` cannot see them.
+ *
+ * **This exists because of what the AI SDK does otherwise.** On a non-ok
+ * response `HttpChatTransport.sendMessages` throws
+ * `new Error(await response.text())` (`ai/dist/index.mjs:13664-13668`) — a bare
+ * `Error` whose *message* is the envelope JSON as a string, with the headers
+ * discarded. `useChat`'s `onError` would then have no `code` to branch on and no
+ * `Retry-After` at all, so a 429 could not show a countdown and a 503
+ * `MODEL_UNAVAILABLE` could not be told from a genuine fault. The transport's
+ * custom `fetch` therefore builds the error itself, while it still holds the
+ * real `Response`, and throws that instead.
+ *
+ * Reads a clone, so the caller's response body stays untouched.
+ */
+export async function toApiErrorFromResponse(
+  response: Response,
+): Promise<ApiError> {
+  // `?? undefined` is load-bearing: `headers.get` answers `null` for an absent
+  // header, and `Number(null)` is `0` — which is finite and non-negative, so a
+  // response with no `Retry-After` would report a retry delay of zero seconds.
+  // The axios path never hits this because a missing key reads as `undefined`.
+  const retryAfterSeconds = readRetryAfter({
+    "retry-after": response.headers.get("retry-after") ?? undefined,
+  })
+
+  let body: unknown
+  try {
+    body = await response.clone().json()
+  } catch {
+    // An empty body, an HTML error page, or a truncated one. Not a failure —
+    // the status still carries a usable answer, which is what the fallback
+    // below is for.
+    body = undefined
+  }
+
+  const parsed = ErrorEnvelopeSchema.safeParse(body)
+
+  if (parsed.success) {
+    const envelope = parsed.data
+    return new ApiError({
+      message: envelope.message,
+      status: response.status,
+      code: isServerErrorCode(envelope.code)
+        ? envelope.code
+        : codeForStatus(response.status),
+      details: envelope.details,
+      requestId: envelope.requestId,
+      retryAfterSeconds,
+    })
+  }
+
+  return new ApiError({
+    message: "The server returned an unexpected response.",
+    status: response.status,
+    code: codeForStatus(response.status),
+    retryAfterSeconds,
+  })
+}
+
 export function toApiError(error: unknown): ApiError {
   if (error instanceof ApiError) return error
 
