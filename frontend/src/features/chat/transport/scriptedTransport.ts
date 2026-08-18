@@ -5,6 +5,7 @@ import type {
   AgentStepData,
   ItineraUIMessage,
 } from "@/features/chat/api/schemas"
+import { readApprovalAnswer } from "@/features/chat/transport/chatTransport"
 
 /**
  * A scripted chat transport, for development only.
@@ -50,6 +51,8 @@ export const SCENARIOS = [
   "refusal",
   "untrusted",
   "approval",
+  "approval-preferences",
+  "approval-limited",
   "rate-limited",
   "model-unavailable",
   "truncate",
@@ -115,6 +118,188 @@ function agentStep(
       transient: true,
     },
   }
+}
+
+/** A gated call, as the wire carries one. */
+interface GatedCall {
+  runId: string
+  toolCallId: string
+  toolName: string
+  args: Record<string, unknown>
+}
+
+const SAVE_TRIP_CALL: GatedCall = {
+  runId: "run-abc",
+  toolCallId: "call-3",
+  toolName: "save_trip",
+  args: {
+    title: "Three days in Ohrid",
+    itinerary: {
+      destination: "Ohrid",
+      startDate: "2026-09-11",
+      endDate: "2026-09-13",
+      currency: "MKD",
+      days: [
+        {
+          day: 1,
+          date: "2026-09-11",
+          summary: "The old town, on foot",
+          items: [
+            { title: "Samuel's Fortress", startTime: "09:00", place: "Ohrid" },
+            { title: "Church of St John at Kaneo", startTime: "11:30" },
+          ],
+        },
+        {
+          day: 2,
+          date: "2026-09-12",
+          summary: "The lake",
+          items: [{ title: "St Naum", startTime: "13:00", place: "St Naum" }],
+        },
+      ],
+    },
+  },
+}
+
+/**
+ * A **sparse** patch, which is what makes this fixture worth having: three of
+ * the eleven fields, so the card is exercised on the rule that an absent key is
+ * untouched rather than cleared. `null` and `[]` are the two ways to clear.
+ */
+const UPDATE_PREFERENCES_CALL: GatedCall = {
+  runId: "run-def",
+  toolCallId: "call-7",
+  toolName: "update_preferences",
+  args: {
+    budgetTier: "mid",
+    interests: ["food", "history"],
+    homeAirport: null,
+  },
+}
+
+/**
+ * A turn that ends in a question rather than an answer.
+ *
+ * **The two tool-input chunks are not decoration.** A `tool-approval-request`
+ * resolves an *existing* tool part by id and throws
+ * `UIMessageStreamError: No tool invocation found` when there is none
+ * (`ai/dist/index.mjs:6157`, `:5770`). The real stream cannot hit that — Mastra
+ * emits `tool-call` before it suspends — but the first version of this fixture
+ * omitted them and so could only ever have produced that error. A fixture whose
+ * shape is a guess passes while the real shape fails, which is the failure this
+ * whole module exists to avoid.
+ *
+ * Then two parts for one event, in the order the backend emits them
+ * (`@mastra/ai-sdk/dist/index.js:9195-9211`).
+ */
+function suspendingTurn(intro: string, call: GatedCall): Beat[] {
+  return [
+    { pause: CLASSIFIER_GAP_MS },
+    { chunk: { type: "start" } },
+    { chunk: { type: "start-step" } },
+    ...streamText("t1", intro),
+    {
+      chunk: {
+        type: "tool-input-start",
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+      },
+    },
+    {
+      chunk: {
+        type: "tool-input-available",
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        input: call.args,
+      },
+    },
+    {
+      chunk: {
+        type: "tool-approval-request",
+        approvalId: `${call.runId}::${call.toolCallId}`,
+        toolCallId: call.toolCallId,
+      },
+    },
+    {
+      chunk: {
+        type: "data-tool-call-approval",
+        id: call.toolCallId,
+        data: {
+          runId: call.runId,
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          args: call.args,
+        },
+      },
+    },
+    { chunk: { type: "finish", finishReason: "tool-calls" } },
+  ]
+}
+
+/**
+ * What `POST /agent/chat/approval` streams back.
+ *
+ * **No `start` chunk**, deliberately and load-bearingly. Mastra suppresses it on
+ * a resume (`@mastra/core/dist/agent-Dj30gJa3.js:25752`), which is precisely why
+ * the continuation merges into the assistant message already on screen instead
+ * of opening a second one. A fixture that emitted `start` would show a merge
+ * working here and splitting in production.
+ *
+ * And on a **decline there is no tool chunk at all** — Mastra marks the call
+ * `output-denied` on the stored message and `continue`s without enqueuing
+ * anything (`:24525-24540`). So the part stays `approval-requested` on the wire,
+ * and the client is what has to write the answer onto it. This fixture is the
+ * only place that claim is tested: if `ChatSession` ever stops writing it, the
+ * card here sits under live Approve/Decline buttons after being answered.
+ */
+function continuationBeats(scenario: Scenario, approved: boolean): Beat[] {
+  if (scenario === "approval-limited") {
+    return [
+      {
+        fail: new ApiError({
+          message: "ThrottlerException: Too Many Requests",
+          status: 429,
+          code: "RATE_LIMITED",
+          retryAfterSeconds: 21,
+        }),
+      },
+    ]
+  }
+
+  const call =
+    scenario === "approval" ? SAVE_TRIP_CALL : UPDATE_PREFERENCES_CALL
+
+  if (!approved) {
+    return [
+      { pause: CLASSIFIER_GAP_MS },
+      { chunk: { type: "start-step" } },
+      ...streamText(
+        "t2",
+        "Understood — I have not saved anything. Tell me what to change and I will draft it again.",
+      ),
+      { chunk: { type: "finish-step" } },
+      { chunk: { type: "finish", finishReason: "stop" } },
+    ]
+  }
+
+  return [
+    { pause: CLASSIFIER_GAP_MS },
+    { chunk: { type: "start-step" } },
+    {
+      chunk: {
+        type: "tool-output-available",
+        toolCallId: call.toolCallId,
+        output: { ok: true },
+      },
+    },
+    ...streamText(
+      "t2",
+      scenario === "approval"
+        ? "Saved. You will find it under Trips."
+        : "Saved — I will plan with that from now on.",
+    ),
+    { chunk: { type: "finish-step" } },
+    { chunk: { type: "finish", finishReason: "stop" } },
+  ]
 }
 
 function scenarioBeats(scenario: Scenario): Beat[] {
@@ -242,37 +427,17 @@ function scenarioBeats(scenario: Scenario): Beat[] {
       ]
 
     case "approval":
-      // Two parts for one event, in the order the backend emits them
-      // (`@mastra/ai-sdk/dist/index.js:9195-9211`). Stage 4 renders the card
-      // from the second; a client that ignores both shows an empty message.
-      return [
-        { chunk: { type: "start" } },
-        { chunk: { type: "start-step" } },
-        ...streamText("t1", "I can save that itinerary for you."),
-        {
-          chunk: {
-            type: "tool-approval-request",
-            approvalId: "run-abc::call-3",
-            toolCallId: "call-3",
-          },
-        },
-        {
-          chunk: {
-            type: "data-tool-call-approval",
-            id: "call-3",
-            data: {
-              runId: "run-abc",
-              toolCallId: "call-3",
-              toolName: "save_trip",
-              args: {
-                title: "Three days in Ohrid",
-                itinerary: { destination: "Ohrid", days: [] },
-              },
-            },
-          },
-        },
-        { chunk: { type: "finish", finishReason: "tool-calls" } },
-      ]
+      return suspendingTurn(
+        "I can save that itinerary for you.",
+        SAVE_TRIP_CALL,
+      )
+
+    case "approval-preferences":
+    case "approval-limited":
+      return suspendingTurn(
+        "I can remember that for next time.",
+        UPDATE_PREFERENCES_CALL,
+      )
 
     case "rate-limited":
       return [
@@ -324,8 +489,15 @@ export function createScriptedTransport(
   { delayMs = 18 }: { delayMs?: number } = {},
 ): ChatTransport<ItineraUIMessage> {
   return {
-    sendMessages: async ({ abortSignal }) => {
-      const beats = scenarioBeats(scenario)
+    // `body` is the per-request one `sendMessage` was called with, read through
+    // the same `readApprovalAnswer` the real transport uses. Sharing the reader
+    // rather than each transport recognising a continuation its own way is what
+    // stops the fixtures from drifting into testing a shape nothing sends.
+    sendMessages: async ({ abortSignal, body }) => {
+      const answer = readApprovalAnswer(body)
+      const beats = answer
+        ? continuationBeats(scenario, answer.approved)
+        : scenarioBeats(scenario)
 
       // Thrown rather than enqueued, so it travels the same path a pre-stream
       // failure travels in `authThreadFetch` and lands in `onError` as an

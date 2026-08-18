@@ -19,6 +19,7 @@ import type {
   ItineraUIMessage,
 } from "@/features/chat/api/schemas"
 import { AgentStepStrip } from "@/features/chat/components/AgentStepStrip"
+import type { ApprovalAnswer } from "@/features/chat/components/MessagePart"
 import { MessagePart } from "@/features/chat/components/MessagePart"
 import { ThinkingIndicator } from "@/features/chat/components/ThinkingIndicator"
 
@@ -35,8 +36,11 @@ function hasVisibleContent(message: ItineraUIMessage): boolean {
   return message.parts.some((part) => {
     if (part.type === "text") return part.text.length > 0
     if (part.type === "step-start") return false
+    // Drawn by the tool part beside it, never on its own, so it is not content
+    // in its own right (see `MessagePart`).
+    if (part.type === "data-tool-call-approval") return false
     // A transient part never reaches `parts` at all, so anything else left here
-    // — reasoning, a tool call, a tripwire, an approval — is drawn.
+    // — reasoning, a tool call, a tripwire — is drawn.
     return true
   })
 }
@@ -51,6 +55,16 @@ interface MessageListProps {
   hasOlder: boolean
   loadingOlder: boolean
   onLoadOlder: () => void
+  /**
+   * Answers a gated tool call.
+   *
+   * Passed down rather than read from a context: it is one hop from the session
+   * that owns the request to the card that triggers it, and a context abstracted
+   * from a single call site is the guess §13.4 warns against.
+   */
+  onAnswer: (answer: ApprovalAnswer) => void
+  answeringToolCallId?: string
+  answerDisabled: boolean
 }
 
 /**
@@ -118,6 +132,9 @@ export function MessageList({
   hasOlder,
   loadingOlder,
   onLoadOlder,
+  onAnswer,
+  answeringToolCallId,
+  answerDisabled,
 }: MessageListProps) {
   const lastMessage = messages.at(-1)
   const streaming = status === "streaming" || status === "submitted"
@@ -234,6 +251,9 @@ export function MessageList({
                               key={`${message.id}-${index}`}
                               part={part}
                               streaming={streaming && isLast}
+                              onAnswer={onAnswer}
+                              answeringToolCallId={answeringToolCallId}
+                              answerDisabled={answerDisabled}
                             />
                           ))}
 

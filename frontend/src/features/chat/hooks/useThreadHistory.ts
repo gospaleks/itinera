@@ -4,6 +4,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiRoutes } from "@/config/apiRoutes"
 import type { ItineraUIMessage } from "@/features/chat/api/schemas"
 import { ThreadMessagesResponseSchema } from "@/features/chat/api/schemas"
+import {
+  usePendingApproval,
+  withPendingApproval,
+} from "@/features/chat/hooks/usePendingApproval"
 
 /**
  * A conversation's transcript, paginated **backwards**.
@@ -53,14 +57,24 @@ function toUIMessages(data: unknown): {
 }
 
 /**
- * Page 0 — the newest page — for a thread that is being opened.
+ * Page 0 — the newest page — for a thread that is being opened, with any
+ * suspended approval patched back into it.
  *
  * `enabled` guards the key rather than the request: `apiRoutes` segments throw
  * on an absent value by design, so a query keyed on `undefined` would fail
  * loudly instead of quietly fetching `/agent/threads/undefined/messages`.
+ *
+ * ## Why the approval is folded in here rather than read separately
+ *
+ * Both answers have to be complete *before* the session mounts, because
+ * `useChat` reads its `messages` option once at construction. Returning one
+ * `isPending` that covers both is what keeps `ChatPage`'s gate a single
+ * condition, and it means no screen can accidentally render a transcript whose
+ * approval has not been restored yet — which would show a suspended run as an
+ * unanswered tool call and offer the user nothing to press.
  */
 export function useThreadHistory(threadId: string | undefined) {
-  return useQuery({
+  const history = useQuery({
     queryKey: apiRoutes.agent.threadMessages(threadId ?? "", {
       page: 0,
       perPage: HISTORY_PER_PAGE,
@@ -72,6 +86,22 @@ export function useThreadHistory(threadId: string | undefined) {
     // user reads would also fight `useChat`'s copy of the same messages.
     staleTime: Infinity,
   })
+
+  const approval = usePendingApproval(threadId)
+
+  return {
+    /**
+     * Already scoped to "there is a thread to load": a disabled query reports
+     * `isPending` forever, since it has never fetched and never will.
+     */
+    isPending:
+      Boolean(threadId) && (history.isPending || approval.isPending),
+    messages: withPendingApproval(
+      history.data?.messages ?? [],
+      approval.data,
+    ),
+    hasMore: history.data?.hasMore ?? false,
+  }
 }
 
 /**

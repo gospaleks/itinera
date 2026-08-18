@@ -44,6 +44,59 @@ function lastUserText(messages: ItineraUIMessage[]): string {
     .join("")
 }
 
+/** An answer to a gated tool call. */
+export interface PendingAnswer {
+  toolCallId: string
+  approved: boolean
+}
+
+/**
+ * The answer travels **with the request**, as `sendMessage`'s per-call `body`.
+ *
+ * The obvious alternative — a `getPendingAnswer()` getter beside `getThreadId`
+ * — is wrong here, and quietly. `answer()` sets state and calls `sendMessage()`
+ * in the same tick, so the transport the SDK reaches for is still the one built
+ * by the *previous* render, whose closure sees the state as it was before the
+ * click: no answer, and the turn goes to the chat endpoint with an empty
+ * message. The thread id survives that pattern only because it is set by a
+ * response rather than read in the same tick it is written.
+ *
+ * A per-request body has no such window: it is the argument of the call it
+ * belongs to. `HttpChatTransport` merges it into what
+ * `prepareSendMessagesRequest` receives (`ai/dist/index.mjs:13631`), and a
+ * hand-written `ChatTransport` is handed it directly — which is what lets the
+ * scripted transport recognise a continuation without a second mechanism.
+ */
+export function approvalRequestBody(
+  answer: PendingAnswer,
+): Record<string, unknown> {
+  return { approved: answer.approved, toolCallId: answer.toolCallId }
+}
+
+/**
+ * The inverse, and the only thing that decides a request is a continuation.
+ *
+ * `object` rather than `Record<string, unknown>`, because that is how the two
+ * transports are handed a request body — `ChatRequestOptions` types it as a bare
+ * `object`, which has no index signature to read through.
+ */
+export function readApprovalAnswer(
+  body: object | undefined,
+): PendingAnswer | null {
+  if (!body) return null
+
+  const { approved, toolCallId } = body as {
+    approved?: unknown
+    toolCallId?: unknown
+  }
+
+  if (typeof approved !== "boolean" || typeof toolCallId !== "string") {
+    return null
+  }
+
+  return { approved, toolCallId }
+}
+
 export interface ChatTransportOptions {
   /** See `authThreadFetch` — not called when the header is withheld. */
   onThreadId?: (threadId: string) => void
@@ -78,19 +131,57 @@ export function createChatTransport({
      * copy would be both wasteful and a second source of truth, and the backend
      * would reject it anyway — `ChatRequestSchema` is a closed object.
      *
-     * The `api` field of the return value can override the URL per request, and
-     * that is the seam stage 4's approval continuation uses to redirect a turn
-     * to `POST /agent/chat/approval` (`ai/dist/index.d.ts:3893-3914`,
-     * `dist/index.mjs:13642`). Stage 3 always returns the chat endpoint.
+     * The `api` field of the return value overrides the URL per request
+     * (`ai/dist/index.d.ts:3893-3914`), and that is how an approval is
+     * answered: the same `useChat`, the same `fetch` with its refresh and its
+     * `ApiError` conversion, a different endpoint. The alternative — a bespoke
+     * fetch plus `readUIMessageStream` and `setMessages` — would have to
+     * re-implement status, abort and the merge by hand.
+     *
+     * **The answer never carries a `runId`.** `POST /agent/chat/approval` takes
+     * `{ threadId, approved, toolCallId? }` and finds the suspended run from the
+     * JWT, which is what makes answering somebody else's approval unexpressible
+     * rather than merely rejected (CLAUDE.md §4.6.35). The body is a
+     * `strictObject`, so sending one would be a 400 rather than an ignored key.
      */
-    prepareSendMessagesRequest: ({ messages, headers, credentials }) => {
+    prepareSendMessagesRequest: ({ messages, headers, credentials, body }) => {
       const threadId = getThreadId()
+      const answer = readApprovalAnswer(body)
+
+      if (answer) {
+        return {
+          headers,
+          credentials,
+          api: CHAT_APPROVAL_ENDPOINT,
+          body: {
+            threadId,
+            approved: answer.approved,
+            // Sent rather than omitted. Omitting it answers "the most recently
+            // suspended call", which is right almost always and wrong exactly
+            // when it matters; naming the call means a stale card answers 404
+            // instead of approving something the user never saw.
+            toolCallId: answer.toolCallId,
+          },
+        }
+      }
+
+      const message = lastUserText(messages)
+
+      if (message.length === 0) {
+        // Unreachable through the composer, which will not send an empty
+        // message. Reaching it means a turn was triggered with no user text and
+        // no pending answer — a bug in this file's callers that would otherwise
+        // surface as an opaque 400 from the server's own validation.
+        throw new Error(
+          "chatTransport: a turn was sent with neither a message nor an approval answer",
+        )
+      }
 
       return {
         headers,
         credentials,
         body: {
-          message: lastUserText(messages),
+          message,
           // Omitted rather than sent as null: `threadId` is
           // `z.uuid().optional()`, and omitting it is what asks the server to
           // start a conversation.

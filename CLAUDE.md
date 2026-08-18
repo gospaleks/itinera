@@ -135,7 +135,15 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   rendering, and the markdown surface. It settled the phase's biggest open
   question — **shadcn's own chat primitives, not Vercel AI Elements** (§4.8.41)
   — and its wire contract was verified against the live backend with 25 checks
-  (§4.8.49). Stages 4–6 are not started. Progress and the facts each stage
+  (§4.8.49). **Stage 4 is complete**: the approval card answers as well as
+  renders, over `POST /agent/chat/approval` through the same `useChat` with a
+  per-request endpoint override; the continuation merges into the same assistant
+  message; a reload mid-approval restores the card by patching the transcript
+  from the run's snapshot; and `update_preferences` shows a before → after diff.
+  It settled that **the tool part, not the `data-*` part, is the approval**
+  (§4.8.55) and that **a declined call emits no chunk at all**, so the client
+  writes that terminal state itself (§4.8.56) — both verified against the live
+  backend with 38 checks. Stages 5–6 are not started. Progress and the facts each stage
   settled are in §4.8. Phase 4 has made exactly **one** backend change and will
   make no more: `exposedHeaders` on `enableCors` (§4.8.21).
 - **Phase 3 of 6** — *MCP integration* — is **COMPLETE**, on
@@ -186,7 +194,7 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   the documentation it was written from — read the departure blocks before
   trusting §5.
 - **Active plan:** [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md),
-  stage 0 of 6 complete. Its §5 pin table and several of its stage-0 tasks were
+  stages 0–4 of 6 complete. Its §5 pin table and several of its stage-0 tasks were
   written before anything was installed, and four of them turned out to be wrong
   — the toast library, the Zod resolution, the AI SDK tags, and the stated reason
   for the dev proxy. All four are recorded in §4.8 and in
@@ -1681,7 +1689,7 @@ marker, which is a signal to a client too, not only to the model
 | 1 | API foundation (token holder, axios, single-flight refresh, query client) | **complete** |
 | 2 | Auth feature, D8 form layer & app shell | **complete** |
 | 3 | Chat core (transport, streaming, threads, history) | **complete** |
-| 4 | HITL approval | not started |
+| 4 | HITL approval | **complete** |
 | 5 | Trips & profile | not started |
 | 6 | Polish, hardening & docs | not started |
 
@@ -2090,6 +2098,76 @@ Facts stage 3 settled:
     backend is untouched; `openapi.json` stays at 23 paths / 30 operations.
     `ChatPage` is a lazy chunk of 336 KB (95 KB gzip), so the AI SDK and the
     markdown pipeline stay off every other route.
+
+Facts stage 4 settled:
+
+54. **A suspended turn persists as one assistant message carrying one
+    `input-available` tool part — no `approval` field, no `data-*` part, and no
+    text.** Measured against the live backend on 2026-08-18, and it is the fact
+    the whole stage is shaped around. The client therefore cannot render an
+    approval from what the store returns; it patches the transcript with the
+    run's snapshot (`withPendingApproval`) before `useChat` is constructed.
+    Mastra writes `approval-requested` to the store only on a path a suspend
+    never takes.
+55. **The card is driven by the *tool part*, and `data-tool-call-approval`
+    renders nothing.** The data part is emitted second, carries the same args the
+    tool part already has as `input`, and does not survive a history read. One
+    predicate — `part.approval !== undefined` — covers every state a gated call
+    passes through, live and reloaded, so there is no second render path to keep
+    in step. Plan 04's stage 4 is written the other way round.
+56. **A declined tool call emits no chunk at all, so the client writes the
+    terminal state itself.** Mastra marks it `output-denied` on the stored
+    message and `continue`s without enqueuing anything
+    (`@mastra/core/dist/agent-Dj30gJa3.js:24525-24540`). An **approved** call
+    does emit `tool-output-available`. So the two outcomes need different work
+    from the client, and the failure mode of not knowing that is silent: the
+    decline succeeds, the agent replies, and the card sits under buttons that
+    have already been used.
+57. **The continuation carries no `start` chunk and no message id**, which is
+    exactly why it merges into the assistant message already on screen
+    (`createStreamingUIMessageState` reuses an assistant `lastMessage`). Verified
+    on the wire both ways. **But the store splits the turn into two assistant
+    messages** — Mastra rotates the response message id on resume — so one bubble
+    live becomes two after a reload. Harmless; do not read it as a failed merge.
+58. **The answer travels in `sendMessage`'s per-request `body`, never in a
+    getter beside `getThreadId`.** A getter reads state that has not committed:
+    the answer is set and sent in one tick, so the transport the SDK reaches for
+    is the previous render's and posts an empty message to the *chat* endpoint.
+    The thread id survives that pattern only because it is written by a response.
+59. **`sendAutomaticallyWhen` is unused, and the guarantee is not that it is
+    unset.** `useChat` always installs a wrapper returning `?? false`
+    (`@ai-sdk/react/dist/index.mjs:205-208`), so `shouldSendAutomatically` runs
+    on every turn regardless. Answering uses `sendMessage()` with **no argument**
+    — one explicit request — because the helper re-evaluates after every stream
+    and a declined call's state would re-fire it forever (§4.8.56).
+60. **The answer is marked after the request, never before.** An optimistic flip
+    has no rollback and the approval route's own 10/min counter makes failure
+    ordinary. Ordering it this way also makes one `addToolApprovalResponse` call
+    correct for both outcomes: a no-op after an approve (the part has already
+    moved), and the only thing that resolves a decline.
+61. **A feature's `api/schemas.ts` and its read-only query hooks are now its
+    public surface**, importable across features; components and mutations are
+    not. Forced by the preferences diff — the approval card must show what a
+    change *replaces*, and `profile/` owns that document. Recorded in
+    `docs/06-frontend-conventions.md` §3, and stage 5 needs the same allowance
+    for trips.
+62. **`ConfirmationDialog` is deliberately not used for an approval**, and §13.5
+    now says so explicitly. The card names the action, renders the proposal and
+    states that nothing is saved until it is approved — it *is* the
+    confirmation, and a modal over it would ask the user to confirm a
+    confirmation while hiding the thing being confirmed.
+63. **Three stage-3 defects were fixed on the way, and the first one means the
+    approval fixture had never worked.** `tool-approval-request` resolves an
+    *existing* tool part and throws when there is none (`ai/dist/index.mjs:5770`),
+    and the fixture emitted no `tool-input-available` before it. Also:
+    `ToolCard`'s badge read "Done" for the live `approval-requested` state, and
+    every static tool card rendered its name with a `tool-` prefix.
+64. **Stage 4 added no npm dependency, no backend change and no route.**
+    `openapi.json` stays at 23 paths / 30 operations, and `src/config/` was not
+    touched — all three routes were already registered. Verification cost **four
+    model turns** (two chat, two approval) across two throwaway harnesses,
+    38 checks green including four negative controls. A thread was left
+    deliberately suspended for the manual browser pass.
 
 ---
 

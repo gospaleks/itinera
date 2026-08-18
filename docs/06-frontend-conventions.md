@@ -105,6 +105,8 @@ frontend/src/
   features/
     auth/ chat/ threads/ trips/ profile/
                   # each: components/, hooks/, api/schemas.ts, *Page.tsx
+                  # chat/ also has transport/ — the AI SDK seam, which is
+                  #   neither a component nor a hook (added in stage 3)
   components/
     ui/           # shadcn/ui — CLI-owned, see §2.2
     forms/        # FormBase.tsx + fields/ + serverErrors.ts — see §10
@@ -118,8 +120,22 @@ frontend/src/
 
 A feature owns its pages, its components, its hooks and its schemas. A component
 used by two features moves to `components/common/`; a component used by one
-stays in that feature. Nothing in `features/` imports from another feature's
-internals.
+stays in that feature.
+
+**A feature's public surface is its `api/schemas.ts` and its read-only query
+hooks. Everything else is internal.** Another feature may import those two and
+must import nothing else — not a component, not a mutation, never a page. The
+rule earns its keep the first time two features need the same *document* rather
+than the same widget: stage 4's `ApprovalCard` shows a proposed preference
+change against the one in force, so it reads `usePreferences` from `profile/`,
+which owns that document. Moving the query to `common/` instead would leave the
+feature that owns the concept unable to say what its own shape is, and copying
+the schema would give two features two ideas of one document. Stage 5 needs the
+same allowance for trips.
+
+Mutations stay private because they carry the owning feature's cache
+invalidation and its toasts (§9.8) — a second feature firing them writes another
+feature's side effects.
 
 Two directories in plan 04's tree are deliberately **not** created yet:
 `components/ai-elements/` (stage 3 decides whether Vercel AI Elements or the
@@ -223,6 +239,11 @@ produces broken or non-idiomatic code.
 | **[verify at install]** that the scaffold's shadcn primitives match the ported D8 components | They match **exactly** — checked against the live `base-vega` registry sources before writing any code. `Field` takes `orientation`, `FieldError` takes `errors?: Array<{message?: string} \| undefined>`, `InputGroupButton` has a real `icon-xs` size, Base UI `Select.Value` takes `placeholder` and a `ReactNode \| ((value) => ReactNode)` child, `Checkbox` takes `onCheckedChange`. The port needed **no structural change** — only the Lucide→HugeIcons swap and one a11y fix. |
 | The app has both a `/profile` and a `/settings` route | One page. The plan's own Design blueprint describes a *single* centred column holding "profile, travel preferences, security (change password)", so `/settings` had nothing of its own to show and put two sidebar entries on one destination. `settings` was removed from `appRoutes.ts` at stage 2. |
 | `sonner` toasts are dismissed with `toast()` | Unrelated to sonner: in the Base UI generation `<Toaster>` **wraps its children** rather than sitting beside them — it *is* the provider. Rendering it as a sibling compiles and then silently drops every `toast.add()`. |
+| The approval card is built from AI Elements' `Confirmation` family (stage 4) | Nothing to install — AI Elements is not used at all (row above). `ApprovalCard` is an `Alert` with two `Button`s, and §13.5's "a confirmation is always a `ConfirmationDialog`" is explicitly carved out for it. |
+| The card is driven by `data-tool-call-approval.args` | It is driven by the **tool part**, which carries the same args as `input`, exists first, and — unlike any `data-*` part — survives a reload. The data part renders `null`. §14.2.3. |
+| If merge-in-place is unreliable, fall back to `readUIMessageStream` + `setMessages` | Not needed, and the fallback would cost status, abort and error handling. Verified on the wire: the continuation carries **no `start` chunk** and no message id, which is exactly what makes the SDK append it to the assistant message already on screen. |
+| Approve/decline files live in `features/chat/approval/**` | They do not exist. The card is `components/ApprovalCard.tsx`, the query and its patch are `hooks/usePendingApproval.ts`, and the routing is the existing `transport/chatTransport.ts` — a fourth sibling directory for one card buys nothing (§3). |
+| `POST /agent/chat/approval` `{ threadId, approved, toolCallId? }` — send `toolCallId` optionally | Send it **always**. Omitted, the server answers "the most recently suspended call", which is right almost always and wrong exactly when it matters; naming the call makes a stale card answer 404 instead of approving something the user never saw. |
 
 ## 8. The AI SDK version pair is a hard rule
 
@@ -665,6 +686,16 @@ a fixed composition of eight registry parts, and only the copy varies. Without
 it every site repeats ~40 lines whose only interesting content is four strings,
 and re-decides the accessible wiring each time.
 
+**One thing is exempt, and it looks like the rule's best example: the approval
+card.** `ApprovalCard` asks a yes/no question about an irreversible write with
+inline buttons and no dialog at all. That is not an oversight to be tidied up.
+The card already names the action, renders the exact proposal and says nothing
+is saved until it is approved — it *is* the confirmation. Wrapping it would ask
+the user to confirm that they want to confirm, and it would hide the proposal
+behind the modal that is asking about it. The rule holds everywhere a
+confirmation interrupts something the user initiated; this one is a question the
+*agent* asked, and it belongs in the transcript where it was asked. See §14.2.3.
+
 ### 13.4 `BlockUI` — stage 3, not before
 
 A wrapper that decides pending / error / empty / data once, so §13.1 and §13.2
@@ -691,7 +722,7 @@ branch reads `error.code`, never `error.message`, for the reason in §9.7.
 
 ---
 
-## 14. Chat law (stage 3)
+## 14. Chat law (stages 3 and 4)
 
 ### 14.1 The conversation is shadcn's chat primitives
 
@@ -774,7 +805,7 @@ This is the single most confusing thing about the stream, so it is a table.
 |---|---|---|---|
 | `data-agent-step` | **yes** | `onData` **only** | no — and that is correct |
 | `data-tripwire` | no | `message.parts` *and* `onData` | no — a refused turn persists nothing |
-| `data-tool-call-approval` | no | `message.parts` | until the run resolves |
+| `data-tool-call-approval` | no | `message.parts` — but **nothing reads it**, see §14.2.3 | no — **no** `data-*` part survives a history read |
 | `text`, `reasoning`, `tool-*` | no | `message.parts` | yes |
 
 The mechanism is not a convention: a chunk carrying `transient: true` fires
@@ -834,26 +865,87 @@ streaming instantly, or the indicator would be untestable without spending model
 quota — the same reasoning that keeps the fixtures' payload shapes copied from
 the live wire.
 
-### 14.2.2 A gated tool call has no state of its own, so the badge infers it
+### 14.2.2 A gated tool call *does* have a state of its own — but only live
 
-`input-available` on a tool part means "the call was made, no output came back",
-and that is **two** situations. While the turn is live it means the tool is
-working. Once the turn has ended it means the tool never ran — either the stream
-was interrupted, or, far more often, the call is gated behind an approval and
-the run is suspended in `mastra_workflow_snapshot`.
+**Stage 4 narrowed this section, and the old reading is worth keeping because it
+explains the shape of the code.** Stage 3 said a gated call has no state and the
+badge must infer one from `input-available` plus "the turn has ended". Half of
+that is right.
 
-`ToolCard` therefore takes `streaming` and shows "Running" with a spinner only
-in the first case; the second is "Waiting for approval", with no spinner. A
-spinner that can never resolve is not a neutral default — after a reload it is
-the whole screen's worth of evidence that the application has hung, which is how
-it was first reported.
+Live, the call carries a real state: `tool-approval-request` sets the tool part
+to **`approval-requested`** and attaches `approval: { id }`
+(`ai/dist/index.mjs:6157`). Nothing has to be inferred.
 
-### 14.2.3 An approval renders the proposal, not the payload
+Persisted, it does not. Measured against the live backend on 2026-08-18: a
+suspended turn comes back as **one** assistant message whose only part is
+`{ type: "tool-update_preferences", state: "input-available" }` — no `approval`
+field, and no `data-*` part of any kind. Mastra writes `approval-requested` to
+the store only on a path a suspend never takes.
+
+So the inference survives, for a narrower case: `input-available` on a finished
+turn now means the stream was interrupted, **or** a suspended run whose approval
+has not been patched back in yet. `ToolCard`'s "Waiting for approval" badge is
+kept for it, and a `ToolCard` never shows "Running" with a spinner on a finished
+turn — a spinner that can never resolve is not a neutral default, it is the
+whole screen's worth of evidence that the application has hung, which is how it
+was first reported.
+
+The patch is `withPendingApproval`, and §14.2.3 is why it exists.
+
+### 14.2.3 The tool part is the approval — one channel, live and reloaded
+
+**`ApprovalCard` is rendered from the tool part and from nothing else.** The
+predicate is one line in `MessagePart`: a part whose `approval` is defined is an
+approval, everything else is a `ToolCard`.
+
+That is not the obvious design — the stream carries a whole part dedicated to
+the event, `data-tool-call-approval`, with the args in it — and the obvious one
+is wrong for a reason nothing in the types shows. **A `data-*` part does not
+survive a history read.** So a card built from it exists live and vanishes on
+reload, and the reloaded path needs a second renderer fed from
+`GET …/pending-approval`. Two renderers for one card is two things to keep in
+step.
+
+The tool part avoids that, because it is always there first and always survives:
+Mastra emits `tool-call` → `tool-input-available` *before* `tool-call-approval`
+(verified on the wire, 2026-08-18), so the part exists with `input` already equal
+to the approval's `args`. `data-tool-call-approval` therefore renders **`null`**.
+It is still declared in the message type — swallowing an undeclared part
+silently is worse — and `runId` on it stays required, because on the wire it
+always is.
+
+The one thing that would break the equivalence is a backend
+`toolPayloadTransform`, which rewrites the data part's `args` and leaves `input`
+alone. None is configured.
+
+Restoring the card after a reload is then a **patch, not a render path**:
+`withPendingApproval` flips the persisted `input-available` part to
+`approval-requested` and sets `approval.id`. It is pure, and idempotent *by
+identity* — it returns the array it was given unless it has something to change,
+because `ChatSession` primes the history cache with messages that already carry
+the state and the remount runs it again over them.
+
+`approval.id` is ours to choose. Live it is Mastra's `` `${runId}::${toolCallId}` ``;
+patched it is the plain `toolCallId`, because `GET …/pending-approval` returns no
+`runId` and there is nothing to imitate. Nothing reads it back — the request
+sends `toolCallId` and **never** a `runId`, which is what makes answering
+somebody else's approval unexpressible (CLAUDE.md §4.6.35). The store agrees, as
+it happens: a resolved call persists `approval: { id: "<toolCallId>", approved }`.
+
+#### It renders the proposal, not the payload
 
 The point of a human-in-the-loop gate is that a **person** decides, and a person
 cannot decide about a JSON object. `save_trip` renders as an itinerary,
-`update_preferences` as a list of fields; the literal payload stays available
-behind "Show exact request".
+`update_preferences` as a **before → after diff**; the literal payload stays
+available behind "Show exact request".
+
+The diff is why `ApprovalCard` reads `usePreferences` across a feature boundary:
+"budget → mid" is not a decision until you can see it replacing "comfort". Three
+rules fall out of the patch being **sparse** — a key absent from it is untouched
+and is not rendered at all; `null` on a scalar and `[]` on a list both read as
+*cleared*; a value never set reads as an em dash. The diff **degrades rather
+than blocks**: with no document loaded, every row shows the proposed value
+alone, which is exactly what stage 3 showed.
 
 Those readers (`ProposedTrip`, `ProposedPreferences`) are deliberately
 **lenient**, which is a departure from §10's validate-at-the-boundary rule and
@@ -862,12 +954,87 @@ they have not been through the tool's own validation, and this card is the one
 screen where a malformed proposal could be **seen** rather than merely rejected.
 A schema that threw here would replace the evidence with an error.
 
-Note that `data-*` parts are **not persisted** — `mastra_messages` holds
-`step-start`, `text` and `tool-invocation` only (`CLAUDE.md` §4.5.47) — so after
-a reload the approval card is gone and only the tool part remains. Nothing is
-lost: the run's snapshot is the source of truth and
-`GET /agent/threads/{id}/pending-approval` reads the args back out of it. Doing
-so is stage 4's, along with the approve and decline controls.
+#### And the card *is* the confirmation
+
+§13.5 says a confirmation is a `ConfirmationDialog` over `AlertDialog`. This is
+the one place that rule must not be applied. The card already states what will
+happen and asks; putting a modal on top of it asks the user to confirm that they
+want to confirm. Approve and Decline are inline `Button`s, and Decline is
+`outline` rather than `destructive` — declining destroys nothing, the agent
+answers and the conversation continues.
+
+### 14.2.4 Answering an approval: one `useChat`, a different endpoint
+
+The answer goes to `POST /agent/chat/approval`, not to the chat endpoint, and it
+streams back the **continuation of the same assistant message**. Four facts make
+that work, none of them visible in the types:
+
+1. **`prepareSendMessagesRequest` may return `api`**, overriding the endpoint for
+   one request (`ai/dist/index.d.ts:3893`). That is the whole routing mechanism:
+   same `useChat`, same custom `fetch` with its refresh and its `ApiError`
+   conversion, different URL. The alternative — a bespoke `fetch` plus
+   `readUIMessageStream` and `setMessages` — re-implements status, abort and the
+   merge by hand.
+2. **The continuation carries no `start` chunk**, so it has no message id, and
+   `createStreamingUIMessageState` reuses an assistant `lastMessage`
+   (`ai/dist/index.mjs:5729`). That is *why* it merges in place. Confirmed on the
+   wire in both directions, approve and decline.
+3. **`sendMessage()` with no argument** is the trigger — a request built from the
+   messages already held, which is exactly what a continuation is.
+   `sendAutomaticallyWhen` is deliberately unused: it re-evaluates after every
+   stream settles, so any state a continuation happens not to clear becomes an
+   infinite re-fire. Note the guarantee is **not** that the option is unset —
+   `useChat` always installs a wrapper returning `?? false`
+   (`@ai-sdk/react/dist/index.mjs:205-208`) — but that nothing makes it true.
+4. **The answer travels in `sendMessage`'s per-request `body`**, not in a getter
+   beside `getThreadId`. A getter reads React state that has not committed yet:
+   `answer()` sets state and sends in the same tick, so the transport the SDK
+   reaches for is the previous render's, which still sees no answer and posts an
+   empty message to the chat endpoint. The thread id survives that pattern only
+   because it is written by a *response*, never read in the tick it is set.
+   `readApprovalAnswer` is shared by both transports so the scripted one
+   recognises a continuation the same way the real one does.
+
+**Mark the answer after the request, never before.** An optimistic flip has no
+rollback, and the endpoint's own 10/min limit makes failure ordinary: the part
+would read `approval-responded`, the buttons would be gone, and nothing would
+have been answered. On failure the part is untouched and the card is answerable
+again — the run is still suspended, and nothing was written.
+
+The two outcomes then resolve differently, and both correctly:
+
+- **approved** — the continuation emits `tool-output-available`, so the part
+  reaches `output-available` on its own and `addToolApprovalResponse` hits its
+  own `state === "approval-requested"` guard and does nothing. `updateToolPart`
+  never clears `approval`, so the call stays visibly gated after it has run.
+- **declined** — Mastra enqueues **no chunk at all**: it marks the call
+  `output-denied` on the stored message and `continue`s
+  (`@mastra/core/dist/agent-Dj30gJa3.js:24525-24540`). The part therefore stays
+  `approval-requested` on the wire and **the client must write the terminal
+  state itself**. Without that one call the card sits under Approve and Decline
+  buttons that have already been used. After a reload the same call comes back
+  as `output-denied` — the state the client wrote by hand live.
+
+`?stream=approval` and `?stream=approval-preferences` exercise both, and
+`?stream=approval-limited` fails the *continuation* with a 429 so the
+answerable-again path can be seen without a live rate limit.
+
+**A 404 here is not an error to alarm anyone with.** `NOT_FOUND` on the approval
+route means nothing is waiting — answered in another tab, or the run finished —
+and is indistinguishable from an unknown thread by design. Both caches are
+invalidated and the user is told it was already answered.
+
+**One rate-limit sentence covers both endpoints.** They are counted separately
+server-side but both allow ten a minute, so a branched copy adds a way to be
+wrong and tells the user nothing more. The cooldown it starts must disable the
+approval buttons as well as the composer, or the user walks straight into a
+second 429.
+
+**A resolved turn is two assistant messages in the store, one on screen.** Mastra
+rotates the response message id when a run resumes, so the live merge is a single
+bubble while a later history read shows the pre-approval part and the
+continuation as separate assistant messages. Observed, harmless, and not worth
+correcting — but do not read it as a merge that failed.
 
 ### 14.3 Markdown: one surface, one stylesheet
 

@@ -60,10 +60,27 @@ export interface TripwireData {
 /**
  * The richer half of the two-part approval event (CLAUDE.md §4.7.4). The other
  * half is the protocol-level `tool-approval-request` part, which carries only
- * `approvalId` and `toolCallId`; this one carries what the user is actually
- * being asked to approve.
+ * `approvalId` and `toolCallId`.
  *
- * Stage 3 only has to not swallow it. Stage 4 renders it.
+ * **Nothing renders this, and that is stage 4's finding rather than an
+ * omission.** It is declared because it is the live wire shape and swallowing an
+ * undeclared data part silently is worse than declaring one; but everything it
+ * carries is already on the *tool* part, which exists first and survives a
+ * reload. Mastra emits `tool-call` → `tool-input-available` before
+ * `tool-call-approval` (`@mastra/ai-sdk/dist/index.js:9298`, `:9195`), so the
+ * tool part's `input` **is** these `args` and its type suffix is this
+ * `toolName`. Driving the card off one part rather than correlating two is what
+ * makes the live and reloaded paths the same path — see `withPendingApproval`.
+ *
+ * The one thing that would break that equivalence is a backend
+ * `toolPayloadTransform`, which rewrites `args` here and leaves `input` alone.
+ * None is configured.
+ *
+ * `runId` stays required: on the wire it is always present
+ * (`@mastra/ai-sdk/dist/index.js:9203`). It is deliberately *not* used —
+ * `POST /agent/chat/approval` takes `toolCallId` and finds the run from the JWT,
+ * which is what makes approving somebody else's write unexpressible
+ * (CLAUDE.md §4.6.35).
  */
 export interface ToolCallApprovalData {
   runId: string
@@ -161,18 +178,23 @@ export type ThreadMessagesResponse = z.infer<
  * `GET /agent/threads/{id}/pending-approval`, for a page reloaded mid-approval.
  *
  * `args` comes out of the run's stored snapshot rather than from the client, so
- * what the user confirms is what runs. Stage 4 consumes this; it is declared
- * here because it belongs to the same wire surface.
+ * what the user confirms is what runs.
+ *
+ * The route answers **200 either way** — `{ pending: null }` when nothing is
+ * waiting — so an absent approval is data, not an error, and needs no `catch`.
+ * There is deliberately no `runId` in the response; see `ToolCallApprovalData`.
  */
+export const PendingApprovalSchema = z.object({
+  toolCallId: z.string(),
+  toolName: z.string(),
+  args: z.record(z.string(), z.unknown()),
+  suspendedAt: z.iso.datetime(),
+})
+
+export type PendingApproval = z.infer<typeof PendingApprovalSchema>
+
 export const PendingApprovalResponseSchema = z.object({
-  pending: z
-    .object({
-      toolCallId: z.string(),
-      toolName: z.string(),
-      args: z.record(z.string(), z.unknown()),
-      suspendedAt: z.iso.datetime(),
-    })
-    .nullable(),
+  pending: PendingApprovalSchema.nullable(),
 })
 
 // ---------------------------------------------------------------------------

@@ -81,6 +81,14 @@ function StateBadge({ state, streaming }: { state: string; streaming: boolean })
     return <Badge variant="destructive">Failed</Badge>
   }
 
+  // Unreachable today — a part carrying an `approval` renders as `ApprovalCard`
+  // rather than reaching this component at all. Kept because the fallthrough
+  // below answers "Done" for every state it does not recognise, and "Done" is
+  // the one word a declined call must never show.
+  if (state === "output-denied") {
+    return <Badge variant="outline">Not approved</Badge>
+  }
+
   const awaitingOutput =
     state === "input-streaming" || state === "input-available"
 

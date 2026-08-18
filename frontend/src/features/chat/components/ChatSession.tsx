@@ -19,7 +19,11 @@ import {
   useLoadOlderMessages,
 } from "@/features/chat/hooks/useThreadHistory"
 import { useRetryCountdown } from "@/features/chat/hooks/useRetryCountdown"
-import { createChatTransport } from "@/features/chat/transport/chatTransport"
+import type { PendingAnswer } from "@/features/chat/transport/chatTransport"
+import {
+  approvalRequestBody,
+  createChatTransport,
+} from "@/features/chat/transport/chatTransport"
 import {
   createScriptedTransport,
   isScenario,
@@ -44,6 +48,21 @@ interface ChatSessionProps {
  * costs a placeholder until the next invalidation, not a broken screen.
  */
 const TITLE_SETTLE_MS = 2000
+
+/**
+ * An approval being answered.
+ *
+ * `approvalId` is carried alongside `toolCallId` because the two are different
+ * identifiers with different owners. The **request** is keyed on `toolCallId`,
+ * which is the server's; the local state flip is keyed on `approvalId`, which is
+ * the SDK's and is `` `${runId}::${toolCallId}` `` on a live turn but a plain
+ * `toolCallId` on one restored from a snapshot — the endpoint returns no
+ * `runId`, so there is nothing to reconstruct. Deriving one from the other would
+ * work in exactly one of those two cases.
+ */
+interface Answer extends PendingAnswer {
+  approvalId: string
+}
 
 /**
  * One conversation.
@@ -107,6 +126,17 @@ export function ChatSession({
 
   const [steps, setSteps] = useState<AgentStepData[]>([])
   const [truncated, setTruncated] = useState(false)
+
+  /**
+   * The approval answer this request is carrying, or `null` for an ordinary
+   * turn.
+   *
+   * It exists because the answer has to reach `prepareSendMessagesRequest`,
+   * which the SDK calls with the message list and nothing the caller chose. It
+   * is cleared in `onFinish`, which runs on success *and* on failure, so a turn
+   * can never be redirected to the approval endpoint twice.
+   */
+  const [answering, setAnswering] = useState<Answer | null>(null)
   const [oldestPage, setOldestPage] = useState(0)
   const [hasOlder, setHasOlder] = useState(initialHasOlder)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -129,7 +159,14 @@ export function ChatSession({
         onThreadId: setActiveThreadId,
       })
 
-  const { messages, setMessages, sendMessage, status, stop } =
+  const {
+    messages,
+    setMessages,
+    sendMessage,
+    addToolApprovalResponse,
+    status,
+    stop,
+  } =
     useChat<ItineraUIMessage>({
       transport,
       messages: initialMessages,
@@ -159,8 +196,43 @@ export function ChatSession({
         }
       },
 
-      onFinish: ({ messages: finished, isAbort, isDisconnect }) => {
+      onFinish: ({ messages: finished, isAbort, isDisconnect, isError }) => {
         setSteps([])
+
+        // Cleared on every outcome, because this runs in the SDK's `finally`
+        // (`ai/dist/index.mjs:14153`). A failed answer must leave the card
+        // answerable: the run is still suspended server-side, and nothing was
+        // written.
+        const answered = answering
+        setAnswering(null)
+
+        /**
+         * Writing the answer onto the tool part — **after** the request, never
+         * before.
+         *
+         * Marking optimistically would have no rollback. The endpoint is
+         * 10/min, so a 429 is an ordinary demo event, and the part would
+         * already read `approval-responded`: the buttons gone, and nothing
+         * answered on the server. This ordering costs nothing, because the two
+         * cases resolve themselves differently and correctly:
+         *
+         * - **approved** — the continuation has already moved the part to
+         *   `output-available`, so this call hits its own
+         *   `state === "approval-requested"` guard and does nothing. The
+         *   executed result is better evidence than a local flag anyway.
+         * - **declined** — the part is still `approval-requested`, because
+         *   Mastra enqueues **no chunk at all** for a denied call
+         *   (`@mastra/core/dist/agent-Dj30gJa3.js:24525-24540`). This write is
+         *   the only thing that moves the card out of its waiting state; without
+         *   it a decline sits under Approve/Decline buttons that have already
+         *   been used.
+         */
+        if (answered && !isError && !isAbort) {
+          void addToolApprovalResponse({
+            id: answered.approvalId,
+            approved: answered.approved,
+          })
+        }
 
         // A disconnect is the truncation case: the failure happened after the
         // status line, where the backend can no longer write an error envelope
@@ -196,9 +268,43 @@ export function ChatSession({
             },
           )
 
+          // The suspension state has to be primed too, or the remount blocks on
+          // a cold `pending-approval` query and shows the skeleton this priming
+          // exists to prevent. `null` is right even when the turn *did* end in
+          // an approval request: the messages primed above already carry it as
+          // `approval-requested`, and `withPendingApproval` leaves those alone.
+          queryClient.setQueryData(
+            apiRoutes.agent.pendingApproval(activeThreadId),
+            { pending: null },
+          )
+
           // `replace` so Back leaves the conversation rather than stepping
           // through a URL the user never navigated to.
           void navigate(appRoutes.thread(activeThreadId), { replace: true })
+        } else {
+          /**
+           * The conversation was already open, so nothing was primed — and both
+           * of its caches are now out of date: the transcript gained a turn, and
+           * an answered approval is no longer pending.
+           *
+           * `refetchType: "none"` marks them stale without fetching. An
+           * immediate refetch would race the server still flushing this turn's
+           * messages, and would cache the result as fresh — worse than the
+           * staleness it set out to fix. Nothing on screen needs them: the
+           * rendered list belongs to `useChat`. They are read again when this
+           * conversation is next opened, which is exactly when they matter.
+           */
+          void queryClient.invalidateQueries({
+            queryKey: apiRoutes.agent.threadMessages(activeThreadId, {
+              page: 0,
+              perPage: HISTORY_PER_PAGE,
+            }),
+            refetchType: "none",
+          })
+          void queryClient.invalidateQueries({
+            queryKey: apiRoutes.agent.pendingApproval(activeThreadId),
+            refetchType: "none",
+          })
         }
 
         void queryClient.invalidateQueries({
@@ -233,7 +339,38 @@ export function ChatSession({
             title: "Too many messages",
             // Never the server's own message: a 429's text is the throttler
             // library's internal string (conventions §9.7).
-            description: `Chat is limited to 10 messages a minute. Try again in ${seconds} seconds.`,
+            //
+            // One sentence for both endpoints. Chat and approval are counted
+            // separately server-side, but both allow ten a minute, so a
+            // branched copy would add a way to be wrong without telling the
+            // user anything more. The cooldown it starts disables the composer
+            // *and* the approval buttons, since either could be what was
+            // refused.
+            description: `Itinera accepts 10 requests a minute. Try again in ${seconds} seconds.`,
+            type: "error",
+          })
+          return
+        }
+
+        // Nothing is waiting any more: answered in another tab, or the run
+        // finished. The two are indistinguishable by design, and neither is a
+        // fault worth alarming anyone about — but the card on screen is now
+        // fiction, so both caches are dropped and the next read of this
+        // conversation shows what is actually true.
+        if (error.code === "NOT_FOUND" && activeThreadId !== undefined) {
+          void queryClient.invalidateQueries({
+            queryKey: apiRoutes.agent.pendingApproval(activeThreadId),
+          })
+          void queryClient.invalidateQueries({
+            queryKey: apiRoutes.agent.threadMessages(activeThreadId, {
+              page: 0,
+              perPage: HISTORY_PER_PAGE,
+            }),
+          })
+          toast.add({
+            title: "That request was already answered",
+            description:
+              "Nothing is waiting for approval in this conversation any more. Reload to see where it got to.",
             type: "error",
           })
           return
@@ -260,6 +397,32 @@ export function ChatSession({
   function send(text: string) {
     setTruncated(false)
     void sendMessage({ text })
+  }
+
+  /**
+   * Answers a gated tool call.
+   *
+   * `sendMessage()` with **no argument** is the trigger: it makes a request from
+   * the messages already held (`ai/dist/index.mjs`, `sendMessage`), which is
+   * what a continuation is — no new user turn, and the reply appends to the
+   * assistant message already on screen.
+   *
+   * The alternative, `sendAutomaticallyWhen`, is not used. It re-evaluates after
+   * every stream settles, so a state the continuation happens not to clear would
+   * re-fire the request forever. Note that the guarantee against a double send
+   * is *not* that the option is unset — `useChat` always installs a wrapper
+   * returning `?? false` (`@ai-sdk/react/dist/index.mjs:205-208`) — but that
+   * nothing ever makes it return true.
+   */
+  function answer(next: Answer) {
+    if (answering) return
+
+    setTruncated(false)
+    // Held for the UI — which call is busy, and which answer `onFinish` has to
+    // write onto the part. The request does **not** read it: it carries the
+    // answer in its own body, because this state has not committed yet.
+    setAnswering(next)
+    void sendMessage(undefined, { body: approvalRequestBody(next) })
   }
 
   function handleLoadOlder() {
@@ -300,6 +463,12 @@ export function ChatSession({
           hasOlder={hasOlder}
           loadingOlder={loadingOlder}
           onLoadOlder={handleLoadOlder}
+          onAnswer={answer}
+          answeringToolCallId={answering?.toolCallId}
+          // A turn in flight or a cooldown both mean this cannot be sent now.
+          // Without the cooldown here, the composer would be disabled while the
+          // approval buttons invited the user straight into another 429.
+          answerDisabled={streaming || cooldownSeconds > 0}
         />
       )}
 

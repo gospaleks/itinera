@@ -49,7 +49,12 @@ export default function ChatPage() {
   // complete at construction. `useChat` reads that option once — a later
   // arrival would be ignored, and seeding it afterwards through `setMessages`
   // would race the first streamed turn.
-  const waitingForHistory = Boolean(threadId) && history.isPending
+  //
+  // "History" now covers the thread's suspended approval as well, because the
+  // same argument applies to it: a transcript rendered before the approval is
+  // restored shows a call that was never answered and offers nothing to press.
+  // The hook reports one `isPending` for both.
+  const waitingForHistory = history.isPending
 
   return (
     <>
@@ -110,8 +115,8 @@ export default function ChatPage() {
           // own thread id arriving.
           key={threadId ?? "new"}
           threadId={threadId}
-          initialMessages={history.data?.messages ?? []}
-          initialHasOlder={history.data?.hasMore ?? false}
+          initialMessages={history.messages}
+          initialHasOlder={history.hasMore}
         />
       )}
 

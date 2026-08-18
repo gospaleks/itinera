@@ -571,12 +571,122 @@ fails.
 **Settles for later stages:** the trip-preview renderer is reused by Stage 5's trip detail.
 
 **Definition of Done:**
-- [ ] An approval renders a card from `data-tool-call-approval.args`, not an empty message.
-- [ ] Approve → `POST /agent/chat/approval` → continuation appears in the SAME assistant message.
-- [ ] Decline → denied path renders; no write occurs.
-- [ ] Reload mid-approval re-shows the card from `pending-approval`.
-- [ ] `save_trip` shows an itinerary preview; `update_preferences` shows a field diff.
-- [ ] The client never sends `runId`.
+- [x] An approval renders a card from `data-tool-call-approval.args`, not an empty message. *(From the **tool part's** args — same values, one channel. Departure 2.)*
+- [x] Approve → `POST /agent/chat/approval` → continuation appears in the SAME assistant message.
+- [x] Decline → denied path renders; no write occurs.
+- [x] Reload mid-approval re-shows the card from `pending-approval`.
+- [x] `save_trip` shows an itinerary preview; `update_preferences` shows a field diff.
+- [x] The client never sends `runId`.
+
+**What the ticks rest on, 2026-08-18.** `npm run typecheck`, `npm run lint` and
+`npm run build` all pass, and the scripted fixtures are still absent from the
+production bundle. The wire was verified against the **live backend** by two
+throwaway harnesses loading the real client modules through Vite's
+`ssrLoadModule` — the method stages 1–3 used (§4.8.49) — then deleted.
+**38 checks, all green, including four negative controls.** Four model turns:
+two chat, two approval.
+
+What they established, none of it re-derivable by reading:
+
+| Check | Result |
+|---|---|
+| order of the suspending turn's chunks | `tool-input-start` → `tool-input-delta` → `tool-input-available` → `tool-approval-request` → `data-tool-call-approval` |
+| `approvalId` | `` `${runId}::${toolCallId}` ``, confirmed against the data part |
+| snapshot `args` vs streamed `args` | identical |
+| **a suspended turn in `GET …/messages`** | **one** assistant message, whose only part is `{ type: "tool-update_preferences", state: "input-available" }` — no `approval`, **no `data-*` part of any kind**, and no text |
+| `withPendingApproval` over that real pair | yields `approval-requested` carrying the snapshot args |
+| negative controls | a `null` pending returns the same array by identity; a second pass returns the same array; both response schemas reject a malformed body |
+| **the continuation, both ways** | **no `start` chunk and no message id** — which is what makes it merge in place |
+| the **declined** continuation | `finish-step`, `start-step`, text, `finish` — **no tool chunk at all** |
+| the **approved** continuation | emits `tool-output-available` for the same `toolCallId`; the write landed |
+| the declined call after a reload | persists as `output-denied`, `approval: { id: "<toolCallId>", approved: false, reason }` |
+| the approved call after a reload | persists as `output-available`, `approval: { id: "<toolCallId>", approved: true }` |
+| a resolved turn's message count | **two** assistant messages in the store, one bubble on screen |
+
+Two of those changed the code. The declined continuation emitting nothing is why
+`ChatSession` writes the terminal state itself; the persisted part being
+`input-available` with no `approval` is the whole reason `withPendingApproval`
+exists rather than the card reading a state the store already had.
+
+**Not covered by any check here, and unchanged from stage 3 (§4.8.39):** the
+click path. No browser automation exists in this project, so the buttons, the
+disabled states and the continuation visibly landing in the same bubble were
+left to a manual pass. One thread was deliberately left suspended for it.
+
+**Departures from this plan, and corrections to it.**
+
+1. **The continuation problem is solved exactly as this plan proposed**, and the
+   `[verify at install]` beside it is discharged: `prepareSendMessagesRequest`
+   returns `api: CHAT_APPROVAL_ENDPOINT`, and the continuation merges in place
+   because Mastra emits **no `start` chunk** on a resume, so the stream carries
+   no message id and the SDK appends to the assistant message already on screen.
+   Verified on the wire for both approve and decline. **The
+   `readUIMessageStream` fallback was therefore never needed** and would have
+   cost status, abort and error integration for nothing.
+2. **The card is driven by the tool part, not by `data-tool-call-approval`.**
+   This plan builds it from the data part's `args`; those args are also the tool
+   part's `input`, the tool part is emitted **first**, and — decisively — a
+   `data-*` part does not survive a history read while the tool part does.
+   Building from the data part means one renderer for the live case and a second
+   for the reloaded one. The data part now renders `null`, and `MessagePart`
+   needs a single predicate: `part.approval !== undefined`. Rule in
+   [`06-frontend-conventions.md`](../06-frontend-conventions.md) §14.2.3.
+3. **A declined call emits no chunk at all, so the client writes the terminal
+   state itself.** Mastra marks the call `output-denied` on the stored message
+   and `continue`s without enqueuing anything
+   (`@mastra/core/dist/agent-Dj30gJa3.js:24525-24540`). Nothing in this plan
+   anticipates it, and the failure is silent in the worst way: the decline works,
+   the agent replies, and the card sits under Approve and Decline buttons that
+   have already been used. Approve needs no such write — it *does* emit
+   `tool-output-available`.
+4. **The answer is marked after the request, never before.** An optimistic
+   `addToolApprovalResponse` has no rollback, and the endpoint's own 10/min limit
+   makes failure ordinary; the card would be bricked until a reload. Ordering it
+   the other way also happens to make both outcomes correct with one call.
+5. **The answer travels in `sendMessage`'s per-request `body`, not in a getter.**
+   The getter shape — the one `getThreadId` already uses — is a race here:
+   `answer()` sets state and sends in the same tick, so the transport the SDK
+   reaches for is the previous render's and sees no answer. Found by reasoning
+   before it shipped, but it would have surfaced as an empty message posted to
+   the *chat* endpoint.
+6. **`sendMessage()` with no argument, not `sendAutomaticallyWhen`.** The helper
+   re-evaluates after every stream settles, which turns any state a continuation
+   does not clear into an infinite re-fire — and given departure 3, a decline is
+   exactly such a state. Worth recording precisely: the guarantee against a
+   double send is **not** that the option is unset, because `useChat` always
+   installs a wrapper returning `?? false`
+   (`@ai-sdk/react/dist/index.mjs:205-208`).
+7. **No AI Elements `Confirmation` family**, because AI Elements is not
+   installed at all (stage 3, departure 1). The card is an `Alert` with two
+   `Button`s. `ConfirmationDialog` is deliberately **not** used either: the card
+   is the confirmation, and §13.5 gained an explicit carve-out saying so, or the
+   next reader would "fix" it into a modal.
+8. **`update_preferences` shows a real before → after diff**, which needed
+   `GET /users/me/preferences` — nominally stage 5's. Showing only the patch was
+   the alternative and it is not a decision: "budget → mid" means nothing until
+   you can see it replacing "comfort". This forced the one convention change of
+   the stage: a feature's `api/schemas.ts` and its **read-only query hooks** are
+   now its public surface, importable across features (§3). Stage 5 needs the
+   same allowance for trips, and it inherits `usePreferences` and the full
+   preferences schema already written.
+9. **No `features/chat/approval/**` directory.** The card, the query and the
+   routing went to the `components/`, `hooks/` and `transport/` that already
+   exist. `ProposedTrip` also stays where stage 3 put it rather than becoming
+   this plan's `TripPreview`: stage 5 renders the **stored, Zod-parsed** document,
+   while this one is a deliberately lenient reader of an unvalidated model
+   proposal, and one component serving both would drag the lenient reader onto
+   the validated path.
+10. **One rate-limit sentence for both endpoints.** They are separate counters
+    but both allow ten a minute, so branching the copy adds a way to be wrong and
+    tells the user nothing more. What did have to change is that the cooldown now
+    disables the approval buttons as well as the composer.
+11. **Three defects inherited from stage 3 were fixed on the way.** The scripted
+    `approval` fixture emitted `tool-approval-request` with no preceding
+    `tool-input-available`, which throws inside the SDK — so that scenario had
+    never worked, and the fixture now mirrors the real order. `ToolCard`'s badge
+    answered "Done" for the live `approval-requested` state. And every static
+    tool card was rendering its name with a `tool-` prefix, because the part type
+    was passed where the tool name was meant.
 
 ### Stage 5 — Trips & profile
 
