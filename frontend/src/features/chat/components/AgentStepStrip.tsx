@@ -45,7 +45,8 @@ export function AgentStepStrip({ steps }: AgentStepStripProps) {
   return (
     <div className="flex flex-col" role="status" aria-live="polite">
       {steps.map((step) => {
-        const running = step.status === "geocoding" || step.status === "fetching"
+        const running =
+          step.status === "geocoding" || step.status === "fetching"
         const failed = step.status === "failed"
 
         return (
@@ -55,13 +56,15 @@ export function AgentStepStrip({ steps }: AgentStepStripProps) {
               {step.status === "done" && (
                 <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
               )}
-              {failed && <HugeiconsIcon icon={Alert02Icon} aria-hidden="true" />}
+              {failed && (
+                <HugeiconsIcon icon={Alert02Icon} aria-hidden="true" />
+              )}
             </MarkerIcon>
             <MarkerContent
               className={cn(
                 running && "shimmer",
                 !running && "text-muted-foreground",
-                failed && "text-destructive",
+                failed && "text-destructive"
               )}
             >
               {step.label}

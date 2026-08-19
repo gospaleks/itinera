@@ -94,12 +94,8 @@ export function useThreadHistory(threadId: string | undefined) {
      * Already scoped to "there is a thread to load": a disabled query reports
      * `isPending` forever, since it has never fetched and never will.
      */
-    isPending:
-      Boolean(threadId) && (history.isPending || approval.isPending),
-    messages: withPendingApproval(
-      history.data?.messages ?? [],
-      approval.data,
-    ),
+    isPending: Boolean(threadId) && (history.isPending || approval.isPending),
+    messages: withPendingApproval(history.data?.messages ?? [], approval.data),
     hasMore: history.data?.hasMore ?? false,
   }
 }
@@ -128,6 +124,6 @@ export function useLoadOlderMessages(threadId: string | undefined) {
 
       return toUIMessages(data)
     },
-    [queryClient, threadId],
+    [queryClient, threadId]
   )
 }

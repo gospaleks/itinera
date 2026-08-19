@@ -96,14 +96,14 @@ export function TripCard({ trip }: { trip: TripSummary }) {
         ) : (
           <div className="flex items-center justify-between gap-3">
             <DayStrip dayCount={trip.dayCount} />
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
               {dayCount}
             </span>
           </div>
         )}
 
         {dateRange !== null && (
-          <p className="flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
             <HugeiconsIcon
               icon={Calendar03Icon}
               className="size-3.5 shrink-0"
@@ -139,7 +139,7 @@ function DayStrip({ dayCount }: { dayCount: number }) {
         />
       ))}
       {overflow > 0 && (
-        <span className="ms-0.5 text-[10px] tabular-nums text-muted-foreground">
+        <span className="ms-0.5 text-[10px] text-muted-foreground tabular-nums">
           +{overflow}
         </span>
       )}

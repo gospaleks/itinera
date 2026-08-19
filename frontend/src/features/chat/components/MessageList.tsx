@@ -164,7 +164,7 @@ export function MessageList({
    * screen. So the indicator returns for it.
    */
   const stepRunning = steps.some(
-    (step) => step.status === "geocoding" || step.status === "fetching",
+    (step) => step.status === "geocoding" || step.status === "fetching"
   )
 
   const showSteps = streaming && steps.length > 0

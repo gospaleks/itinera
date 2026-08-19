@@ -173,7 +173,7 @@ export function ApprovalCard({
                 icon={ArrowDown01Icon}
                 className={cn(
                   "size-3 transition-transform",
-                  showPayload && "rotate-180",
+                  showPayload && "rotate-180"
                 )}
                 aria-hidden="true"
               />

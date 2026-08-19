@@ -85,7 +85,5 @@ export function viewStateFor(stops: PlacedStop[]) {
 export function flightDuration(): number {
   if (typeof window === "undefined") return 0
 
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ? 0
-    : 700
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 700
 }

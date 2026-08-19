@@ -15,7 +15,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
+import {
+  SidebarMenuAction,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from "@/components/ui/sidebar"
 import type { Thread } from "@/features/chat/api/schemas"
 import { DeleteThreadDialog } from "@/features/threads/components/DeleteThreadDialog"
 import { RenameThreadDialog } from "@/features/threads/components/RenameThreadDialog"

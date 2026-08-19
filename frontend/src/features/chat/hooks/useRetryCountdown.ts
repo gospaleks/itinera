@@ -38,7 +38,7 @@ export function useRetryCountdown() {
         })
       }, 1000)
     },
-    [clear],
+    [clear]
   )
 
   useEffect(() => clear, [clear])

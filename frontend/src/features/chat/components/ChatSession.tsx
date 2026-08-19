@@ -166,233 +166,232 @@ export function ChatSession({
     addToolApprovalResponse,
     status,
     stop,
-  } =
-    useChat<ItineraUIMessage>({
-      transport,
-      messages: initialMessages,
+  } = useChat<ItineraUIMessage>({
+    transport,
+    messages: initialMessages,
 
-      // Transient parts arrive **only** here. `data-agent-step` carries
-      // `transient: true`, so the SDK fires this callback and stops without
-      // appending the part to the message (`ai/dist/index.mjs:6306-6308`).
-      // Looking for it in `message.parts` would find nothing, always.
-      onData: (part) => {
-        if (part.type === "data-agent-step") {
-          const step = part.data
+    // Transient parts arrive **only** here. `data-agent-step` carries
+    // `transient: true`, so the SDK fires this callback and stops without
+    // appending the part to the message (`ai/dist/index.mjs:6306-6308`).
+    // Looking for it in `message.parts` would find nothing, always.
+    onData: (part) => {
+      if (part.type === "data-agent-step") {
+        const step = part.data
 
-          // Upserted by `tool`, not appended. A single lookup emits several
-          // events as it progresses (`geocoding` → `fetching` → `done`), and
-          // appending them would stack three lines for one tool call. The
-          // `tool` id is on the wire precisely so concurrent calls stay apart.
-          setSteps((current) => {
-            const index = current.findIndex(
-              (candidate) => candidate.tool === step.tool,
-            )
-            if (index === -1) return [...current, step]
+        // Upserted by `tool`, not appended. A single lookup emits several
+        // events as it progresses (`geocoding` → `fetching` → `done`), and
+        // appending them would stack three lines for one tool call. The
+        // `tool` id is on the wire precisely so concurrent calls stay apart.
+        setSteps((current) => {
+          const index = current.findIndex(
+            (candidate) => candidate.tool === step.tool
+          )
+          if (index === -1) return [...current, step]
 
-            const next = [...current]
-            next[index] = step
-            return next
-          })
-        }
-      },
+          const next = [...current]
+          next[index] = step
+          return next
+        })
+      }
+    },
 
-      onFinish: ({ messages: finished, isAbort, isDisconnect, isError }) => {
-        setSteps([])
+    onFinish: ({ messages: finished, isAbort, isDisconnect, isError }) => {
+      setSteps([])
 
-        // Cleared on every outcome, because this runs in the SDK's `finally`
-        // (`ai/dist/index.mjs:14153`). A failed answer must leave the card
-        // answerable: the run is still suspended server-side, and nothing was
-        // written.
-        const answered = answering
-        setAnswering(null)
+      // Cleared on every outcome, because this runs in the SDK's `finally`
+      // (`ai/dist/index.mjs:14153`). A failed answer must leave the card
+      // answerable: the run is still suspended server-side, and nothing was
+      // written.
+      const answered = answering
+      setAnswering(null)
 
+      /**
+       * Writing the answer onto the tool part — **after** the request, never
+       * before.
+       *
+       * Marking optimistically would have no rollback. The endpoint is
+       * 10/min, so a 429 is an ordinary demo event, and the part would
+       * already read `approval-responded`: the buttons gone, and nothing
+       * answered on the server. This ordering costs nothing, because the two
+       * cases resolve themselves differently and correctly:
+       *
+       * - **approved** — the continuation has already moved the part to
+       *   `output-available`, so this call hits its own
+       *   `state === "approval-requested"` guard and does nothing. The
+       *   executed result is better evidence than a local flag anyway.
+       * - **declined** — the part is still `approval-requested`, because
+       *   Mastra enqueues **no chunk at all** for a denied call
+       *   (`@mastra/core/dist/agent-Dj30gJa3.js:24525-24540`). This write is
+       *   the only thing that moves the card out of its waiting state; without
+       *   it a decline sits under Approve/Decline buttons that have already
+       *   been used.
+       */
+      if (answered && !isError && !isAbort) {
+        void addToolApprovalResponse({
+          id: answered.approvalId,
+          approved: answered.approved,
+        })
+      }
+
+      // A disconnect is the truncation case: the failure happened after the
+      // status line, where the backend can no longer write an error envelope
+      // and the response simply ends (CLAUDE.md §4.5.17). An abort is the
+      // user pressing stop, which needs no notice.
+      setTruncated(isDisconnect)
+
+      // The conversation this turn belongs to is refetched either way, but a
+      // turn with no thread id produced no conversation at all: it was
+      // refused *and* it was the turn that would have started one, so the
+      // server withdrew the thread and withheld the header (§4.7.2). Nothing
+      // to name, nothing to navigate to, no sidebar entry.
+      if (activeThreadId === undefined) return
+
+      if (activeThreadId !== threadId) {
+        // Priming the cache before navigating is what makes the remount
+        // invisible. The URL change flips `ChatPage`'s `key`, so this
+        // component is replaced by a fresh one seeded from the history query
+        // — and without this the query would go to the network for messages
+        // that are already on screen, showing a skeleton over a finished
+        // conversation.
+        queryClient.setQueryData(
+          apiRoutes.agent.threadMessages(activeThreadId, {
+            page: 0,
+            perPage: HISTORY_PER_PAGE,
+          }),
+          {
+            messages: finished,
+            total: finished.length,
+            page: 0,
+            perPage: HISTORY_PER_PAGE,
+            hasMore: false,
+          }
+        )
+
+        // The suspension state has to be primed too, or the remount blocks on
+        // a cold `pending-approval` query and shows the skeleton this priming
+        // exists to prevent. `null` is right even when the turn *did* end in
+        // an approval request: the messages primed above already carry it as
+        // `approval-requested`, and `withPendingApproval` leaves those alone.
+        queryClient.setQueryData(
+          apiRoutes.agent.pendingApproval(activeThreadId),
+          { pending: null }
+        )
+
+        // `replace` so Back leaves the conversation rather than stepping
+        // through a URL the user never navigated to.
+        void navigate(appRoutes.thread(activeThreadId), { replace: true })
+      } else {
         /**
-         * Writing the answer onto the tool part — **after** the request, never
-         * before.
+         * The conversation was already open, so nothing was primed — and both
+         * of its caches are now out of date: the transcript gained a turn, and
+         * an answered approval is no longer pending.
          *
-         * Marking optimistically would have no rollback. The endpoint is
-         * 10/min, so a 429 is an ordinary demo event, and the part would
-         * already read `approval-responded`: the buttons gone, and nothing
-         * answered on the server. This ordering costs nothing, because the two
-         * cases resolve themselves differently and correctly:
-         *
-         * - **approved** — the continuation has already moved the part to
-         *   `output-available`, so this call hits its own
-         *   `state === "approval-requested"` guard and does nothing. The
-         *   executed result is better evidence than a local flag anyway.
-         * - **declined** — the part is still `approval-requested`, because
-         *   Mastra enqueues **no chunk at all** for a denied call
-         *   (`@mastra/core/dist/agent-Dj30gJa3.js:24525-24540`). This write is
-         *   the only thing that moves the card out of its waiting state; without
-         *   it a decline sits under Approve/Decline buttons that have already
-         *   been used.
+         * `refetchType: "none"` marks them stale without fetching. An
+         * immediate refetch would race the server still flushing this turn's
+         * messages, and would cache the result as fresh — worse than the
+         * staleness it set out to fix. Nothing on screen needs them: the
+         * rendered list belongs to `useChat`. They are read again when this
+         * conversation is next opened, which is exactly when they matter.
          */
-        if (answered && !isError && !isAbort) {
-          void addToolApprovalResponse({
-            id: answered.approvalId,
-            approved: answered.approved,
-          })
-        }
+        void queryClient.invalidateQueries({
+          queryKey: apiRoutes.agent.threadMessages(activeThreadId, {
+            page: 0,
+            perPage: HISTORY_PER_PAGE,
+          }),
+          refetchType: "none",
+        })
+        void queryClient.invalidateQueries({
+          queryKey: apiRoutes.agent.pendingApproval(activeThreadId),
+          refetchType: "none",
+        })
+      }
 
-        // A disconnect is the truncation case: the failure happened after the
-        // status line, where the backend can no longer write an error envelope
-        // and the response simply ends (CLAUDE.md §4.5.17). An abort is the
-        // user pressing stop, which needs no notice.
-        setTruncated(isDisconnect)
+      void queryClient.invalidateQueries({
+        queryKey: apiRoutes.agent.threads(),
+      })
 
-        // The conversation this turn belongs to is refetched either way, but a
-        // turn with no thread id produced no conversation at all: it was
-        // refused *and* it was the turn that would have started one, so the
-        // server withdrew the thread and withheld the header (§4.7.2). Nothing
-        // to name, nothing to navigate to, no sidebar entry.
-        if (activeThreadId === undefined) return
+      if (isAbort || isDisconnect) return
 
-        if (activeThreadId !== threadId) {
-          // Priming the cache before navigating is what makes the remount
-          // invisible. The URL change flips `ChatPage`'s `key`, so this
-          // component is replaced by a fresh one seeded from the history query
-          // — and without this the query would go to the network for messages
-          // that are already on screen, showing a skeleton over a finished
-          // conversation.
-          queryClient.setQueryData(
-            apiRoutes.agent.threadMessages(activeThreadId, {
-              page: 0,
-              perPage: HISTORY_PER_PAGE,
-            }),
-            {
-              messages: finished,
-              total: finished.length,
-              page: 0,
-              perPage: HISTORY_PER_PAGE,
-              hasMore: false,
-            },
-          )
-
-          // The suspension state has to be primed too, or the remount blocks on
-          // a cold `pending-approval` query and shows the skeleton this priming
-          // exists to prevent. `null` is right even when the turn *did* end in
-          // an approval request: the messages primed above already carry it as
-          // `approval-requested`, and `withPendingApproval` leaves those alone.
-          queryClient.setQueryData(
-            apiRoutes.agent.pendingApproval(activeThreadId),
-            { pending: null },
-          )
-
-          // `replace` so Back leaves the conversation rather than stepping
-          // through a URL the user never navigated to.
-          void navigate(appRoutes.thread(activeThreadId), { replace: true })
-        } else {
-          /**
-           * The conversation was already open, so nothing was primed — and both
-           * of its caches are now out of date: the transcript gained a turn, and
-           * an answered approval is no longer pending.
-           *
-           * `refetchType: "none"` marks them stale without fetching. An
-           * immediate refetch would race the server still flushing this turn's
-           * messages, and would cache the result as fresh — worse than the
-           * staleness it set out to fix. Nothing on screen needs them: the
-           * rendered list belongs to `useChat`. They are read again when this
-           * conversation is next opened, which is exactly when they matter.
-           */
-          void queryClient.invalidateQueries({
-            queryKey: apiRoutes.agent.threadMessages(activeThreadId, {
-              page: 0,
-              perPage: HISTORY_PER_PAGE,
-            }),
-            refetchType: "none",
-          })
-          void queryClient.invalidateQueries({
-            queryKey: apiRoutes.agent.pendingApproval(activeThreadId),
-            refetchType: "none",
-          })
-        }
-
+      // The second pass, for the generated title. See TITLE_SETTLE_MS.
+      setTimeout(() => {
         void queryClient.invalidateQueries({
           queryKey: apiRoutes.agent.threads(),
         })
+      }, TITLE_SETTLE_MS)
+    },
 
-        if (isAbort || isDisconnect) return
+    onError: (error) => {
+      setSteps([])
 
-        // The second pass, for the generated title. See TITLE_SETTLE_MS.
-        setTimeout(() => {
-          void queryClient.invalidateQueries({
-            queryKey: apiRoutes.agent.threads(),
-          })
-        }, TITLE_SETTLE_MS)
-      },
+      if (!(error instanceof ApiError)) {
+        // Everything the transport throws is already an `ApiError`, so
+        // reaching here means the stream itself failed — the same
+        // no-envelope territory as a disconnect.
+        setTruncated(true)
+        return
+      }
 
-      onError: (error) => {
-        setSteps([])
-
-        if (!(error instanceof ApiError)) {
-          // Everything the transport throws is already an `ApiError`, so
-          // reaching here means the stream itself failed — the same
-          // no-envelope territory as a disconnect.
-          setTruncated(true)
-          return
-        }
-
-        if (error.code === "RATE_LIMITED") {
-          const seconds = error.retryAfterSeconds ?? 60
-          startCooldown(seconds)
-          toast.add({
-            title: "Too many messages",
-            // Never the server's own message: a 429's text is the throttler
-            // library's internal string (conventions §9.7).
-            //
-            // One sentence for both endpoints. Chat and approval are counted
-            // separately server-side, but both allow ten a minute, so a
-            // branched copy would add a way to be wrong without telling the
-            // user anything more. The cooldown it starts disables the composer
-            // *and* the approval buttons, since either could be what was
-            // refused.
-            description: `Itinera accepts 10 requests a minute. Try again in ${seconds} seconds.`,
-            type: "error",
-          })
-          return
-        }
-
-        // Nothing is waiting any more: answered in another tab, or the run
-        // finished. The two are indistinguishable by design, and neither is a
-        // fault worth alarming anyone about — but the card on screen is now
-        // fiction, so both caches are dropped and the next read of this
-        // conversation shows what is actually true.
-        if (error.code === "NOT_FOUND" && activeThreadId !== undefined) {
-          void queryClient.invalidateQueries({
-            queryKey: apiRoutes.agent.pendingApproval(activeThreadId),
-          })
-          void queryClient.invalidateQueries({
-            queryKey: apiRoutes.agent.threadMessages(activeThreadId, {
-              page: 0,
-              perPage: HISTORY_PER_PAGE,
-            }),
-          })
-          toast.add({
-            title: "That request was already answered",
-            description:
-              "Nothing is waiting for approval in this conversation any more. Reload to see where it got to.",
-            type: "error",
-          })
-          return
-        }
-
-        if (error.code === "MODEL_UNAVAILABLE") {
-          toast.add({
-            title: "The travel agent is unavailable",
-            description:
-              "The language model provider refused this turn. Wait a moment and send it again.",
-            type: "error",
-          })
-          return
-        }
-
+      if (error.code === "RATE_LIMITED") {
+        const seconds = error.retryAfterSeconds ?? 60
+        startCooldown(seconds)
         toast.add({
-          title: "That message did not go through",
-          description: error.message,
+          title: "Too many messages",
+          // Never the server's own message: a 429's text is the throttler
+          // library's internal string (conventions §9.7).
+          //
+          // One sentence for both endpoints. Chat and approval are counted
+          // separately server-side, but both allow ten a minute, so a
+          // branched copy would add a way to be wrong without telling the
+          // user anything more. The cooldown it starts disables the composer
+          // *and* the approval buttons, since either could be what was
+          // refused.
+          description: `Itinera accepts 10 requests a minute. Try again in ${seconds} seconds.`,
           type: "error",
         })
-      },
-    })
+        return
+      }
+
+      // Nothing is waiting any more: answered in another tab, or the run
+      // finished. The two are indistinguishable by design, and neither is a
+      // fault worth alarming anyone about — but the card on screen is now
+      // fiction, so both caches are dropped and the next read of this
+      // conversation shows what is actually true.
+      if (error.code === "NOT_FOUND" && activeThreadId !== undefined) {
+        void queryClient.invalidateQueries({
+          queryKey: apiRoutes.agent.pendingApproval(activeThreadId),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: apiRoutes.agent.threadMessages(activeThreadId, {
+            page: 0,
+            perPage: HISTORY_PER_PAGE,
+          }),
+        })
+        toast.add({
+          title: "That request was already answered",
+          description:
+            "Nothing is waiting for approval in this conversation any more. Reload to see where it got to.",
+          type: "error",
+        })
+        return
+      }
+
+      if (error.code === "MODEL_UNAVAILABLE") {
+        toast.add({
+          title: "The travel agent is unavailable",
+          description:
+            "The language model provider refused this turn. Wait a moment and send it again.",
+          type: "error",
+        })
+        return
+      }
+
+      toast.add({
+        title: "That message did not go through",
+        description: error.message,
+        type: "error",
+      })
+    },
+  })
 
   function send(text: string) {
     setTruncated(false)

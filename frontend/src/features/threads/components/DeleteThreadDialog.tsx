@@ -35,9 +35,7 @@ export function DeleteThreadDialog({
       // The variant's default is a generic warning; the verb's own icon reads
       // better where the action is this specific.
       icon={Delete02Icon}
-      title={
-        title ? `Delete “${title}”?` : "Delete this conversation?"
-      }
+      title={title ? `Delete “${title}”?` : "Delete this conversation?"}
       description="The whole transcript goes with it. This cannot be undone."
       confirmLabel="Delete conversation"
       cancelLabel="Keep it"

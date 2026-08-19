@@ -96,7 +96,7 @@ export function AppSidebar() {
             placeholder so that filling it here changed nothing above it. */}
         <SidebarGroup className="min-h-0 flex-1">
           <SidebarGroupLabel>Conversations</SidebarGroupLabel>
-          <SidebarGroupContent className="scrollbar-thin scrollbar-thumb-sidebar-border scrollbar-track-transparent hover:scrollbar-thumb-muted-foreground/50 overflow-y-auto">
+          <SidebarGroupContent className="scrollbar-thin scrollbar-thumb-sidebar-border scrollbar-track-transparent overflow-y-auto hover:scrollbar-thumb-muted-foreground/50">
             <ThreadList />
           </SidebarGroupContent>
         </SidebarGroup>

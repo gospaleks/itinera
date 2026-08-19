@@ -96,7 +96,7 @@ function approvalRequestedPart(pending: PendingApproval): ItineraUIPart {
  */
 export function withPendingApproval(
   messages: ItineraUIMessage[],
-  pending: PendingApproval | null | undefined,
+  pending: PendingApproval | null | undefined
 ): ItineraUIMessage[] {
   if (!pending) return messages
 
@@ -126,7 +126,7 @@ export function withPendingApproval(
 
   const message = messages[index]
   const existing = message.parts.find(
-    (part) => isToolUIPart(part) && part.toolCallId === pending.toolCallId,
+    (part) => isToolUIPart(part) && part.toolCallId === pending.toolCallId
   )
 
   // Already carrying the approval — either primed by a turn that has just
@@ -138,7 +138,7 @@ export function withPendingApproval(
 
   const parts: ItineraUIPart[] = existing
     ? message.parts.map((part) =>
-        part === existing ? approvalRequestedPart(pending) : part,
+        part === existing ? approvalRequestedPart(pending) : part
       )
     : [...message.parts, approvalRequestedPart(pending)]
 

@@ -68,7 +68,7 @@ export interface PendingAnswer {
  * scripted transport recognise a continuation without a second mechanism.
  */
 export function approvalRequestBody(
-  answer: PendingAnswer,
+  answer: PendingAnswer
 ): Record<string, unknown> {
   return { approved: answer.approved, toolCallId: answer.toolCallId }
 }
@@ -81,7 +81,7 @@ export function approvalRequestBody(
  * `object`, which has no index signature to read through.
  */
 export function readApprovalAnswer(
-  body: object | undefined,
+  body: object | undefined
 ): PendingAnswer | null {
   if (!body) return null
 
@@ -173,7 +173,7 @@ export function createChatTransport({
         // no pending answer — a bug in this file's callers that would otherwise
         // surface as an opaque 400 from the server's own validation.
         throw new Error(
-          "chatTransport: a turn was sent with neither a message nor an approval answer",
+          "chatTransport: a turn was sent with neither a message nor an approval answer"
         )
       }
 

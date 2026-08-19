@@ -101,7 +101,9 @@ export function ProposedTrip({ args }: { args: Record<string, unknown> }) {
             const day = (entry ?? {}) as Day
             const items = asArray(day.items)
             const label =
-              typeof day.day === "number" ? `Day ${day.day}` : `Day ${index + 1}`
+              typeof day.day === "number"
+                ? `Day ${day.day}`
+                : `Day ${index + 1}`
 
             return (
               <li key={label + String(index)} className="flex flex-col gap-1">
@@ -132,7 +134,7 @@ export function ProposedTrip({ args }: { args: Record<string, unknown> }) {
                         className="flex gap-2 text-xs"
                       >
                         {text(item.startTime) !== null && (
-                          <span className="shrink-0 tabular-nums text-muted-foreground">
+                          <span className="shrink-0 text-muted-foreground tabular-nums">
                             {text(item.startTime)}
                           </span>
                         )}

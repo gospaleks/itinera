@@ -27,7 +27,12 @@ export function useDeleteThread() {
   const navigate = useNavigate()
 
   return useMutation({
-    mutationFn: async ({ threadId }: { threadId: string; isActive: boolean }) => {
+    mutationFn: async ({
+      threadId,
+    }: {
+      threadId: string
+      isActive: boolean
+    }) => {
       await api.delete(toPath(apiRoutes.agent.thread(threadId)))
     },
     onSuccess: (_result, { threadId, isActive }) => {

@@ -42,7 +42,10 @@ export function ReasoningBlock({ text, streaming }: ReasoningBlockProps) {
         </span>
         <HugeiconsIcon
           icon={ArrowDown01Icon}
-          className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")}
+          className={cn(
+            "size-4 shrink-0 transition-transform",
+            open && "rotate-180"
+          )}
           aria-hidden="true"
         />
       </CollapsibleTrigger>

@@ -28,7 +28,7 @@ export function useRenameThread(threadId: string) {
     mutationFn: async ({ title }: RenameThreadFormValues) => {
       const { data } = await api.patch(
         toPath(apiRoutes.agent.thread(threadId)),
-        { title },
+        { title }
       )
       return ThreadSchema.parse(data)
     },

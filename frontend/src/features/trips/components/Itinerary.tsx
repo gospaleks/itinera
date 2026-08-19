@@ -121,8 +121,8 @@ export function Itinerary({
             </EmptyMedia>
             <EmptyTitle>No days planned yet</EmptyTitle>
             <EmptyDescription>
-              This trip has a destination but no schedule. Ask Itinera to fill it
-              in.
+              This trip has a destination but no schedule. Ask Itinera to fill
+              it in.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -276,7 +276,7 @@ function DayEntry({
                     {index + 1}
                   </span>
 
-                  <span className="w-11 shrink-0 pt-px font-mono text-xs tabular-nums text-muted-foreground">
+                  <span className="w-11 shrink-0 pt-px font-mono text-xs text-muted-foreground tabular-nums">
                     {item.startTime ?? "—"}
                   </span>
 

@@ -76,7 +76,7 @@ function TripPanes({ trip }: { trip: Trip }) {
   const hasMap = MAPBOX_TOKEN !== undefined
 
   const timeline = (
-    <div className="scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent hover:scrollbar-thumb-muted-foreground/50 size-full overflow-y-auto p-4 sm:p-6">
+    <div className="size-full scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto p-4 hover:scrollbar-thumb-muted-foreground/50 sm:p-6">
       {/* Left-aligned rather than centred: the pane is already narrow and its
           width is the reader's to set, so centring would put the schedule
           somewhere different every time the split moved. */}
@@ -111,7 +111,7 @@ function TripPanes({ trip }: { trip: Trip }) {
   // on a phone the map is a fixed band under the schedule rather than a peer.
   if (isMobile) {
     return (
-      <div className="scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent hover:scrollbar-thumb-muted-foreground/50 size-full overflow-y-auto">
+      <div className="size-full scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto hover:scrollbar-thumb-muted-foreground/50">
         <div className="p-4">
           <Itinerary
             itinerary={trip.itinerary}

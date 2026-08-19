@@ -76,7 +76,13 @@ function isUntrusted(output: unknown): boolean {
  * spinner that never resolves reads as a hung application. It is what a
  * suspended `save_trip` looked like before this distinction existed.
  */
-function StateBadge({ state, streaming }: { state: string; streaming: boolean }) {
+function StateBadge({
+  state,
+  streaming,
+}: {
+  state: string
+  streaming: boolean
+}) {
   if (state === "output-error") {
     return <Badge variant="destructive">Failed</Badge>
   }
@@ -128,7 +134,7 @@ export function ToolCard({
       <CollapsibleTrigger
         className={cn(
           "flex w-full items-center gap-2 px-3 py-2 text-left text-sm",
-          "hover:bg-muted/60 rounded-lg transition-colors",
+          "rounded-lg transition-colors hover:bg-muted/60"
         )}
       >
         <HugeiconsIcon
@@ -152,7 +158,7 @@ export function ToolCard({
           icon={ArrowDown01Icon}
           className={cn(
             "ms-auto size-4 shrink-0 text-muted-foreground transition-transform",
-            open && "rotate-180",
+            open && "rotate-180"
           )}
           aria-hidden="true"
         />
@@ -185,7 +191,9 @@ export function ToolCard({
 
           {output !== undefined && (
             <div className="flex flex-col gap-1">
-              <span className="font-medium text-muted-foreground">Answered</span>
+              <span className="font-medium text-muted-foreground">
+                Answered
+              </span>
               <pre className="overflow-x-auto rounded bg-background p-2 font-mono">
                 {JSON.stringify(output, null, 2)}
               </pre>

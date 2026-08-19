@@ -109,159 +109,158 @@ export function PreferencesForm({
 
         <CardContent>
           <FieldGroup>
-          <InputField
-            control={form.control}
-            name="homeCity"
-            label={PREFERENCE_LABELS.homeCity}
-            maxLength={80}
-            description="Where trips usually start from."
-          />
+            <InputField
+              control={form.control}
+              name="homeCity"
+              label={PREFERENCE_LABELS.homeCity}
+              maxLength={80}
+              description="Where trips usually start from."
+            />
 
-          <InputField
-            control={form.control}
-            name="homeAirport"
-            label={PREFERENCE_LABELS.homeAirport}
-            maxLength={3}
-            placeholder="BEG"
-            className="uppercase"
-          />
+            <InputField
+              control={form.control}
+              name="homeAirport"
+              label={PREFERENCE_LABELS.homeAirport}
+              maxLength={3}
+              placeholder="BEG"
+              className="uppercase"
+            />
 
-          <SelectField
-            control={form.control}
-            name="budgetTier"
-            label={PREFERENCE_LABELS.budgetTier}
-            placeholder="No preference"
-            renderValue={(value) =>
-              value
-                ? PREFERENCE_VALUE_LABELS.budgetTier[
-                    value as keyof typeof PREFERENCE_VALUE_LABELS.budgetTier
-                  ]
-                : null
-            }
-          >
-            {BUDGET_TIERS.map((tier) => (
-              <SelectItem key={tier} value={tier}>
-                {PREFERENCE_VALUE_LABELS.budgetTier[tier]}
-              </SelectItem>
-            ))}
-          </SelectField>
+            <SelectField
+              control={form.control}
+              name="budgetTier"
+              label={PREFERENCE_LABELS.budgetTier}
+              placeholder="No preference"
+              renderValue={(value) =>
+                value
+                  ? PREFERENCE_VALUE_LABELS.budgetTier[
+                      value as keyof typeof PREFERENCE_VALUE_LABELS.budgetTier
+                    ]
+                  : null
+              }
+            >
+              {BUDGET_TIERS.map((tier) => (
+                <SelectItem key={tier} value={tier}>
+                  {PREFERENCE_VALUE_LABELS.budgetTier[tier]}
+                </SelectItem>
+              ))}
+            </SelectField>
 
-          <InputField
-            control={form.control}
-            name="currency"
-            label={PREFERENCE_LABELS.currency}
-            maxLength={3}
-            placeholder="EUR"
-            className="uppercase"
-            description="What prices should be quoted in."
-          />
+            <InputField
+              control={form.control}
+              name="currency"
+              label={PREFERENCE_LABELS.currency}
+              maxLength={3}
+              placeholder="EUR"
+              className="uppercase"
+              description="What prices should be quoted in."
+            />
 
-          <ToggleGroupField
-            control={form.control}
-            name="interests"
-            label={PREFERENCE_LABELS.interests}
-            options={INTERESTS}
-            renderOption={(value) => PREFERENCE_VALUE_LABELS.interests[value]}
-          />
+            <ToggleGroupField
+              control={form.control}
+              name="interests"
+              label={PREFERENCE_LABELS.interests}
+              options={INTERESTS}
+              renderOption={(value) => PREFERENCE_VALUE_LABELS.interests[value]}
+            />
 
-          <SelectField
-            control={form.control}
-            name="pace"
-            label={PREFERENCE_LABELS.pace}
-            placeholder="No preference"
-            renderValue={(value) =>
-              value
-                ? PREFERENCE_VALUE_LABELS.pace[
-                    value as keyof typeof PREFERENCE_VALUE_LABELS.pace
-                  ]
-                : null
-            }
-          >
-            {PACES.map((pace) => (
-              <SelectItem key={pace} value={pace}>
-                {PREFERENCE_VALUE_LABELS.pace[pace]}
-              </SelectItem>
-            ))}
-          </SelectField>
+            <SelectField
+              control={form.control}
+              name="pace"
+              label={PREFERENCE_LABELS.pace}
+              placeholder="No preference"
+              renderValue={(value) =>
+                value
+                  ? PREFERENCE_VALUE_LABELS.pace[
+                      value as keyof typeof PREFERENCE_VALUE_LABELS.pace
+                    ]
+                  : null
+              }
+            >
+              {PACES.map((pace) => (
+                <SelectItem key={pace} value={pace}>
+                  {PREFERENCE_VALUE_LABELS.pace[pace]}
+                </SelectItem>
+              ))}
+            </SelectField>
 
-          <SelectField
-            control={form.control}
-            name="mornings"
-            label={PREFERENCE_LABELS.mornings}
-            placeholder="No preference"
-            renderValue={(value) =>
-              value
-                ? PREFERENCE_VALUE_LABELS.mornings[
-                    value as keyof typeof PREFERENCE_VALUE_LABELS.mornings
-                  ]
-                : null
-            }
-          >
-            {MORNINGS.map((option) => (
-              <SelectItem key={option} value={option}>
-                {PREFERENCE_VALUE_LABELS.mornings[option]}
-              </SelectItem>
-            ))}
-          </SelectField>
+            <SelectField
+              control={form.control}
+              name="mornings"
+              label={PREFERENCE_LABELS.mornings}
+              placeholder="No preference"
+              renderValue={(value) =>
+                value
+                  ? PREFERENCE_VALUE_LABELS.mornings[
+                      value as keyof typeof PREFERENCE_VALUE_LABELS.mornings
+                    ]
+                  : null
+              }
+            >
+              {MORNINGS.map((option) => (
+                <SelectItem key={option} value={option}>
+                  {PREFERENCE_VALUE_LABELS.mornings[option]}
+                </SelectItem>
+              ))}
+            </SelectField>
 
-          <ToggleGroupField
-            control={form.control}
-            name="dietary"
-            label={PREFERENCE_LABELS.dietary}
-            options={DIETARY}
-            renderOption={(value) => PREFERENCE_VALUE_LABELS.dietary[value]}
-          />
+            <ToggleGroupField
+              control={form.control}
+              name="dietary"
+              label={PREFERENCE_LABELS.dietary}
+              options={DIETARY}
+              renderOption={(value) => PREFERENCE_VALUE_LABELS.dietary[value]}
+            />
 
-          <SelectField
-            control={form.control}
-            name="accommodationType"
-            label={PREFERENCE_LABELS.accommodationType}
-            placeholder="No preference"
-            renderValue={(value) =>
-              value
-                ? PREFERENCE_VALUE_LABELS.accommodationType[
-                    value as keyof typeof PREFERENCE_VALUE_LABELS.accommodationType
-                  ]
-                : null
-            }
-          >
-            {ACCOMMODATION_TYPES.map((option) => (
-              <SelectItem key={option} value={option}>
-                {PREFERENCE_VALUE_LABELS.accommodationType[option]}
-              </SelectItem>
-            ))}
-          </SelectField>
+            <SelectField
+              control={form.control}
+              name="accommodationType"
+              label={PREFERENCE_LABELS.accommodationType}
+              placeholder="No preference"
+              renderValue={(value) =>
+                value
+                  ? PREFERENCE_VALUE_LABELS.accommodationType[
+                      value as keyof typeof PREFERENCE_VALUE_LABELS.accommodationType
+                    ]
+                  : null
+              }
+            >
+              {ACCOMMODATION_TYPES.map((option) => (
+                <SelectItem key={option} value={option}>
+                  {PREFERENCE_VALUE_LABELS.accommodationType[option]}
+                </SelectItem>
+              ))}
+            </SelectField>
 
-          <SelectField
-            control={form.control}
-            name="mobility"
-            label={PREFERENCE_LABELS.mobility}
-            placeholder="No preference"
-            renderValue={(value) =>
-              value
-                ? PREFERENCE_VALUE_LABELS.mobility[
-                    value as keyof typeof PREFERENCE_VALUE_LABELS.mobility
-                  ]
-                : null
-            }
-          >
-            {MOBILITY.map((option) => (
-              <SelectItem key={option} value={option}>
-                {PREFERENCE_VALUE_LABELS.mobility[option]}
-              </SelectItem>
-            ))}
-          </SelectField>
+            <SelectField
+              control={form.control}
+              name="mobility"
+              label={PREFERENCE_LABELS.mobility}
+              placeholder="No preference"
+              renderValue={(value) =>
+                value
+                  ? PREFERENCE_VALUE_LABELS.mobility[
+                      value as keyof typeof PREFERENCE_VALUE_LABELS.mobility
+                    ]
+                  : null
+              }
+            >
+              {MOBILITY.map((option) => (
+                <SelectItem key={option} value={option}>
+                  {PREFERENCE_VALUE_LABELS.mobility[option]}
+                </SelectItem>
+              ))}
+            </SelectField>
 
-          <TagsField
-            control={form.control}
-            name="avoid"
-            label={PREFERENCE_LABELS.avoid}
-            placeholder="Add something to avoid"
-            maxLength={AVOID_MAX_LENGTH}
-            maxEntries={AVOID_MAX_ENTRIES}
-            description="Press Enter after each one."
-          />
-
+            <TagsField
+              control={form.control}
+              name="avoid"
+              label={PREFERENCE_LABELS.avoid}
+              placeholder="Add something to avoid"
+              maxLength={AVOID_MAX_LENGTH}
+              maxEntries={AVOID_MAX_ENTRIES}
+              description="Press Enter after each one."
+            />
           </FieldGroup>
         </CardContent>
 

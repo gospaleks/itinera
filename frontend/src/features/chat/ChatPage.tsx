@@ -59,9 +59,7 @@ export default function ChatPage() {
   return (
     <>
       <PageHeader
-        title={
-          waitingForHistory ? <Skeleton className="h-5 w-40" /> : title
-        }
+        title={waitingForHistory ? <Skeleton className="h-5 w-40" /> : title}
         actions={
           // A conversation that does not exist yet has nothing to rename or
           // delete — including one whose opening turn was refused, which

@@ -40,8 +40,10 @@ import {
  * one that leaves full screen, and its meaning is never less obvious than the
  * moment right after it was pressed.
  */
-interface IconButtonProps
-  extends Omit<ComponentProps<typeof Button>, "children" | "aria-label"> {
+interface IconButtonProps extends Omit<
+  ComponentProps<typeof Button>,
+  "children" | "aria-label"
+> {
   icon: IconSvgElement
   /** The action, in the user's words. Becomes the tooltip and the accessible name. */
   label: string

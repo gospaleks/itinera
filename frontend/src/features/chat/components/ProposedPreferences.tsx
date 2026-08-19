@@ -46,7 +46,7 @@ function humanise(field: string): string {
 }
 
 function isPreferenceField(
-  field: string,
+  field: string
 ): field is (typeof PREFERENCE_FIELDS)[number] {
   return (PREFERENCE_FIELDS as readonly string[]).includes(field)
 }

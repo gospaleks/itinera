@@ -58,7 +58,11 @@ export function Composer({
     // Enter sends, Shift+Enter breaks a line. `isComposing` is checked because
     // an IME uses Enter to accept a candidate — sending there would submit a
     // half-composed word for anyone typing a language that needs one.
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
       event.preventDefault()
       send()
     }
@@ -88,7 +92,7 @@ export function Composer({
             <span
               className={cn(
                 "text-xs tabular-nums",
-                tooLong ? "text-destructive" : "text-muted-foreground",
+                tooLong ? "text-destructive" : "text-muted-foreground"
               )}
             >
               {trimmed.length} / {CHAT_MESSAGE_MAX_LENGTH}

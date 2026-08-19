@@ -181,7 +181,7 @@ function codeForStatus(status: number): ApiErrorCode {
  * Reads a clone, so the caller's response body stays untouched.
  */
 export async function toApiErrorFromResponse(
-  response: Response,
+  response: Response
 ): Promise<ApiError> {
   // `?? undefined` is load-bearing: `headers.get` answers `null` for an absent
   // header, and `Number(null)` is `0` — which is finite and non-negative, so a

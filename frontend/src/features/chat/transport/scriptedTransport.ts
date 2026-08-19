@@ -77,7 +77,9 @@ function streamText(id: string, text: string): Beat[] {
 
   return [
     { chunk: { type: "text-start", id } },
-    ...words.map((delta): Beat => ({ chunk: { type: "text-delta", id, delta } })),
+    ...words.map((delta): Beat => ({
+      chunk: { type: "text-delta", id, delta },
+    })),
     { chunk: { type: "text-end", id } },
   ]
 }
@@ -109,7 +111,7 @@ Want me to save this as a trip?`
 function agentStep(
   tool: string,
   status: AgentStepData["status"],
-  label: string,
+  label: string
 ): Beat {
   return {
     chunk: {
@@ -274,7 +276,7 @@ function continuationBeats(scenario: Scenario, approved: boolean): Beat[] {
       { chunk: { type: "start-step" } },
       ...streamText(
         "t2",
-        "Understood — I have not saved anything. Tell me what to change and I will draft it again.",
+        "Understood — I have not saved anything. Tell me what to change and I will draft it again."
       ),
       { chunk: { type: "finish-step" } },
       { chunk: { type: "finish", finishReason: "stop" } },
@@ -295,7 +297,7 @@ function continuationBeats(scenario: Scenario, approved: boolean): Beat[] {
       "t2",
       scenario === "approval"
         ? "Saved. You will find it under Trips."
-        : "Saved — I will plan with that from now on.",
+        : "Saved — I will plan with that from now on."
     ),
     { chunk: { type: "finish-step" } },
     { chunk: { type: "finish", finishReason: "stop" } },
@@ -323,11 +325,7 @@ function scenarioBeats(scenario: Scenario): Beat[] {
         { chunk: { type: "start-step" } },
         agentStep("get_weather_forecast", "geocoding", "Locating Ohrid…"),
         { pause: 500 },
-        agentStep(
-          "get_weather_forecast",
-          "fetching",
-          "Checking the forecast…",
-        ),
+        agentStep("get_weather_forecast", "fetching", "Checking the forecast…"),
         {
           chunk: {
             type: "tool-input-available",
@@ -354,7 +352,7 @@ function scenarioBeats(scenario: Scenario): Beat[] {
         },
         ...streamText(
           "t1",
-          "It stays clear and hot — 19 °C to 33 °C. Plan the fortress for the morning.",
+          "It stays clear and hot — 19 °C to 33 °C. Plan the fortress for the morning."
         ),
         { chunk: { type: "finish-step" } },
         { chunk: { type: "finish", finishReason: "stop" } },
@@ -371,7 +369,7 @@ function scenarioBeats(scenario: Scenario): Beat[] {
         { chunk: { type: "start" } },
         ...streamText(
           "t1",
-          "I can only help with planning trips — destinations, itineraries, timing and travel logistics.",
+          "I can only help with planning trips — destinations, itineraries, timing and travel logistics."
         ),
         {
           // Copied from a real refusal on the wire, 2026-08-17, not invented:
@@ -399,7 +397,11 @@ function scenarioBeats(scenario: Scenario): Beat[] {
       return [
         { chunk: { type: "start" } },
         { chunk: { type: "start-step" } },
-        agentStep("mapbox_search_and_geocode", "fetching", "Looking up the map…"),
+        agentStep(
+          "mapbox_search_and_geocode",
+          "fetching",
+          "Looking up the map…"
+        ),
         {
           chunk: {
             type: "tool-input-available",
@@ -429,14 +431,14 @@ function scenarioBeats(scenario: Scenario): Beat[] {
     case "approval":
       return suspendingTurn(
         "I can save that itinerary for you.",
-        SAVE_TRIP_CALL,
+        SAVE_TRIP_CALL
       )
 
     case "approval-preferences":
     case "approval-limited":
       return suspendingTurn(
         "I can remember that for next time.",
-        UPDATE_PREFERENCES_CALL,
+        UPDATE_PREFERENCES_CALL
       )
 
     case "rate-limited":
@@ -486,7 +488,7 @@ export function isScenario(value: string | null): value is Scenario {
  */
 export function createScriptedTransport(
   scenario: Scenario,
-  { delayMs = 18 }: { delayMs?: number } = {},
+  { delayMs = 18 }: { delayMs?: number } = {}
 ): ChatTransport<ItineraUIMessage> {
   return {
     // `body` is the per-request one `sendMessage` was called with, read through

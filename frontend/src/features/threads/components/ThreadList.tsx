@@ -1,7 +1,11 @@
 import { useParams } from "react-router"
 
 import { BlockUI } from "@/components/common/BlockUI"
-import { SidebarMenu, SidebarMenuItem, SidebarMenuSkeleton } from "@/components/ui/sidebar"
+import {
+  SidebarMenu,
+  SidebarMenuItem,
+  SidebarMenuSkeleton,
+} from "@/components/ui/sidebar"
 import { useThreads } from "@/features/threads/hooks/useThreads"
 import { ThreadRow } from "@/features/threads/components/ThreadRow"
 
