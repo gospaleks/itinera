@@ -1,0 +1,97 @@
+#!/bin/sh
+#
+# Refuses a commit that would add unformatted source.
+#
+# ## Why this exists
+#
+# Prettier drift is invisible until somebody runs `npm run format` months
+# later, and then it arrives as a 28-file diff on top of whatever they were
+# actually doing — which is exactly what happened at plan 04 stage 5, and what
+# `style(frontend): apply prettier across src` had to clean up. A formatter is
+# only a convention if something checks it.
+#
+# ## Why it is committed rather than living in .git/hooks
+#
+# `.git/hooks` is not part of the repository: it does not survive a clone and
+# nothing reveals that it is missing. This directory is tracked, and one command
+# per clone points git at it:
+#
+#     git config core.hooksPath .githooks
+#
+# ## Two things it has to get right, both of which it got wrong first
+#
+# **Prettier must run from inside the project**, not from the repository root
+# with a long path. Run from the root it cannot resolve
+# `prettier-plugin-tailwindcss` and dies — and a hook that dies looks exactly
+# like a hook that found a problem, so it would have refused every commit,
+# including correctly formatted ones.
+#
+# **A NUL-separated list must never pass through `$(...)`**, which strips NUL
+# and warns. The file list is piped straight from git into xargs instead, so a
+# path containing a space still survives.
+#
+# ## What it checks, and what it deliberately does not
+#
+# Only files that are **staged**, and only through each project's own prettier
+# and its own config — the two projects are independent npm installs with
+# different globs, and running the wrong one would flag files the matching
+# `npm run format` never touches.
+#
+# It reads the working tree rather than the staged blob. A partially staged file
+# is therefore judged by its whole current content; that is the standard
+# simplification, and the failure mode is a false alarm rather than a miss.
+#
+# It **checks** and refuses; it never writes. A hook that reformats behind you
+# silently changes what you are about to commit, and you would find out from the
+# diff afterwards.
+#
+# Bypass with `git commit --no-verify` when you genuinely mean to.
+
+ROOT=$(git rev-parse --show-toplevel)
+failed=0
+
+# $1 project directory, $2.. pathspecs, relative to that directory, matching
+# whatever the project's own `format` script covers.
+check_project() {
+  project=$1
+  shift
+
+  prettier="node_modules/prettier/bin/prettier.cjs"
+
+  if [ ! -d "$ROOT/$project" ]; then
+    return 0
+  fi
+
+  # `--relative` yields paths prettier can resolve from inside the project;
+  # `-z` with `xargs -0 -r` survives spaces and runs nothing when nothing is
+  # staged. The list is piped, never captured — see the note above.
+  if ! (
+    cd "$ROOT/$project" || exit 1
+
+    if [ ! -f "$prettier" ]; then
+      echo "pre-commit: no prettier in $project/ — run npm install there. Skipping."
+      exit 0
+    fi
+
+    git diff --cached --name-only --diff-filter=ACMR -z --relative -- "$@" |
+      xargs -0 -r node "$prettier" --check
+  ); then
+    echo ""
+    echo "  Unformatted files staged in $project/. Fix with:"
+    echo "      cd $project && npm run format"
+    echo ""
+    failed=1
+  fi
+}
+
+# The pathspecs mirror each package.json's own `format` glob. Keep them in step:
+# a hook that demands more than `npm run format` fixes cannot be satisfied.
+#
+# `:(glob)` is not optional. A plain git pathspec does not read `**` as
+# wildmatch — `src/**/*.ts` then requires an intervening directory and quietly
+# misses `src/thing.ts`, so the hook passes a commit it should have refused.
+# Verified both ways before this line was written.
+check_project frontend ':(glob)**/*.ts' ':(glob)**/*.tsx'
+check_project backend ':(glob)src/**/*.ts' ':(glob)test/**/*.ts'
+
+exit $failed

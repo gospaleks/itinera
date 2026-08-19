@@ -39,7 +39,20 @@ populated tree.
 | Format | Prettier 3 + `prettier-plugin-tailwindcss` | no semicolons, double quotes, 2-space, 80 columns |
 
 `npm run typecheck`, `npm run lint` and `npm run build` must all pass before a
-stage is called done.
+stage is called done, and `npm run format:check` must be clean — which a
+pre-commit hook in `.githooks/` now enforces over staged files in **both**
+projects (`CLAUDE.md` §7).
+
+**`endOfLine` must be `"auto"`, and getting this wrong makes the check useless.**
+`core.autocrlf` is `true` here, so git checks files out with CRLF and stores
+them with LF. Prettier's default `endOfLine: "lf"` therefore calls **every**
+file unformatted and "fixes" each one by converting it back to LF — a change git
+normalises straight back to nothing. The symptom is a `format:check` that fails
+on 43 untouched files while `git diff` reports no difference at all, and a hook
+that refuses every commit for a reason no diff can show. Both `.prettierrc`
+files set `"auto"`. The stronger alternative is a `.gitattributes` with
+`* text=auto eol=lf`, which would let `"lf"` be correct — it renormalises the
+whole tree, which is why it was not taken for a one-developer repository.
 
 ### 2.1 The primitive base is Base UI, and it changes component APIs
 

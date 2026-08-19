@@ -2426,6 +2426,20 @@ worse than having no numbers.
 
 Run from `backend/` unless stated otherwise.
 
+**A pre-commit hook refuses unformatted source**, in either project, by running
+that project's own `prettier --check` over the staged files. It lives in
+`.githooks/` — committed, because `.git/hooks` does not survive a clone and
+nothing tells you it is missing — and `npm install` in *either* project activates
+it through a `prepare` script. After a fresh clone with no install yet, one
+command does the same:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It checks and refuses; it never rewrites what you are about to commit.
+`git commit --no-verify` bypasses it when you mean to.
+
 ```bash
 # infrastructure (from repository root)
 docker compose up -d              # PostgreSQL + PostGIS + pgvector, Mailpit
@@ -2436,6 +2450,7 @@ docker compose down -v            # stop and destroy data
 npm run start:dev                 # watch mode, http://localhost:3000
 npm run build
 npm run lint
+npm run format:check              # prettier --check, same glob as `format`
 npm run test                      # unit — needs the container, see §4.3
 npm run test:e2e                  # end-to-end — needs the container
 
@@ -2520,6 +2535,9 @@ npm run typecheck                 # tsc -b — NOT `tsc --noEmit`, which resolve
                                   # stage 1 fixed it (§4.8.20)
 npm run lint                      # eslint .
 npm run format                    # prettier --write
+npm run format:check              # prettier --check — the same glob as `format`,
+                                  # so anything it reports, `format` fixes. The
+                                  # pre-commit hook runs this over staged files
 
 # shadcn components are added by the CLI, which owns src/components/ui/.
 # Run it INSIDE frontend/ — from the repository root it finds no components.json
@@ -2565,6 +2583,10 @@ Entries marked *(planned)* do not exist yet; see §4 for what is actually there.
 itinera/
 ├─ CLAUDE.md              # this file
 ├─ README.md
+├─ .githooks/pre-commit   # refuses a commit holding unformatted source, in
+│                         #   either project. Committed rather than living in
+│                         #   .git/hooks, which does not survive a clone;
+│                         #   activated by `npm install` in either project — see §7
 ├─ .claude/skills/        # agent skills, committed — see docs/07-agent-skills.md
 │  ├─ mastra/             #   .agents/ holds the installer's copy and is ignored
 │  ├─ frontend-design/    #   consult BEFORE any styling work (phase 4)
