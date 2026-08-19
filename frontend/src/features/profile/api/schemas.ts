@@ -1,5 +1,10 @@
 import { z } from "zod"
 
+import {
+  DisplayNameSchema,
+  NewPasswordSchema,
+} from "@/features/auth/api/schemas"
+
 /**
  * The travel-preferences document.
  *
@@ -109,3 +114,177 @@ export const PREFERENCE_LABELS: Record<PreferenceField, string> = {
   mobility: "Mobility",
   avoid: "Avoid",
 }
+
+/** Labels for the closed vocabularies, so no control renders `gluten_free`. */
+export const PREFERENCE_VALUE_LABELS = {
+  budgetTier: { budget: "Budget", mid: "Mid-range", comfort: "Comfort" },
+  interests: {
+    food: "Food",
+    culture: "Culture",
+    history: "History",
+    nature: "Nature",
+    nightlife: "Nightlife",
+    art: "Art",
+    shopping: "Shopping",
+    sport: "Sport",
+  },
+  pace: { relaxed: "Relaxed", moderate: "Moderate", packed: "Packed" },
+  mornings: { early: "Early starts", late: "Late starts" },
+  dietary: {
+    vegetarian: "Vegetarian",
+    vegan: "Vegan",
+    halal: "Halal",
+    kosher: "Kosher",
+    gluten_free: "Gluten free",
+    lactose_free: "Lactose free",
+    nut_allergy: "Nut allergy",
+  },
+  accommodationType: {
+    hotel: "Hotel",
+    apartment: "Apartment",
+    hostel: "Hostel",
+  },
+  mobility: {
+    low: "Little walking",
+    moderate: "Some walking",
+    high: "Lots of walking",
+  },
+} as const satisfies {
+  budgetTier: Record<(typeof BUDGET_TIERS)[number], string>
+  interests: Record<(typeof INTERESTS)[number], string>
+  pace: Record<(typeof PACES)[number], string>
+  mornings: Record<(typeof MORNINGS)[number], string>
+  dietary: Record<(typeof DIETARY)[number], string>
+  accommodationType: Record<(typeof ACCOMMODATION_TYPES)[number], string>
+  mobility: Record<(typeof MOBILITY)[number], string>
+}
+
+// ---------------------------------------------------------------------------
+// Forms
+// ---------------------------------------------------------------------------
+
+/** Server caps for the `avoid` list, mirrored so the control can show them. */
+export const AVOID_MAX_ENTRIES = 10
+export const AVOID_MAX_LENGTH = 40
+
+/**
+ * A three-letter code, normalised then checked — the Zod 4 ordering the backend
+ * uses and that a freshly written one gets wrong. An empty string is the form's
+ * way of spelling "unset" and becomes `null` on the way out.
+ */
+const optionalThreeLetterCode = (message: string) =>
+  z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine((value) => value.length === 0 || /^[A-Z]{3}$/.test(value), message)
+    .transform((value) => (value.length === 0 ? null : value))
+
+/** An optional free-text scalar: blank clears it. */
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, `Use at most ${String(max)} characters.`)
+    .transform((value) => (value.length === 0 ? null : value))
+
+/**
+ * What `PATCH /users/me` accepts, and nothing else.
+ *
+ * Email is **not** patchable and neither are `emailVerified` or `lastLoginAt` —
+ * those are the system's to write. Note the server's DTO here is a plain
+ * `z.object` rather than the `strictObject` every other request uses, so an
+ * extra key would be silently stripped rather than rejected; the closed schema
+ * is on this side.
+ *
+ * `avatarUrl` cleared is `null`, and `null` is what clears it server-side.
+ */
+export const UpdateProfileFormSchema = z.object({
+  displayName: DisplayNameSchema,
+  avatarUrl: z
+    .string()
+    .trim()
+    .max(2048, "Use at most 2048 characters.")
+    .refine(
+      (value) => value.length === 0 || URL.canParse(value),
+      "Enter a full URL, including https://."
+    )
+    .transform((value) => (value.length === 0 ? null : value)),
+})
+
+export type UpdateProfileFormInput = z.input<typeof UpdateProfileFormSchema>
+export type UpdateProfileFormValues = z.output<typeof UpdateProfileFormSchema>
+
+/**
+ * The preferences form.
+ *
+ * Every field is present, matching the document, and the shape a *patch* takes
+ * is derived from which of them the user touched — not from this schema. Two
+ * asymmetries in the server's patch DTO are what make that necessary and are
+ * easy to invert:
+ *
+ * - **Scalars are nullable; lists are not.** A scalar is cleared with `null`, a
+ *   list with `[]`, and sending `null` for a list is a 400.
+ * - **`schemaVersion` is the server's** and sending it is a 400. It is absent
+ *   here on purpose.
+ */
+export const PreferencesFormSchema = z.object({
+  homeCity: optionalText(80),
+  homeAirport: optionalThreeLetterCode(
+    "Enter a three-letter airport code, like BEG."
+  ),
+  budgetTier: z.enum(BUDGET_TIERS).nullable(),
+  currency: optionalThreeLetterCode(
+    "Enter a three-letter currency code, like EUR."
+  ),
+  interests: z.array(z.enum(INTERESTS)).max(INTERESTS.length),
+  pace: z.enum(PACES).nullable(),
+  mornings: z.enum(MORNINGS).nullable(),
+  dietary: z.array(z.enum(DIETARY)).max(DIETARY.length),
+  accommodationType: z.enum(ACCOMMODATION_TYPES).nullable(),
+  mobility: z.enum(MOBILITY).nullable(),
+  avoid: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(
+          AVOID_MAX_LENGTH,
+          `Use at most ${String(AVOID_MAX_LENGTH)} characters.`
+        )
+    )
+    .max(
+      AVOID_MAX_ENTRIES,
+      `Keep this to ${String(AVOID_MAX_ENTRIES)} entries.`
+    ),
+})
+
+export type PreferencesFormInput = z.input<typeof PreferencesFormSchema>
+export type PreferencesFormValues = z.output<typeof PreferencesFormSchema>
+
+/** Whatever subset of the document actually changed. */
+export type PreferencesPatch = Partial<PreferencesFormValues>
+
+/**
+ * Changing a password.
+ *
+ * `currentPassword` is length-bounded and **not** held to the 12–128 rule, for
+ * the reason the login form is not: the policy may have tightened since this
+ * account was created, and rejecting the old password client-side would lock out
+ * exactly the person trying to fix it. The backend makes the same distinction
+ * (`04-api-contract.md` §3.11).
+ */
+export const ChangePasswordFormSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Enter your current password."),
+    newPassword: NewPasswordSchema,
+    confirmPassword: z.string(),
+  })
+  .refine((values) => values.newPassword === values.confirmPassword, {
+    message: "The passwords do not match.",
+    path: ["confirmPassword"],
+  })
+
+export type ChangePasswordFormInput = z.input<typeof ChangePasswordFormSchema>
+export type ChangePasswordFormValues = z.output<typeof ChangePasswordFormSchema>

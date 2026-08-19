@@ -143,7 +143,17 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   It settled that **the tool part, not the `data-*` part, is the approval**
   (§4.8.55) and that **a declined call emits no chunk at all**, so the client
   writes that terminal state itself (§4.8.56) — both verified against the live
-  backend with 38 checks. Stages 5–6 are not started. Progress and the facts each stage
+  backend with 38 checks. **Stage 5 is complete**: the trips list and the
+  two-pane trip detail with a lazy Mapbox map, trip rename/status/delete, and the
+  whole profile page — the eleven-field preferences document, display
+  name/avatar, and change-password — all on the D8 form layer. It added the
+  phase's only two npm dependencies (`react-map-gl`, `mapbox-gl`) and two D8
+  fields rather than plan 04's one, because **Base UI's Combobox refuses
+  free-form text and the registry ships no Autocomplete** (§4.8.65). It also
+  settled that **`POST /trips` gets no UI at all** (§4.8.70), so the
+  approval-gated `save_trip` is the single path a plan takes into existence.
+  Verified against the live backend with 50 checks at a cost of **zero model
+  turns**. Stage 6 is not started. Progress and the facts each stage
   settled are in §4.8. Phase 4 has made exactly **one** backend change and will
   make no more: `exposedHeaders` on `enableCors` (§4.8.21).
 - **Phase 3 of 6** — *MCP integration* — is **COMPLETE**, on
@@ -194,7 +204,7 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   the documentation it was written from — read the departure blocks before
   trusting §5.
 - **Active plan:** [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md),
-  stages 0–4 of 6 complete. Its §5 pin table and several of its stage-0 tasks were
+  stages 0–5 of 6 complete. Its §5 pin table and several of its stage-0 tasks were
   written before anything was installed, and four of them turned out to be wrong
   — the toast library, the Zod resolution, the AI SDK tags, and the stated reason
   for the dev proxy. All four are recorded in §4.8 and in
@@ -1690,7 +1700,7 @@ marker, which is a signal to a client too, not only to the model
 | 2 | Auth feature, D8 form layer & app shell | **complete** |
 | 3 | Chat core (transport, streaming, threads, history) | **complete** |
 | 4 | HITL approval | **complete** |
-| 5 | Trips & profile | not started |
+| 5 | Trips & profile | **complete** |
 | 6 | Polish, hardening & docs | not started |
 
 Facts stage 0 settled — same "not re-derivable from one file" category as §4.2:
@@ -2168,6 +2178,162 @@ Facts stage 4 settled:
     model turns** (two chat, two approval) across two throwaway harnesses,
     38 checks green including four negative controls. A thread was left
     deliberately suspended for the manual browser pass.
+
+Facts stage 5 settled:
+
+65. **Base UI's Combobox refuses free-form text by design, and the registry has
+    no Autocomplete** — so plan 04's "one multi-select field" is **two**. Its own
+    docs say the component "does not allow free-form text input" and point at
+    Autocomplete; `npx shadcn search @shadcn -q autocomplete` returns **0 items**.
+    `interests` (8) and `dietary` (7) pick from closed vocabularies and got
+    `ToggleGroupField` over the registry `toggle-group` — which is also the
+    shadcn forms rule for sets this small, and shows every option instead of
+    hiding seven behind a click. `avoid` has no vocabulary at all and got
+    `TagsField`, ours, over `InputGroup` + `Badge`. **`CheckboxField` found no
+    consumer**: no preference field is a boolean, `mornings` being `early|late`.
+66. **A list-valued D8 field always produces an array, and the field is where
+    that is decided.** Empty is `[]`, never `null` — the preferences document
+    clears a *list* with `[]` and answers **400** to a `null`, while it clears a
+    *scalar* with `null`. Verified both ways on the wire. Leaving the rule to
+    each caller is how one of them eventually gets it backwards.
+67. **Both patch forms send `dirtyFields`, not the document, and the reason is
+    the agent.** `update_preferences` rewrites the same document mid-session
+    through the approval gate, so a full-document save would silently undo a
+    change the user approved in chat and never saw on the form. Sparse patching
+    also makes the empty-body **400** unreachable rather than merely unlikely,
+    since submit is disabled while nothing is dirty. A list's dirty flag is an
+    **array of per-entry flags**, not a boolean.
+68. **`PATCH /users/me` is the one request DTO in the API that is not a
+    `strictObject`**, so an unknown key is **silently stripped** rather than
+    rejected — confirmed by sending `email` and watching it vanish. It takes
+    `displayName` and `avatarUrl` only. Everywhere else in stage 5's surface an
+    invented key is a 400, including nested inside a day or an item.
+69. **`ProposedTrip` was not reusable for trip detail and plan 04 says it is.**
+    Stage 4 departure 9 had already settled the opposite: it reads an approval's
+    *unvalidated* `args` defensively so a malformed proposal still shows what was
+    wrong with it, while `features/trips/components/Itinerary.tsx` reads a
+    Zod-parsed document and may index it. Two renderers is the decision, not an
+    oversight — one component serving both drags the lenient reader onto the
+    validated path.
+70. **`POST /trips` deliberately has no UI.** Decided with the repository owner:
+    the approval-gated `save_trip` is the single path a plan takes into
+    existence, which is the durable-state story the screen exists to show, and a
+    manual creator would need a nested editor (≤30 days × ≤12 items × 7 fields)
+    for the one document `PATCH` cannot touch. The endpoint still exists and is
+    what the verification harness used to build its fixture without spending
+    model quota.
+71. **Mapbox paint properties do not understand `oklch()`, and every colour token
+    in this project is authored in it.** They are parsed by mapbox-gl's own
+    colour parser rather than by CSS, so a token passed straight to `line-color`
+    type-checks and silently draws nothing. `TripMap` reads the token from the
+    live stylesheet and normalises it through a canvas `fillStyle`, which keeps
+    dark mode automatic. **No new tokens were needed** — the scaffold already
+    ships `--chart-1`…`--chart-5` in both themes, which is exactly a categorical
+    palette for per-day routes.
+72. **`mapbox-gl` is 502 KB gzip — five times the whole chat page — so the lazy
+    boundary is measured rather than stylistic.** Built chunks: `mapbox-gl`
+    1 823 KB (**502 KB gzip**), `ChatPage` 345 KB (97 KB), `TripMap` 24 KB
+    (8.5 KB) plus its 41 KB stylesheet, `TripDetailPage` 9.6 KB (3.2 KB),
+    `TripsPage` 4.4 KB (1.6 KB). Only opening a trip detail downloads it, and the
+    scripted chat fixtures are still absent from the production bundle.
+73. **An absent `VITE_MAPBOX_TOKEN` is one degradation and an unplaced plan is a
+    second.** No token → `TripMap` never mounts and the detail page is one
+    column. Token present but no item carries both `lat` and `lon` → a small
+    `Empty` rather than an initialised map showing an ocean. The pair is read
+    together and an item with only one of them is skipped: a marker at longitude
+    zero because latitude was missing is worse than no marker.
+74. **The React Compiler refuses a computed dependency list outright.**
+    `react-hooks/use-memo` rejected `useMemo(…, [points.map(...).join("|")])` —
+    "expected the dependency list to be an array of simple expressions". Deleted
+    rather than worked around, per §14.8: `Map` reads `initialViewState` once, so
+    a fresh object costs nothing, and a `useMemo` whose deps disagree with the
+    inferred set makes the compiler skip the entire component.
+75. **`useChangePassword` lives in `profile/` though it posts to `/auth/…`.** A
+    mutation belongs to the feature whose page fires it — it carries that page's
+    toasts and recovery — and the route it calls is not the ownership question.
+    It borrows only auth's *schema*: `NewPasswordSchema` and `DisplayNameSchema`
+    are now exported, because a second copy of "12 to 128" is two features
+    holding two ideas of one rule.
+76. **Resend-verification was not rebuilt on the profile page**, against plan
+    04's task list. It has worked since stage 2 from `VerifyEmailBanner`, which
+    `AppShell` renders above every authenticated page; a second control firing
+    the same **3-per-hour** mutation is only a second way to exhaust it.
+    Change-password's own limit is **5 per hour**, which a 429 reaches in
+    milliseconds and which therefore gets its own sentence rather than the
+    throttler's internal message.
+77. **A section heading has one home, and inside a card it is the `CardHeader`.**
+    The profile page is three tabs of carded panels, at the repository owner's
+    request after the stacked column was built — the sections have nothing to say
+    to each other, and the eleven-field preferences form pushed security below
+    the fold. Two consequences worth not rediscovering: a `CardTitle` *and* a
+    `FieldLegend` is the same title twice, so the forms keep only `FieldGroup`
+    (which is what conventions §10.1 actually requires); and **the `<form>` must
+    wrap the `Card`, not sit inside it**, because `Card` spaces its own direct
+    children and an interposed `form` collapses that — which also lets the submit
+    button live in `CardFooter` while staying inside the form.
+78. **Hover and selection are two states, and collapsing them is why the first
+    trip screen read as having none.** `hoveredDay` highlights; `selectedDay` is
+    sticky, comes from a click, and flies the map to that day's stops until
+    another day is chosen. A single hover-driven state cannot say *this is the
+    day I am looking at* once the pointer has moved away — which is exactly when
+    it is needed. Both panes read and write both, so both live in the page.
+79. **One ordered palette joins the timeline and the map**
+    (`features/trips/lib/dayColors.ts`), keyed on `day.day` so the two agree
+    even though the map only knows about days carrying coordinates. Each entry
+    carries a Tailwind utility **and** the raw token, because the timeline is CSS
+    and the map is not. **Class names must be literal** — Tailwind scans source
+    text, so `` `bg-chart-${n}` `` emits nothing. Checked against the built
+    stylesheet rather than assumed, which is also what caught `size-4.5` as a
+    utility this scale does not generate.
+80. **`react-resizable-panels` v4 reads a bare `defaultSize` number as
+    *pixels*** — a string is a percentage, and shadcn's own example is written in
+    the numeric form, so `defaultSize={58}` silently gives fifty-eight pixels of
+    itinerary. The same major dropped `autoSaveId`. Two smaller traps from the
+    same screen: **`drop-shadow()` has no spread parameter**, so a focus ring
+    cannot be faked with it, and a Mapbox `Marker` holding a teardrop needs
+    `anchor="bottom"` or the pin floats half its height above the place it names.
+81. **The basemap is Mapbox Standard with a monochrome theme, and the style is
+    constant while only its config moves.** `light-v11`/`dark-v11` are the
+    classic flat styles; **`standard` is Mapbox GL v3's actual default** and
+    exposes **45 tunable properties**, read from the style's own schema document
+    because the types say only `Record<string, ConfigSpecification>`. Three are
+    set: `theme: "monochrome"` (the default colours land use and water in full
+    and the day-coloured routes must fight it), `densityPointOfInterestLabels: 1`
+    (the default of 3 buries pins under restaurant names), and `lightPreset`
+    following the app theme. **Light and dark must not be two `mapStyle` values**
+    — a style swap rebuilds every source and layer, so the routes would blink on
+    each theme toggle; it goes through `setConfigProperty` instead, guarded on
+    `isStyleLoaded()` because configuring a loading style throws and the init
+    `config` already carries the right value.
+82. **A resized map must be told, and `trackResize` does not reliably do it.**
+    Dragging the split wider stretched the existing canvas instead of drawing the
+    ground just revealed — the GL viewport and camera transform still described
+    the old width, so the new strip rendered from tiles never requested for it.
+    `TripMap` now observes its own container and calls `map.resize()`, coalesced
+    into an animation frame because a drag emits one resize per pointer move.
+    `reuseMaps` was switched off for the same family of reason: a pooled instance
+    carries the canvas size of wherever it last lived.
+83. **`IconButton` makes one string the tooltip *and* the `aria-label`**
+    (`components/common/`), so the two cannot drift — a stale `aria-label` beside
+    a correct tooltip is a bug nobody sees, because the two audiences never
+    compare notes. It renders no `TooltipProvider`; `AppShell` has one, and a
+    nested provider restarts the shared open delay. Not every icon earns one: the
+    test is "not obvious at first glance", which full-screen, edit and delete
+    pass and dismiss and send do not.
+84. **A whole card is made clickable with a stretched pseudo-element**
+    (`after:absolute after:inset-0` on the one real control inside it), never by
+    wrapping the card in a `<button>` — which would announce the card's entire
+    contents as its accessible name and be invalid the moment anything inside it
+    is interactive. Used by `TripCard` and by the itinerary's day cards.
+85. **Three npm dependencies (`react-map-gl` 8.1.2, `mapbox-gl` 3.28.1,
+    `react-resizable-panels` 4.12.3) and four registry components
+    (`toggle-group`, `toggle`, `tabs`, `resizable`), and all four compile and
+    lint as generated** — no `LOCAL EDIT`, unlike stage 2's `ui/spinner.tsx`.
+    Only `resizable` brings a runtime dependency, and it is the one plan 04 does
+    not list. `openapi.json` is unchanged at 23 paths / 30 operations; stage 5
+    adds no endpoint, so neither export script was run. Verification was
+    **50 checks green including four negative controls**, on 2026-08-19, at a
+    cost of zero model turns.
 
 ---
 

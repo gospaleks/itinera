@@ -798,6 +798,57 @@ emit chunk shapes copied from the live wire — including the two-part Mastra
 approval event, which `@shadcn/helpers`' generic `needsApproval` does not
 produce.
 
+### 7.2.2 Added at stage 5 (installed 2026-08-19)
+
+| Dependency | Version | Rationale (hard rule 1) |
+|---|---|---|
+| `react-map-gl` | 8.1.2 | The maintained React wrapper for Mapbox GL JS (plan 04 D4). Imported from `react-map-gl/mapbox`; gives a declarative `<Map>`/`<Marker>`/`<Source>`/`<Layer>` and owns the camera and lifecycle synchronisation |
+| `mapbox-gl` | 3.28.1 | Its required peer (`>= 3.5.0`). The renderer itself |
+| `react-resizable-panels` | 4.12.3 | Arrives with the registry's `resizable`, which is what the trip screen's draggable itinerary/map split is built from. **Not in plan 04's dependency table** — requested by the repository owner by name during stage 5, and recorded here in the same change per hard rule 1 |
+
+Stage 5's four registry components cost one npm package between them:
+`toggle-group` (with `toggle` transitively), `tabs` and `resizable` are
+**source**, and all four compile and lint exactly as generated — no local edit,
+unlike stage 2's `ui/spinner.tsx`. Only `resizable` brings a runtime dependency.
+
+**`react-resizable-panels` v4 reads a bare number as *pixels*.** A string is a
+percentage. So `defaultSize={58}` is fifty-eight pixels of itinerary, not
+fifty-eight percent — and shadcn's own documentation example is written in the
+numeric form. Sizes on this screen are strings. The same major also dropped
+`autoSaveId` (v2/v3), so a persisted split would now be `onLayoutChanged` plus
+storage of our own; stage 5 does not persist it.
+
+**They are behind a `React.lazy` boundary and it is not decoration.** Measured on
+the stage-5 build:
+
+| Chunk | Raw | gzip |
+|---|---|---|
+| `mapbox-gl` | 1 823 KB | **502 KB** |
+| `ChatPage` | 345 KB | 97 KB |
+| `TripMap` (+ its CSS, 41 KB / 5.6 KB) | 24 KB | 8.5 KB |
+| `TripDetailPage` | 9.6 KB | 3.2 KB |
+| `TripsPage` | 4.4 KB | 1.6 KB |
+
+The renderer alone is **five times the entire chat page**. Imported eagerly it
+would land in the trips chunk and, through the shared route graph, be paid by
+people who never open a trip. Only opening one downloads it.
+
+**Rejected: hand-rolled `mapbox-gl` in a `useEffect`.** One dependency instead of
+two, and it is D4's recorded fallback rather than its choice: it re-implements
+the camera and lifecycle synchronisation the wrapper exists for, and does it
+against React 19 effect semantics that run effects twice in development. The map
+here is a pure render from stored data — markers and a line per day — which is
+precisely the shape the declarative API is good at.
+
+**One trap that is invisible until a layer renders.** Mapbox paint properties are
+parsed by mapbox-gl's own colour parser, **not** by CSS, and it does not
+understand `oklch()` — which is how every colour token in this project is
+authored. So `TripMap` reads the token from the live stylesheet (keeping dark
+mode automatic and honouring "semantic tokens, never raw values") and normalises
+it through a canvas `fillStyle`, which is the one colour conversion the platform
+performs for us. Passing the token's text straight to a `line-color` type-checks
+and silently draws nothing.
+
 ### 7.3 The AI SDK pair rule
 
 `ai` and `@ai-sdk/react` version together, and the npm `latest` tag points at the

@@ -130,8 +130,17 @@ than the same widget: stage 4's `ApprovalCard` shows a proposed preference
 change against the one in force, so it reads `usePreferences` from `profile/`,
 which owns that document. Moving the query to `common/` instead would leave the
 feature that owns the concept unable to say what its own shape is, and copying
-the schema would give two features two ideas of one document. Stage 5 needs the
-same allowance for trips.
+the schema would give two features two ideas of one document. **Stage 5 took the
+same allowance twice**: `trips/api/schemas.ts` plus `useTrips`/`useTrip` are
+that feature's public surface, and `profile/` imports `NewPasswordSchema` and
+`DisplayNameSchema` from `auth/api/schemas.ts` rather than restating "12 to 128"
+and "2 to 64" — the change-password and display-name rules are auth's, and two
+copies of a bound is how they drift apart.
+
+The converse also held: **`useChangePassword` lives in `profile/`, not `auth/`,
+even though it posts to `/auth/change-password`.** A mutation belongs to the
+feature whose page fires it, because it carries that page's toasts and its
+recovery; the route it happens to call is not the ownership question.
 
 Mutations stay private because they carry the owning feature's cache
 invalidation and its toasts (§9.8) — a second feature firing them writes another
@@ -166,6 +175,16 @@ sync with `src/config/env.ts`; `.env` is git-ignored by the repository root.
 
 `VITE_MAPBOX_TOKEN` is optional and the UI must treat it as such: no token means
 the trip screen renders its timeline without a map, not that it fails.
+`TripDetailPage` decides that — with no token it never mounts `TripMap` at all
+and the page is a single column.
+
+**There is a second degradation, and it is not the same one.** A token may be
+present while the plan has nothing to place: `lat` and `lon` are nullable and
+*independently* so, and the agent may have been running without the Mapbox MCP
+server configured. `TripMap` answers that with a small `Empty` rather than an
+initialised map showing an ocean, and it skips any item carrying only one of the
+pair — a marker at longitude zero because latitude was missing is worse than no
+marker.
 
 ## 5.1 No path literal outside `src/config/`
 
@@ -244,6 +263,12 @@ produces broken or non-idiomatic code.
 | If merge-in-place is unreliable, fall back to `readUIMessageStream` + `setMessages` | Not needed, and the fallback would cost status, abort and error handling. Verified on the wire: the continuation carries **no `start` chunk** and no message id, which is exactly what makes the SDK append it to the assistant message already on screen. |
 | Approve/decline files live in `features/chat/approval/**` | They do not exist. The card is `components/ApprovalCard.tsx`, the query and its patch are `hooks/usePendingApproval.ts`, and the routing is the existing `transport/chatTransport.ts` — a fourth sibling directory for one card buys nothing (§3). |
 | `POST /agent/chat/approval` `{ threadId, approved, toolCallId? }` — send `toolCallId` optionally | Send it **always**. Omitted, the server answers "the most recently suspended call", which is right almost always and wrong exactly when it matters; naming the call makes a stale card answer 404 instead of approving something the user never saw. |
+| Trip detail reuses "Stage 4's `TripPreview` renderer" (stage 5) | There is no `TripPreview`, and the component that exists must **not** be reused. `ProposedTrip` reads an approval's unvalidated `args` defensively on purpose; trip detail reads a Zod-parsed document and may index it. One component serving both drags the lenient reader onto the validated path. `features/trips/components/Itinerary.tsx` is the second renderer, and the duplication is the decision. |
+| "`CheckboxField` where a boolean fits" in the preferences form | **No preference field is a boolean.** `mornings` is `early \| late` — a `SelectField`. `CheckboxField` found no consumer in stage 5. |
+| One multi-select field is the phase's single anticipated field addition | It is **two**, for two genuinely different kinds of value. `interests` and `dietary` pick from closed vocabularies (`ToggleGroupField`); `avoid` is free text with no vocabulary at all, and Base UI's Combobox documents that it "does not allow free-form text input", pointing at Autocomplete — which the shadcn registry does not carry (`npx shadcn search @shadcn -q autocomplete` → 0 items). Hence `TagsField`. §10.1. |
+| `POST /trips` gets a client writer and the trips empty state offers a manual create | Built at stage 5 as **neither**, by decision. The approval-gated `save_trip` is the only way a plan comes into existence, which is the durable-state story the screen exists to show; a manual creator would also need a nested editor for a document `PATCH` deliberately cannot touch. The endpoint stays exercised by the backend suite. |
+| `PATCH /users/me` takes the profile | It takes **`displayName` and `avatarUrl` only**, and it is the one request DTO in the API that is a plain `z.object` rather than a `strictObject` — an unknown key is silently **stripped**, not rejected (verified on the wire). Email, `emailVerified` and `lastLoginAt` are the system's. |
+| Deleting handles "204/403/404" as three outcomes of one call | They are three *different* calls. A `DELETE` of a trip that does not exist is a **404**, not a silent success — unlike logout, which is idempotent by design. An empty `PATCH` body is a 400 on both `/trips/{id}` and `/users/me/preferences`, so a form must disable submit rather than send `{}`. |
 
 ## 8. The AI SDK version pair is a hard rule
 
@@ -467,9 +492,24 @@ const form = useForm<Input, unknown, Values>({ resolver: zodResolver(Schema) })
   the `Field`, and supports `horizontal` / `controlFirst` for controls that
   precede their label.
 - **Field components** (default exports, `forms/fields/`) are thin typed
-  wrappers: `InputField`, `PasswordInputField`, `SelectField`, `CheckboxField`.
-  A new kind is added **by the same pattern** — never by dropping a `Controller`
-  into a page.
+  wrappers: `InputField`, `PasswordInputField`, `SelectField`, `CheckboxField`,
+  and — added at stage 5 — `ToggleGroupField` and `TagsField`. A new kind is
+  added **by the same pattern** — never by dropping a `Controller` into a page.
+  - There are **two shapes**, and which one a new field takes is decided by
+    whether it needs its own value generic. `InputField` and
+    `PasswordInputField` are `FormControlFunc<ExtraProps>`; `SelectField`,
+    `CheckboxField`, `ToggleGroupField` and `TagsField` are generic functions
+    over `FormControlProps<…> & ExtraProps`.
+  - **A list-valued field always produces an array, and the field is where that
+    is decided.** Empty means `[]`, never `null` — the preferences document
+    clears a list with `[]` and answers 400 to a `null`, while it clears a
+    *scalar* with `null`. Leaving the rule to each caller is how one of them
+    eventually gets it backwards.
+  - `ToggleGroupField` is for a **closed vocabulary** small enough to show at
+    once (the shadcn forms rule: option sets of 2–7 use `ToggleGroup`; the two
+    consumers are 8 and 7). `TagsField` is for free text with **no** vocabulary,
+    and it exists because Base UI's Combobox refuses free-form input by design
+    and the registry ships no Autocomplete — see §7.
 - **`FieldGroup`** from `@/components/ui/field` wraps the field list. Never a
   `div` with `space-y-*`; that is a shadcn rule and it is also what gives the
   group its container query.
@@ -576,6 +616,151 @@ auth screens and anywhere else a mark belongs all render `<Brand />`. Dropping i
 a real logo is then an edit to one file. A second inline "Itinera" in the tree is
 a convention violation for the same reason a duplicated derived column is
 (`03-backend-conventions.md` §6): two copies of one answer eventually disagree.
+
+### 11.4 The trip and profile screens (stage 5)
+
+**Every page below the shell brings its own scroll container**, because the shell
+is a bounded-height column and hands its overflow downward (§14.1). A page that
+forgets this does not look broken until its content is long, and then it is the
+mouse-wheel symptom §14.1 describes. The container is
+`min-h-0 flex-1 overflow-y-auto` plus the four scrollbar utilities of §14.1.1 —
+which apply to *every* scroll container this project owns, not only the chat
+transcript. Stage 5 added three: the trips grid, the itinerary column, and the
+profile column.
+
+**The trip detail is two panes and two pieces of state, and the second one is
+what makes selection legible.** `hoveredDay` is transient and only highlights;
+`selectedDay` is sticky, comes from a click, and flies the map to that day's
+stops until another day is chosen or the same one is chosen again. Both live in
+the page, because both panes read and write both — hovering a pin lights its day
+in the timeline exactly as hovering the day lights its pins. A single
+hover-driven state cannot say *this is the day I am looking at* once the pointer
+has moved away, which is precisely when it is needed. Both are driven by focus as
+well as hover, and the day header is a real `<button>` with `aria-pressed`, so
+the whole correspondence is reachable from the keyboard.
+
+**The split is draggable above the mobile breakpoint and stacked below it.**
+`ResizablePanelGroup` with **string** sizes — see
+[`02-tech-stack.md`](02-tech-stack.md) §7.2.2, where a bare number means pixels.
+`useIsMobile()` picks the tree; a drag handle needs two dimensions worth of room
+to be worth anything, and on a phone the map is a band under the schedule rather
+than a peer.
+
+**One palette joins the two panes, and it is the only place this screen spends
+colour.** `features/trips/lib/dayColors.ts` owns an ordered list of the
+scaffold's `--chart-*` tokens, keyed on `day.day` so the timeline and the map
+agree even though the map only knows about days carrying coordinates. Each entry
+carries **both** a Tailwind utility and the raw token, because the two consumers
+need different mechanisms: the timeline is CSS, the map is not. Class names are
+written out in full — Tailwind scans source text, so `` `bg-chart-${n}` ``
+produces no CSS at all. Verified against the built stylesheet rather than
+assumed.
+
+**Numbered markers are legitimate here and are usually not.** The
+`frontend-design` skill's test is whether the content genuinely is a sequence: an
+itinerary is, days are ordered and stops within a day are ordered by `startTime`,
+so the number carries information rather than decorating a list. It goes further
+than the day: **a stop's number in the timeline is the number drawn inside its
+pin**, so the route reads in either pane, and a stop with no coordinates shows a
+hollow number instead of a filled one. The day number comes from `day.day`, which
+the document carries, **not** from the array index — a plan may legitimately
+start at day 2.
+
+**Map pins are teardrops anchored at their tip.** `anchor="bottom"` is
+load-bearing: the default `center` sits the whole pin half a pin above the place
+it names. Two things that look right and are not: `drop-shadow()` has **no
+spread parameter**, so a focus ring cannot be faked with it — the pin's focus
+affordance is a real `outline`; and mapbox-gl cannot parse the `oklch()` the
+tokens are authored in, which is what `resolveDayColor`'s canvas normalisation is
+for.
+
+**The basemap is Mapbox Standard, and its style never changes — only its
+config.** `light-v11` / `dark-v11`, which this screen used first, are the classic
+flat styles; **Mapbox GL v3's actual default is `standard`**, which carries 3D
+buildings, landmarks and far richer geometry, and exposes **45 tunable
+properties** (read from its own schema document, not from the types — `config`
+is `Record<string, ConfigSpecification>` and says nothing about what a style
+accepts).
+
+Three of those are set, and each answers "is this a basemap or a competitor":
+`theme: "monochrome"` because Standard's default paints land use, water and
+greenspace in full colour and the day-coloured routes have to fight it;
+`densityPointOfInterestLabels: 1` because the default of 3 buries the pins under
+restaurant names at city zoom; and `lightPreset` following the app's theme.
+
+**Light and dark are a `lightPreset`, not two styles.** Swapping `mapStyle` tears
+down and rebuilds every source and layer, so the routes would blink out and back
+on every theme toggle. `config` is an *init* option and does not re-apply, so the
+change goes through `setConfigProperty` — guarded on `isStyleLoaded()`, because
+configuring a style that is still loading throws and the init `config` has
+already set the right value by then.
+
+**A resized map must be told, and mapbox's own `trackResize` is not enough.**
+`TripMap` observes its container and calls `map.resize()`, coalesced into an
+animation frame. Without it, dragging the split wider stretches the existing
+canvas instead of drawing the ground just revealed — the GL viewport and the
+camera transform still describe the old width, so the new strip on the right
+renders from tiles never requested for it. `reuseMaps` is off for the same
+family of reason: a pooled instance carries the size of wherever it last lived.
+
+**A whole card is made clickable with a stretched pseudo-element, never by
+wrapping it in a `<button>`.** `TripCard` and the itinerary's day cards both use
+`after:absolute after:inset-0` on the one real control inside them. A button
+wrapped around a card announces the card's entire contents as its own accessible
+name, and nesting anything interactive inside it is invalid. The trade is that
+text inside the card stops being selectable, which is the right trade for a card
+whose whole job is to be chosen.
+
+**The map is behind `React.lazy` and the reason is measured**, not stylistic:
+`mapbox-gl` is a 502 KB gzip chunk, larger than the entire chat page. See
+[`02-tech-stack.md`](02-tech-stack.md) §7.2.2.
+
+**A value derived in render must not be read from an effect.** `TripMap`'s
+fly-to effect recomputes the stops it needs from `itinerary` rather than closing
+over the array the render already built, so its dependency list stays the two
+simple expressions the React Compiler infers. `features/trips/lib/geo.ts` exists
+for exactly that — one function both the render and the effect call.
+
+**A `PATCH` sends only what changed.** Both stage-5 patch endpoints merge, both
+answer **400** to an empty body, and the preferences document is also written by
+the agent's approval-gated `update_preferences` while a form may be open —
+so a full-document save would silently undo a change the user approved in chat
+and never saw on the form. The patch is built from `form.formState.dirtyFields`
+and submit is disabled while nothing is dirty, which makes the empty-body 400
+unreachable rather than merely unlikely. Note a list's dirty flag is an **array
+of per-entry flags**, not a boolean.
+
+**The profile page is three tabs and each panel is one `Card`.** The three
+sections have nothing to say to each other — nobody sets a home airport and a new
+password in the same visit — and stacked, the eleven-field preferences form sat
+between the two short ones and pushed security off the screen.
+
+**A section heading has exactly one home, and inside a card it is the
+`CardHeader`.** A `FieldSet` + `FieldLegend` *and* a `CardTitle` is the same title
+twice; the forms here keep `FieldGroup` for the field list, which is what §10.1
+actually requires, and give up the legend. `FieldSet` + `FieldLegend` remains
+right for a named subgroup *within* a form — it is not right for the form's own
+name when something above it already carries one.
+
+**The `<form>` wraps the `Card`, not the other way round.** `Card` lays its
+direct children out with its own gap and padding, so a `form` interposed between
+it and `CardHeader`/`CardContent`/`CardFooter` collapses that spacing. Putting
+the form outside keeps the full registry composition intact *and* puts the submit
+button in `CardFooter` while it is still inside the form — no `form="id"`
+plumbing.
+
+Tabs use the registry's **default** `TabsList`, not `variant="line"`: the boxed
+list reads as a control against carded panels, where an underline reads as a
+heading rule and competes with the card edges.
+
+**A tab's data loads on mount, not on activation.** `usePreferences` runs when
+the page mounts even though its panel may never be opened: the query is cheap,
+and a tab that pauses to load the first time it is clicked reads as a slow tab.
+
+**One action, one name, all the way through.** The button says "Delete trip", the
+confirmation says "Delete trip", the toast says "Trip deleted". A control that
+renames itself between the click and the outcome is how an interface stops being
+learnable.
 
 ## 12. Testing
 
@@ -695,6 +880,30 @@ the user to confirm that they want to confirm, and it would hide the proposal
 behind the modal that is asking about it. The rule holds everywhere a
 confirmation interrupts something the user initiated; this one is a question the
 *agent* asked, and it belongs in the transcript where it was asked. See §14.2.3.
+
+### 13.6 An icon-only button says what it does — `IconButton`
+
+`components/common/IconButton.tsx`. One `label` prop is **both** the tooltip and
+the `aria-label`, so the two cannot drift — an `aria-label` that no longer
+matches the tooltip beside it is a bug nobody sees, because the two audiences
+never compare notes.
+
+Not every icon needs one. A `×` that dismisses and a paper plane that sends are
+read correctly by everyone, and a tooltip on a `DropdownMenu` trigger fights the
+menu it opens. The test is the one the repository owner set: **an icon that is
+not obvious at first glance**. Full-screen, edit and delete pass it; dismiss and
+send do not.
+
+It deliberately does **not** render a `TooltipProvider` — `AppShell` installs one
+for the whole authenticated tree, and a nested provider restarts the shared open
+delay, so the first tooltip of a group would behave differently from its
+neighbours.
+
+**One honest degradation:** a tooltip is portalled to `document.body`, and inside
+a `requestFullscreen()` element the browser paints only that element's subtree —
+so a tooltip on a control *inside* something full-screen does not appear, though
+the `aria-label` still does. The only such control is the one that leaves full
+screen, whose meaning is never less obvious than the moment after it was pressed.
 
 ### 13.4 `BlockUI` — stage 3, not before
 

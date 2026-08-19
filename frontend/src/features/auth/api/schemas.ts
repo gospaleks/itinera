@@ -21,13 +21,21 @@ import { z } from "zod"
  */
 const EmailSchema = z.string().trim().toLowerCase().pipe(z.email())
 
-/** Mirrors `PasswordSchema`: length only, no composition rules. */
-const NewPasswordSchema = z
+/**
+ * Mirrors `PasswordSchema`: length only, no composition rules.
+ *
+ * Exported because the change-password form on `/profile` sets a password too,
+ * and a second copy of "12 to 128" would be two features holding two ideas of
+ * one rule. A feature's `api/schemas.ts` is its public surface (conventions §3),
+ * so importing it across the boundary is the conformant way to share it.
+ */
+export const NewPasswordSchema = z
   .string()
   .min(12, "Use at least 12 characters.")
   .max(128, "Use at most 128 characters.")
 
-const DisplayNameSchema = z
+/** Exported for the same reason: `/profile` edits the display name. */
+export const DisplayNameSchema = z
   .string()
   .trim()
   .min(2, "Use at least 2 characters.")

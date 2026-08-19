@@ -67,6 +67,13 @@ export const router = createBrowserRouter([
                 }),
               },
               {
+                path: `${appRoutes.trips}/:tripId`,
+                lazy: async () => ({
+                  Component: (await import("@/features/trips/TripDetailPage"))
+                    .default,
+                }),
+              },
+              {
                 path: appRoutes.profile,
                 lazy: async () => ({
                   Component: (await import("@/features/profile/ProfilePage"))
