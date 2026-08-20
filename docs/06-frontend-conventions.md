@@ -1222,6 +1222,7 @@ This is the single most confusing thing about the stream, so it is a table.
 | `data-agent-step` | **yes** | `onData` **only** | no — and that is correct |
 | `data-tripwire` | no | `message.parts` *and* `onData` | no — a refused turn persists nothing |
 | `data-tool-call-approval` | no | `message.parts` — but **nothing reads it**, see §14.2.3 | no — **no** `data-*` part survives a history read |
+| `data-turn-cut-short` | no | `message.parts` | no — see §14.2.5 |
 | `text`, `reasoning`, `tool-*` | no | `message.parts` | yes |
 
 The mechanism is not a convention: a chunk carrying `transient: true` fires
@@ -1241,6 +1242,36 @@ SDK's and grows with every tool the agent gains; throwing or rendering a
 placeholder would turn a forward-compatible stream into a broken screen. The
 schema layer makes the same choice — `parts` is `z.array(z.unknown())`, because
 a closed union would *strip* an unknown part rather than reject it.
+
+### 14.2.5 An answer can stop early, and only the stream can say so
+
+The provider sometimes ends a turn before the model has finished — a content-side
+halt that the AI SDK maps to the finish reason `other`. Nothing failed: the
+request succeeded and the text already on screen is real. But **the wire is
+otherwise identical to a normal ending** — same `finish-step`, same `finish` —
+so the user is left choosing between "done", "still thinking" and "broken", and
+the true answer is the one they cannot reach.
+
+`data-turn-cut-short` (`{ reason }`) is injected immediately before `finish` and
+renders as `TruncationNotice`: an `Alert` in the **default** variant, never
+`destructive`. A red box would tell the user to worry about a turn that mostly
+worked.
+
+Two rules come with it:
+
+- **Render it as a note under the reply, not in place of one.** It is the last
+  part in the message by construction, which is what puts it under whatever text
+  did arrive.
+- **It does not survive a reload, and nothing should pretend otherwise.** The
+  part is injected at the backend's HTTP edge, downstream of everything Mastra
+  persists — the same structural limit as the guardrail's injected refusal. The
+  truncated *text* does come back on a history read; the marker does not. Making
+  it durable means writing into the message list from inside the agent run,
+  which is a larger change than this has so far justified.
+
+Develop it with `?stream=cut-short`, which is deliberately a **different**
+scenario from `?stream=truncate`: that one is the *transport* dying with no
+`finish` at all, and telling the two apart is most of the value of having both.
 
 ### 14.2.1 The wait before the first token is marked, and by exactly one thing
 

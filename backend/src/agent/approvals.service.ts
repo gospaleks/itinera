@@ -7,9 +7,21 @@ import { PinoLogger } from 'nestjs-pino';
 import { TRAVEL_AGENT_ID } from './agents/travel.agent';
 import { NoPendingApprovalException } from './exceptions';
 import { MASTRA_INSTANCE } from './mastra.provider';
+import { createCutShortSignal, type CutShortSignal } from './cut-short-stream';
 import { resourceIdFrom, type AgentRequestContext } from './request-context';
-import { MAX_TURN_STEPS, stopOnUnactionableStep } from './stop-conditions';
+import {
+  isCutShort,
+  MAX_TURN_STEPS,
+  stopOnUnactionableStep,
+} from './stop-conditions';
 import { ThreadsService } from './threads.service';
+
+export interface ApprovalTurn {
+  /** The continuation, still streaming. */
+  output: MastraModelOutput<unknown>;
+  /** Marked if the provider ends the continuation early — see `ChatTurn`. */
+  cutShort: CutShortSignal;
+}
 
 /** A suspended tool call, narrowed to the fields that are always present. */
 export interface PendingApprovalRun {
@@ -128,7 +140,7 @@ export class ApprovalsService {
     approved: boolean,
     toolCallId: string | undefined,
     abortSignal: AbortSignal,
-  ): Promise<MastraModelOutput<unknown>> {
+  ): Promise<ApprovalTurn> {
     const pending = await this.findPending(context, threadId, toolCallId);
 
     if (!pending) {
@@ -137,11 +149,24 @@ export class ApprovalsService {
 
     const agent = this.mastra.getAgentById(TRAVEL_AGENT_ID);
 
+    const cutShort = createCutShortSignal();
+
     const options = {
       runId: pending.runId,
       toolCallId: pending.toolCallId,
       requestContext: context,
       abortSignal,
+
+      /**
+       * The continuation runs the model exactly as an opening turn does, so it
+       * can be cut short in exactly the same way — and a user who has just
+       * approved a write is the last person who should be left guessing whether
+       * it happened. No log here to match `ChatService`'s: one recording site,
+       * on the far more common path, is enough to learn the raw reason from.
+       */
+      onStepFinish: (step: { finishReason?: string; toolCalls: unknown[] }) => {
+        if (isCutShort(step)) cutShort.mark(step.finishReason);
+      },
 
       /**
        * The same guard the opening turn carries, for the same reason: a resumed
@@ -178,9 +203,11 @@ export class ApprovalsService {
       'agent.approval.resolved',
     );
 
-    return approved
-      ? agent.approveToolCall<unknown>(options)
-      : agent.declineToolCall<unknown>(options);
+    const output = approved
+      ? await agent.approveToolCall<unknown>(options)
+      : await agent.declineToolCall<unknown>(options);
+
+    return { output, cutShort };
   }
 
   /**

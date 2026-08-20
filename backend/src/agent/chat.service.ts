@@ -4,6 +4,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 
 import { TRAVEL_AGENT_ID } from './agents/travel.agent';
+import { createCutShortSignal, type CutShortSignal } from './cut-short-stream';
 import { MASTRA_INSTANCE } from './mastra.provider';
 import { resourceIdFrom, type AgentRequestContext } from './request-context';
 import {
@@ -26,6 +27,16 @@ export interface ChatTurn {
   created: boolean;
   /** The agent's response, still streaming. */
   output: MastraModelOutput<unknown>;
+  /**
+   * Marked if the provider ends a step with nothing to build on.
+   *
+   * Travels back to the controller rather than being consumed here because the
+   * thing that reports it is a stream transform at the HTTP edge, and the thing
+   * that detects it is a callback inside the agent run. This is the seam
+   * between them — see `cut-short-stream.ts` for why `output.finishReason`
+   * cannot serve instead.
+   */
+  cutShort: CutShortSignal;
 }
 
 /**
@@ -65,6 +76,8 @@ export class ChatService {
     const thread = threadId
       ? (await this.threads.requireOwned(context, threadId)).id
       : (await this.threads.create(context)).id;
+
+    const cutShort = createCutShortSignal();
 
     const output = await agent.stream(message, {
       // `requestContext` already forces the resource id inside Mastra and
@@ -118,6 +131,8 @@ export class ChatService {
       onStepFinish: (step) => {
         if (!isCutShort(step)) return;
 
+        cutShort.mark(step.finishReason);
+
         this.logger.warn(
           {
             threadId: thread,
@@ -131,6 +146,6 @@ export class ChatService {
       },
     });
 
-    return { threadId: thread, created, output };
+    return { threadId: thread, created, output, cutShort };
   }
 }

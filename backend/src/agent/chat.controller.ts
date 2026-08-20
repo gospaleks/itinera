@@ -100,7 +100,7 @@ export class ChatController {
 
     const context = createAgentRequestContext(user);
 
-    const { threadId, created, output } = await this.chat.run(
+    const { threadId, created, output, cutShort } = await this.chat.run(
       context,
       dto.message,
       dto.threadId,
@@ -110,7 +110,7 @@ export class ChatController {
     // Peeked here rather than inside the send, because the decision between the
     // two is this route's alone. It throws a 503 envelope if the provider failed
     // the turn before producing anything.
-    const stream = await prepareAgentStream(output);
+    const stream = await prepareAgentStream(output, cutShort);
 
     // The guardrail's verdict is knowable at this point, and that is what makes
     // the rest of this method possible. `output.tripwire` is set synchronously
@@ -206,7 +206,7 @@ export class ChatController {
 
     const context = createAgentRequestContext(user);
 
-    const output = await this.approvals.resolve(
+    const { output, cutShort } = await this.approvals.resolve(
       context,
       dto.threadId,
       dto.approved,
@@ -214,7 +214,7 @@ export class ChatController {
       abort.signal,
     );
 
-    const stream = await prepareAgentStream(output);
+    const stream = await prepareAgentStream(output, cutShort);
 
     // Unconditional, unlike the chat route's. This thread was proven to exist
     // and to belong to the caller before the run was even looked up, and a

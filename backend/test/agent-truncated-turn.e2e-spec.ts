@@ -104,6 +104,38 @@ describe('A turn the provider cut short (e2e)', () => {
     expect(model.doStreamCalls).toHaveLength(1);
   });
 
+  it('tells the client the turn was cut short, before the stream finishes', async () => {
+    const response = await request(context.app.getHttpServer())
+      .post('/api/v1/agent/chat')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ message: 'A sta sa Firencom?' });
+
+    expect(response.status).toBe(200);
+
+    /**
+     * The whole point of the part: without it the wire is indistinguishable
+     * from a normal ending — same `finish-step`, same `finish` — and the user
+     * is left deciding whether the assistant is done, stuck or broken.
+     */
+    expect(response.text).toContain('data-turn-cut-short');
+    expect(response.text).toContain('"reason":"other"');
+
+    /**
+     * **The ordering assertion, and the only way to check it.**
+     *
+     * The notice is enqueued when the `finish` chunk passes the transform, on
+     * the strength of a signal marked by `onStepFinish`. That those two happen
+     * in that order is a claim about Mastra's internals which nothing in the
+     * types guarantees — so it is asserted on the bytes. A part arriving after
+     * `finish` would be dropped by the SDK, silently.
+     */
+    const notice = response.text.indexOf('data-turn-cut-short');
+    const finish = response.text.indexOf('"type":"finish"}');
+
+    expect(notice).toBeGreaterThan(-1);
+    expect(finish).toBeGreaterThan(notice);
+  });
+
   it('persists the partial answer, so the transcript matches what was shown', async () => {
     const messages = await context.db.execute<{
       role: string;

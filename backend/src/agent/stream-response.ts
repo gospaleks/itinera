@@ -3,6 +3,7 @@ import type { MastraModelOutput } from '@mastra/core/stream';
 import { pipeUIMessageStreamToResponse } from 'ai';
 import type { Response } from 'express';
 
+import { withCutShortNotice, type CutShortSignal } from './cut-short-stream';
 import { ModelUnavailableException } from './exceptions';
 import { withFixedRefusal, type UiMessageStream } from './guardrails';
 import { peekUpstreamFailure, upstreamStatusOf } from './model-failure';
@@ -46,6 +47,11 @@ export const THREAD_ID_HEADER = 'X-Thread-Id';
  * `if (!isResume)`, `@mastra/core/dist/agent-Dj30gJa3.js:30008`), so a resumed
  * turn cannot produce a tripwire at all.
  *
+ * `withCutShortNotice` is the counterpart for a turn the *provider* ended early
+ * rather than one the guardrail refused. It is optional because it needs a
+ * signal only the service running the turn can mark; omitting it is a
+ * pass-through, which is what the specs that build a stream by hand rely on.
+ *
  * @throws ModelUnavailableException when the provider failed the turn before
  * producing anything. Thrown here, before any byte is written, because that is
  * the last moment an error envelope is still possible: once
@@ -55,10 +61,19 @@ export const THREAD_ID_HEADER = 'X-Thread-Id';
  */
 export async function prepareAgentStream(
   output: MastraModelOutput<unknown>,
+  cutShort?: CutShortSignal,
 ): Promise<UiMessageStream> {
-  const { failed, stream } = await peekUpstreamFailure(
-    withFixedRefusal(toAISdkStream(output, { from: 'agent', version: 'v6' })),
-  );
+  const converted = toAISdkStream(output, { from: 'agent', version: 'v6' });
+
+  // Order matters, and only in one direction: `withCutShortNotice` keys on the
+  // `finish` chunk, which `withFixedRefusal` never touches, so the two are
+  // independent. It is outermost because its notice belongs last in the message
+  // — after whatever text the turn managed to produce.
+  const annotated = cutShort
+    ? withCutShortNotice(withFixedRefusal(converted), cutShort)
+    : withFixedRefusal(converted);
+
+  const { failed, stream } = await peekUpstreamFailure(annotated);
 
   if (failed) {
     throw new ModelUnavailableException(upstreamStatusOf(output.error));

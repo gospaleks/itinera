@@ -56,6 +56,7 @@ export const SCENARIOS = [
   "rate-limited",
   "model-unavailable",
   "truncate",
+  "cut-short",
 ] as const
 
 export type Scenario = (typeof SCENARIOS)[number]
@@ -472,6 +473,36 @@ function scenarioBeats(scenario: Scenario): Beat[] {
         { chunk: { type: "start" } },
         { chunk: { type: "start-step" } },
         ...streamText("t1", "Day 1 starts at Samuel's Fortress, and then we"),
+      ]
+
+    case "cut-short":
+      /**
+       * The near neighbour of `truncate`, and the pair is worth having: both
+       * stop mid-sentence, and the difference is everything.
+       *
+       * `truncate` is the *transport* dying — no `finish`, nothing to render,
+       * the client has to notice the silence. This is the **provider** ending
+       * the turn while the request succeeds: a well-formed stream, a real
+       * `finish`, and a `data-turn-cut-short` part immediately before it saying
+       * so. Without that part the two are indistinguishable on screen, which is
+       * the whole reason the backend emits it (CLAUDE.md §4.8.101).
+       */
+      return [
+        { pause: CLASSIFIER_GAP_MS },
+        { chunk: { type: "start" } },
+        { chunk: { type: "start-step" } },
+        ...streamText(
+          "t1",
+          "Za kvalitetan obilazak Rima bez žurbe i trke, **3 do 4 puna dana** su idealna. Oktobar je fantastičan mesec — vremenske pril"
+        ),
+        {
+          chunk: {
+            type: "data-turn-cut-short",
+            data: { reason: "other" },
+          },
+        },
+        { chunk: { type: "finish-step" } },
+        { chunk: { type: "finish", finishReason: "other" } },
       ]
   }
 }

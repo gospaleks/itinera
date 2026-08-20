@@ -11,6 +11,7 @@ import { Markdown } from "@/features/chat/components/Markdown"
 import { ReasoningBlock } from "@/features/chat/components/ReasoningBlock"
 import { RefusalNotice } from "@/features/chat/components/RefusalNotice"
 import { ToolCard } from "@/features/chat/components/ToolCard"
+import { TruncationNotice } from "@/features/chat/components/TruncationNotice"
 
 /**
  * Both identifiers, because they are not interchangeable: the request is keyed
@@ -130,6 +131,14 @@ export function MessagePart({
     // (`@mastra/ai-sdk/dist/index.js:9113`).
     if (part.type === "data-tripwire") {
       return <RefusalNotice data={part.data} />
+    }
+
+    // The provider ended the turn early. Not transient, so — like the tripwire
+    // above and unlike `data-agent-step` — it reaches the message and renders
+    // declaratively. It arrives immediately before `finish`, which is what puts
+    // it last in the bubble, under whatever text did make it through.
+    if (part.type === "data-turn-cut-short") {
+      return <TruncationNotice />
     }
 
     // The richer half of the two-part approval event, and stage 4 renders

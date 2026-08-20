@@ -723,6 +723,26 @@ written at that point, and nothing will be until the client answers with
 A client that ignores both renders an assistant message with no text, so handling
 the approval flow is not optional once the agent has a gated tool.
 
+**A turn can also end before the model was finished, and the stream says so.**
+The provider sometimes stops generating for a reason that is neither an error
+nor a completion — a content-side halt, which the AI SDK maps to the finish
+reason `other`. The request succeeded, the text already streamed is real, and
+the answer simply stops mid-sentence. On the wire that is otherwise
+**indistinguishable from a normal ending**: same `finish-step`, same `finish`.
+
+So the server injects one part immediately before `finish`:
+
+- **`data-turn-cut-short`** — `{ reason }`, the mapped finish reason. Render it
+  as a note under the reply, not as an error: nothing failed, and the answer
+  above is worth reading. The provider's *raw* reason is not on the wire; it is
+  in the server log (`agent.turn.cut_short`).
+
+Two things follow. It applies to `POST /agent/chat/approval` as well — a resumed
+turn runs the model the same way. And **it does not survive a reload**: the part
+is written at the HTTP edge, downstream of everything persisted, so a history
+read returns the truncated text with no marker beside it. The same limit as the
+guardrail's injected refusal, for the same structural reason.
+
 ### 6.3 `GET /agent/threads` — Bearer
 
 Lists the caller's conversations, most recently active first.

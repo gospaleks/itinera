@@ -97,12 +97,32 @@ export interface ToolCallApprovalData {
  * the transient one, which never appears in `parts` but is still narrowed by
  * this parameter.
  */
+/**
+ * The provider ended the turn before the model had finished.
+ *
+ * Injected by `withCutShortNotice` at the backend's HTTP edge when a step
+ * finishes for a reason that is neither terminal nor a continuation — `other`,
+ * in practice, which is what the AI SDK maps every unrecognised provider reason
+ * to (CLAUDE.md §4.8.101). `reason` is that mapped value, not the provider's
+ * raw one, which survives only in the backend log.
+ *
+ * **It does not survive a reload**, unlike the truncated text beside it. The
+ * chunk is written downstream of everything Mastra persists, exactly like the
+ * fixed refusal — so a reloaded conversation shows the answer stopping with no
+ * explanation. A known limit rather than a defect; making it durable means
+ * writing into the message list from inside the agent run.
+ */
+export interface TurnCutShortData {
+  reason: string
+}
+
 export type ItineraUIMessage = UIMessage<
   unknown,
   {
     "agent-step": AgentStepData
     tripwire: TripwireData
     "tool-call-approval": ToolCallApprovalData
+    "turn-cut-short": TurnCutShortData
   }
 >
 

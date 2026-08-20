@@ -2550,6 +2550,27 @@ than by a plan:
      raw provider reason behind `other` is still unknown; the log now captures
      `providerMetadata` whole, so the next natural occurrence settles it without
      a second investigation.
+103. **A cut-short turn is now visible to the user, as `data-turn-cut-short`.**
+     §4.8.101 stopped the crash; the reply still just stopped mid-sentence with
+     a normal `finish`, which on the wire is **indistinguishable from a complete
+     answer**. A `data-*` part rather than a field on `finish`, because `finish`
+     is the SDK's own chunk and `useChat` surfaces nothing carried on it
+     declaratively, while a data part lands in `message.parts` — the route
+     `data-tripwire` already takes. Three things about it are load-bearing.
+     **`MastraModelOutput.finishReason` cannot drive it**: it is a `Promise` that
+     resolves when the stream is done, which is *after* the last moment a chunk
+     can be inserted ahead of `finish` — unlike `output.tripwire`, a plain
+     getter, which is why that one *can* be read from a transform (§4.6.5). So a
+     one-way latch is marked in `onStepFinish` and read by the transform.
+     **That ordering is a claim about Mastra's internals that nothing in the
+     types guarantees**, so it is asserted on the bytes rather than assumed —
+     the spec compares the index of the notice against the index of `finish`.
+     And **it does not survive a reload**: injected at the HTTP edge, downstream
+     of persistence, exactly like the fixed refusal. The truncated text comes
+     back; the marker does not. Recorded in `04-api-contract.md` §6.2 and
+     `06-frontend-conventions.md` §14.2.5, developable without quota through
+     `?stream=cut-short` — deliberately a different scenario from
+     `?stream=truncate`, which is the *transport* dying with no `finish` at all.
 
 ### 4.9 What phase 5 inherits
 
@@ -2597,16 +2618,17 @@ right.
    only gradient and the only violet in the application (§4.8.94). Do not add a
    violet token to "match" it.
 8. **Phase 4 added no endpoint.** `openapi.json` is unchanged at 23 paths / 30
-   operations. The backend suite is **701 specs** (503 unit + 198 e2e) — 687 at
-   the end of phase 4, plus the 14 that came with the post-plan fix in §4.8.101.
+   operations. The backend suite is **702 specs** (503 unit + 199 e2e) — 687 at
+   the end of phase 4, plus the 15 from the post-plan work in §4.8.101–103.
    A phase-5 session that finds a different number is looking at its own work.
-9. **A turn can end without the model having finished**, and the client is not
-   told. §4.8.101's guard stops the crash, but a provider-side truncation still
-   leaves a reply that simply stops mid-sentence with a normal `finish` chunk.
-   Surfacing that in the UI — so the user is not left guessing whether the agent
-   stalled — is **agreed, unbuilt work** and the obvious first task for whoever
-   picks the frontend up next. The signal exists server-side
-   (`agent.turn.cut_short`); nothing carries it onto the wire yet.
+9. **A turn can end without the model having finished, and the stream now says
+   so** (§4.8.103). `data-turn-cut-short` carries `{ reason }` immediately
+   before `finish`, on both `POST /agent/chat` and `POST /agent/chat/approval`,
+   and the client renders it as `TruncationNotice`. **It does not survive a
+   reload** — injected at the HTTP edge, downstream of everything persisted, so
+   a history read returns the truncated text with no marker beside it. Making it
+   durable is the open piece of this, and it means writing into the message list
+   from inside the agent run.
 
 ---
 
