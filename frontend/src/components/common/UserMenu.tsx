@@ -47,11 +47,15 @@ export function UserMenu() {
 
   // A skeleton rather than a spinner: the row's shape is known, so holding it
   // keeps the sidebar footer from reflowing the moment the profile lands.
+  //
+  // It collapses with the sidebar for the same reason — in the 48 px rail the
+  // shape being held is a single circle, and two text bars beside it would
+  // overflow into a row that is about to be one avatar wide.
   if (isUserLoading || user === null) {
     return (
-      <div className="flex items-center gap-2 p-2">
+      <div className="flex items-center gap-2 p-2 group-data-[collapsible=icon]:p-0">
         <Skeleton className="size-8 shrink-0 rounded-full" />
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5 group-data-[collapsible=icon]:hidden">
           <Skeleton className="h-3.5 w-24" />
           <Skeleton className="h-3 w-32" />
         </div>
@@ -78,9 +82,18 @@ export function UserMenu() {
 
   return (
     <DropdownMenu>
+      {/* Collapsed, the trigger becomes the avatar and nothing else: `size-lg`'s
+          `h-12` and its padding would otherwise leave a tall empty box in a
+          48 px rail. The identity block goes `sr-only` rather than `hidden`,
+          because it *is* this button's accessible name — with `display: none`
+          the trigger would announce as an unnamed button. */}
       <DropdownMenuTrigger
         render={
-          <SidebarMenuButton size="lg" disabled={isSigningOut}>
+          <SidebarMenuButton
+            size="lg"
+            disabled={isSigningOut}
+            className="group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!"
+          >
             <Avatar className="size-8 rounded-full">
               {Boolean(user.avatarUrl) && (
                 <AvatarImage src={user.avatarUrl ?? undefined} alt="" />
@@ -90,7 +103,7 @@ export function UserMenu() {
               </AvatarFallback>
             </Avatar>
 
-            <div className="flex min-w-0 flex-1 flex-col text-left leading-tight">
+            <div className="flex min-w-0 flex-1 flex-col text-left leading-tight group-data-[collapsible=icon]:sr-only">
               <span className="flex items-center gap-1.5 truncate text-sm font-medium">
                 {user.displayName}
               </span>
@@ -99,13 +112,26 @@ export function UserMenu() {
               </span>
             </div>
 
+            {/* The badge is dropped from both trees in the rail, not hidden into
+                the screen-reader one. It is a duplicate: `VerifyEmailBanner`
+                sits above every authenticated page and does not collapse, so
+                the state is still announced and still actionable — repeating it
+                inside a nameless-by-default trigger would only lengthen what a
+                screen reader reads before reaching "Account". */}
             {!user.emailVerified && (
-              <Badge variant="secondary" className="shrink-0">
+              <Badge
+                variant="secondary"
+                className="shrink-0 group-data-[collapsible=icon]:hidden"
+              >
                 Unverified
               </Badge>
             )}
 
-            <HugeiconsIcon icon={UnfoldMoreIcon} aria-hidden="true" />
+            <HugeiconsIcon
+              icon={UnfoldMoreIcon}
+              aria-hidden="true"
+              className="group-data-[collapsible=icon]:hidden"
+            />
           </SidebarMenuButton>
         }
       />

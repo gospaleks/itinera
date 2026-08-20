@@ -40,10 +40,14 @@ import markUrl from "@/assets/itinera-mark.png"
  *
  * ## Accessibility
  *
- * The image is decorative in every current call site, because the word beside it
- * is real text and is the accessible name. A future mark-only rendering — a
- * collapsed sidebar, say — must supply its own label; the sidebar is
- * `collapsible="offcanvas"` today, so no such rendering exists.
+ * The image is decorative — `alt=""`, `aria-hidden` — because the word beside it
+ * is real text and is the accessible name. **That stays true in the collapsed
+ * sidebar**, where the word is visually gone: it collapses with `sr-only`, not
+ * `hidden`, so it is still what names the link. See the comment on the span.
+ *
+ * A rendering that removes the word from the accessibility tree as well would
+ * have to supply its own label. There is none, and adding one should be
+ * deliberate rather than a side effect of hiding something.
  */
 export function Brand({
   size = "default",
@@ -77,9 +81,20 @@ export function Brand({
         className={cn("w-auto select-none", lg ? "h-8" : "h-5")}
       />
 
+      {/* `sr-only`, not `hidden`, inside a collapsed sidebar. The rail is 48 px
+          and has no room for the word, but the link it sits in is the "home"
+          link and must keep an accessible name — `display: none` would take the
+          word out of the accessibility tree along with the layout. `sr-only` is
+          absolutely positioned, so it also contributes no flex gap and the mark
+          centres on its own.
+
+          The class is inert everywhere else: `group-data-[collapsible=icon]`
+          only matches inside the sidebar's own `group` wrapper, so the auth
+          screens are untouched by it. */}
       <span
         className={cn(
           "font-heading font-semibold tracking-tight text-foreground",
+          "group-data-[collapsible=icon]:sr-only",
           lg ? "text-2xl" : "text-base"
         )}
       >

@@ -185,4 +185,40 @@ describe("App", () => {
     expect(refreshCallCount()).toBe(1)
     expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull()
   })
+
+  it("starts the sidebar collapsed when the cookie says so", async () => {
+    // The registry's `SidebarProvider` *writes* `sidebar_state` and never reads
+    // it: it is a Next.js component, where the server reads the cookie and
+    // passes `defaultOpen`. In this SPA there is no server, so without
+    // `AppShell` reading it the sidebar springs open on every reload whatever
+    // the user chose — a defect with no visible symptom except the one the user
+    // notices every single time.
+    //
+    // jsdom applies no CSS, so nothing here can assert the 48 px rail. What it
+    // can assert is the state the rail is drawn from, which is the half that
+    // was actually missing.
+    document.cookie = "sidebar_state=false; path=/"
+
+    stubRequest("POST", REFRESH, {
+      status: 200,
+      data: { accessToken: "access-token", expiresIn: 900 },
+    })
+    stubRequest("GET", ME, { status: 200, data: USER })
+    stubRequest("GET", THREADS, { status: 200, data: { threads: [] } })
+
+    const { container } = render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    )
+
+    await screen.findByLabelText("Message", {}, LAZY_CHUNK)
+
+    expect(container.querySelector("[data-slot=sidebar]")).toHaveAttribute(
+      "data-state",
+      "collapsed"
+    )
+
+    document.cookie = "sidebar_state=; path=/; max-age=0"
+  })
 })

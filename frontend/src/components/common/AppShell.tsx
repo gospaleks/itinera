@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Outlet } from "react-router"
 
 import { AppSidebar } from "@/components/common/AppSidebar"
@@ -10,17 +11,56 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip"
 
 /**
+ * The registry's cookie name, restated because it is a private constant.
+ *
+ * `sidebar.tsx:29` declares `SIDEBAR_COOKIE_NAME` and does not export it. This
+ * is one duplicated string rather than a `LOCAL EDIT` to a CLI-owned file
+ * (conventions §2.2), and the failure mode if the registry ever renames it is
+ * the mild one: the sidebar stops remembering its state, rather than anything
+ * breaking.
+ */
+const SIDEBAR_STATE_COOKIE = "sidebar_state"
+
+/**
+ * Whether the sidebar starts expanded.
+ *
+ * **The registry writes this cookie and nothing reads it back**, which is not an
+ * oversight in the component — it is a Next.js component, where the *server*
+ * reads the cookie and passes `defaultOpen`. In a Vite SPA there is no server,
+ * so `defaultOpen` keeps its default of `true` and the sidebar springs open on
+ * every reload no matter what the user chose. Reading it here is the SPA's half
+ * of a contract the registry only wrote one side of.
+ *
+ * Absent or unparseable means expanded: a first visit should see the navigation.
+ */
+function readSidebarPreference(): boolean {
+  const match = new RegExp(
+    `(?:^|;\\s*)${SIDEBAR_STATE_COOKIE}=(true|false)`
+  ).exec(document.cookie)
+
+  return match ? match[1] === "true" : true
+}
+
+/**
  * The frame every authenticated screen renders into.
  *
- * A collapsible left sidebar, a slim header, and the page. Below the sidebar's
- * mobile breakpoint the registry component swaps itself for a sheet, so there is
- * one layout rather than two.
+ * A collapsible left sidebar, a slim header, and the page. The sidebar collapses
+ * to a 48 px rail on desktop (`collapsible="icon"` — see `AppSidebar`) and swaps
+ * itself for a sheet below the breakpoint, so there is one layout rather than
+ * two.
  *
  * The page title lives in the header and is supplied by each page through
  * `PageHeader`, not by a route-to-title map: a chat's title is the thread's and
  * changes while you are looking at it, which no static map can express.
  */
 export function AppShell() {
+  // Read once, at mount. `SidebarProvider` only consumes `defaultOpen` as a
+  // `useState` initialiser, so a later re-read would be ignored anyway — but
+  // reading `document.cookie` during every render is an untracked read of
+  // external mutable state, which is the kind of thing the React Compiler is
+  // right to dislike (conventions §14.8).
+  const [defaultOpen] = useState(readSidebarPreference)
+
   return (
     <TooltipProvider>
       {/*
@@ -37,7 +77,10 @@ export function AppShell() {
         it may shrink below its content — which a flex item does not do by
         default, and which is what actually hands the overflow to the scroller.
       */}
-      <SidebarProvider className="h-svh overflow-hidden">
+      <SidebarProvider
+        defaultOpen={defaultOpen}
+        className="h-svh overflow-hidden"
+      >
         <AppSidebar />
 
         <SidebarInset className="min-h-0 min-w-0 overflow-hidden">

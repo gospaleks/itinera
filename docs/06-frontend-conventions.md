@@ -620,14 +620,75 @@ itself for a sheet, so again there is one layout rather than two.
 
 **The page renders its own header, through `PageHeader`** — exported from
 `AppShell.tsx` and carrying the `SidebarTrigger`, which must be on every page
-because it is the only way back to the navigation once the sidebar is
-off-canvas. Deliberately not a route-to-title map: a chat's title is the
-thread's, and it changes while the user is looking at it.
+because it is the only way back to the navigation once the sidebar is off-canvas
+on mobile. Deliberately not a route-to-title map: a chat's title is the thread's,
+and it changes while the user is looking at it.
 
 The sidebar's four zones are fixed by the blueprint — brand, **New chat** plus
 nav, the scrolling thread list, the user menu in the footer. The thread-list zone
 exists from stage 2 as a labelled placeholder rather than being added later, so
 the sidebar's proportions are settled once.
+
+### 11.0.1 The sidebar collapses to a rail, and what survives is a decision
+
+`collapsible="icon"`, so collapsing leaves a 48 px rail rather than removing the
+sidebar. Four things survive, and they are the four the product needs at any
+width: **the mark**, **New chat**, **the three nav destinations**, and **the
+avatar**.
+
+**The conversation list is deliberately not among them.** It is *content*, not
+navigation — a thread is identified by its title, and 48 px cannot carry one.
+Substituting icons for conversations would give every conversation the same
+glyph, which is worse than an honest absence. The whole `SidebarGroup` carries
+`group-data-[collapsible=icon]:hidden`, not the list inside it, so the label,
+the padding and the scroll container go with it and the rail has no empty box
+where the conversations were.
+
+Three rules fall out of it, and each has a failure mode that is invisible on
+screen:
+
+- **Collapse in CSS, never from `useSidebar().state`.** Below the breakpoint the
+  registry swaps the whole component for a `Sheet`, and none of the
+  `group-data-[collapsible=icon]` rules match there. `state` is a **desktop**
+  fact that stays `"collapsed"` while the mobile sheet is open at full width, so
+  a state-driven collapse renders a mark-only brand inside a 288 px drawer. The
+  one thing CSS cannot express is a tooltip's `hidden`, which is why
+  `AppSidebar` reads `state` for that and nothing else.
+- **A label that is the control's accessible name collapses with `sr-only`, not
+  `hidden`.** `display: none` removes it from the accessibility tree too, and a
+  rail of unnamed buttons is a worse outcome than a rail of unlabelled ones. The
+  brand wordmark, the **New chat** label and the user menu's identity block all
+  use `sr-only`; the chevron (already `aria-hidden`) and the duplicated
+  "Unverified" badge use `hidden`, because losing those loses nothing.
+- **Everything in the rail names itself on hover.** An icon with no label is a
+  guess (§13.6). `SidebarMenuButton` takes a `tooltip` and shows it only when
+  collapsed and not on mobile — `hidden={state !== "collapsed" || isMobile}`.
+  **New chat** is a `Button` rather than a `SidebarMenuButton`, because it is the
+  primary action and keeps its filled treatment so the rail has one solid accent
+  square among ghost icons; it composes the same tooltip by hand with the same
+  predicate.
+
+`SidebarRail` is rendered, which offcanvas did not need: it puts a click target
+on the sidebar's own edge, so expanding does not mean finding the trigger in the
+page header. It is `tabIndex={-1}`, so the keyboard path is still `SidebarTrigger`
+and ⌘/Ctrl+B.
+
+**The registry writes a `sidebar_state` cookie and never reads it back, so
+`AppShell` has to.** That is not a bug in the component — it is a Next.js
+component, where the *server* reads the cookie and passes `defaultOpen`. In a
+Vite SPA there is no server, so `defaultOpen` keeps its default of `true` and the
+sidebar springs open on every reload whatever the user chose: a defect with no
+symptom except the one the user hits every single time. `AppShell` reads it in a
+`useState` initialiser — once, at mount, because reading `document.cookie` during
+render is an untracked read of external mutable state (§14.8). The cookie name is
+restated there rather than exported from `sidebar.tsx`, so that file stays
+`--overwrite`-safe (§2.2); if the registry ever renames it, the sidebar simply
+stops remembering, which is the mild failure.
+
+This is the **one** part of the collapse that the smoke suite can check: jsdom
+applies no CSS, so nothing there can assert a 48 px rail, but it can assert the
+`data-state` the rail is drawn from — which is the half that was actually
+missing. `app.test.tsx` does, and was proven to fail without the read.
 
 ### 11.1 The mark has one home
 
@@ -643,7 +704,9 @@ Three things about the lockup are decisions rather than defaults.
 **The mark is artwork; the word is type.** A wordmark drawn into the image would
 be a third typeface in a product that has two, would go soft when scaled, and
 would need a second file for dark mode. Set in Inter it inherits
-`text-foreground` and flips for free.
+`text-foreground` and flips for free — **and it is separable**, which is what
+lets the collapsed sidebar keep the mark and drop the word (§11.0.1) with no
+second asset. A drawn lockup would have needed one.
 
 **The committed asset is cropped, and the delivered one is not.** The artwork
 arrived square with 12–18% padding and an alpha bounding box of 972 × 860 in a

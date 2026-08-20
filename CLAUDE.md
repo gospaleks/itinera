@@ -2465,6 +2465,51 @@ Facts stage 6 settled:
     person because **there is still no browser automation in this project**. The
     script and its quota budget are in the plan.
 
+Facts settled *after* stage 6, by polish rather than by a plan:
+
+> Phase 4 is closed, but the frontend is not "finished" — the repository owner
+> was explicit about that. Work here keeps its own numbering so the stage log
+> stays an honest record of what each stage did.
+
+98. **The sidebar collapses to a 48 px rail, not off-canvas**
+    (`collapsible="icon"`, 2026-08-20). Four things survive — the mark, **New
+    chat**, the three nav destinations and the avatar — and the conversation
+    list deliberately does not: a thread is identified by its title, 48 px
+    cannot carry one, and giving every conversation the same glyph is worse than
+    an honest absence. Three rules came out of building it, each with an
+    invisible failure mode, and they are in
+    [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md)
+    §11.0.1. The load-bearing one: **collapse in CSS, never from
+    `useSidebar().state`** — below the breakpoint the registry swaps the sidebar
+    for a `Sheet`, where no `group-data-[collapsible=icon]` rule matches, while
+    `state` is a *desktop* fact that stays `"collapsed"` and would render a
+    mark-only brand inside a 288 px drawer. The only thing CSS cannot express is
+    a tooltip's `hidden`, which is the one place `state` is read.
+99. **A label that is a control's accessible name collapses with `sr-only`, not
+    `hidden`.** `display: none` takes it out of the accessibility tree as well,
+    so a rail of icons becomes a rail of *unnamed buttons* — which no visual
+    check catches. The brand wordmark, the New chat label and the user menu's
+    identity block use `sr-only`; the chevron and the duplicated "Unverified"
+    badge use `hidden`, because the verify banner above every page already
+    carries that state and does not collapse. **This is the payoff for §4.8.94's
+    decision to set the word in type rather than draw it into the mark** — a
+    drawn lockup would have needed a second asset here.
+100. **The registry's `SidebarProvider` writes a `sidebar_state` cookie and
+     never reads it, so the collapse did not survive a reload until `AppShell`
+     read it.** Not a defect in the component: it is a Next.js component, where
+     the *server* reads the cookie and passes `defaultOpen`. In a Vite SPA there
+     is no server, `defaultOpen` keeps its default of `true`, and the sidebar
+     springs open on every reload whatever the user chose. Found by checking a
+     claim rather than by seeing it — the sentence "the state persists with no
+     work from us" had already been written into the conventions before the
+     provider's source was read. **The general shape: a registry component
+     ported from a framework can be missing the half that framework supplied**,
+     and the missing half is silent. The cookie name is restated in `AppShell`
+     rather than exported, so `sidebar.tsx` stays `--overwrite`-safe. This is
+     also the one part of the collapse the smoke suite can check — jsdom applies
+     no CSS, but it can assert the `data-state` the rail is drawn from, and the
+     spec was proven to fail without the read.
+
 ### 4.9 What phase 5 inherits
 
 The same category as §4.2 and §4.7, for the phase that is now next. A phase-5
