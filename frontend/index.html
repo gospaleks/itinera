@@ -2,9 +2,43 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
     <title>Itinera</title>
+    <meta
+      name="description"
+      content="An agentic AI travel planner. Describe the trip, watch it look things up, and approve what it saves."
+    />
+
+    <!--
+      The delivered mark is raster, so there is no SVG favicon; .ico carries the
+      16/32/48 set for browsers that want one file, and the two PNGs are for
+      those that prefer a declared size. Order matters only in that the .ico is
+      the fallback everything understands.
+    -->
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    <!--
+      The closest a static tag can get to a runtime theme: the application's own
+      light/dark switch is a class on <html> set by ThemeProvider, which this
+      cannot follow. Both values are `--background` in the matching theme, so a
+      visitor whose system preference and app preference agree — which is the
+      default — sees browser chrome that matches the page.
+    -->
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#ffffff"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#09090b"
+    />
   </head>
   <body>
     <div id="root"></div>

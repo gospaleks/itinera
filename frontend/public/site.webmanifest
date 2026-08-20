@@ -1,0 +1,21 @@
+{
+  "name": "Itinera",
+  "short_name": "Itinera",
+  "description": "An agentic AI travel planner. Describe the trip, watch it look things up, and approve what it saves.",
+  "icons": [
+    {
+      "src": "/android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ],
+  "theme_color": "#ffffff",
+  "background_color": "#ffffff",
+  "display": "standalone",
+  "start_url": "/"
+}

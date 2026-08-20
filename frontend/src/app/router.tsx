@@ -51,9 +51,12 @@ export const router = createBrowserRouter([
                 }),
               },
               {
-                // Declared now though ChatPage is still a placeholder: the URL
-                // shape is already fixed by `appRoutes.thread(id)`, so settling
-                // it here saves stage 3 from re-deciding it.
+                // The same component as the bare `/chat` route, deliberately:
+                // opening a conversation is not a different screen, it is the
+                // same one with a thread to load. `ChatPage` keys its session on
+                // the id, so switching conversations remounts rather than
+                // reconciling — see conventions §14.6 for why that is the only
+                // safe way to move `useChat` between threads.
                 path: `${appRoutes.chat}/:threadId`,
                 lazy: async () => ({
                   Component: (await import("@/features/chat/ChatPage")).default,

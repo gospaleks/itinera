@@ -6,10 +6,15 @@ This plan defines how the Itinera frontend (`frontend/`, currently empty) is sca
 
 ## Status & prerequisites
 
-- **Status:** **Stages 0–5 complete (stage 5 on 2026-08-19); stage 6 not started.** `frontend/`
-  is scaffolded, runnable and wired to the backend through the dev proxy. Read
-  Stage 0's *Departures* block before trusting the pin table in §5 — four of its
-  entries were wrong, including one dependency that must not be installed.
+- **Status:** **COMPLETE — all six stages (stage 6 on 2026-08-20).** `frontend/`
+  is built, runnable against the live backend, and carries a Vitest smoke suite.
+  Read Stage 0's *Departures* block before trusting the pin table in §5 — four of
+  its entries were wrong, including one dependency that must not be installed —
+  and read every stage's *Departures* block before trusting its task list. This
+  plan departed from itself often, and almost always because something installed
+  disagreed with the documentation it was written from.
+  [`docs/06-frontend-conventions.md`](../06-frontend-conventions.md) is now the
+  authority for how the frontend is written; this plan is the record of why.
 - **Phases 1–3:** COMPLETE. NestJS 11 / Express 5 / Node 24 backend; Mastra 1.x runtime (`@mastra/core@1.57.0`, `ai@6.0.244`, AI SDK v6 contract); 23 paths / 30 operations under `/api/v1`, documented in `openapi.json` and `docs/04-api-contract.md`; 687 backend specs.
 - **Prerequisites for Stage 0:** backend runnable locally on `:3000`; `openapi.json` current; Node ≥ 22.22 (React Router v8's stated floor of Node.js ≥ 22.22.0 and React ≥ 19.2.7; Vite 7+ is required only for framework mode, which we do not use) — the repo's Node 24 satisfies this; the Mapbox token available for `.env`.
 - **Independence:** `backend/` and `frontend/` are independent projects; there is no root `package.json`. All commands in this plan run inside `frontend/`.
@@ -879,12 +884,67 @@ coordinates — was left in the dev account for it.
 - Finalise `docs/06-frontend-conventions.md` (structure, state, conventions, hand-written API layer, query-key law, naming law, **the D8 form law**, and the **Design blueprint** carried over from this plan as the layout law); register it in `CLAUDE.md §2/§8`.
 - Update `CLAUDE.md §4` with a `§4.8`-style "what Phase 5 inherits" note; write `frontend/README.md`.
 
-**Files:** `src/**` polish, `src/test/**`, `vitest.config.ts`, `docs/06-frontend-conventions.md`, `CLAUDE.md`, `frontend/README.md`.
+**Files:** `src/test/**`, `vitest.config.ts`, `src/app/App.tsx`, `src/main.tsx`, `src/components/common/Brand.tsx`, `src/assets/`, `public/`, `index.html`, `docs/06-frontend-conventions.md`, `docs/02-tech-stack.md`, `CLAUDE.md`, `frontend/README.md`.
 
 **Definition of Done:**
-- [ ] `npm run test` passes the smoke suite.
-- [ ] Conventions doc finalised and registered; README present.
-- [ ] `CLAUDE.md §4` has the Phase-5 handoff note.
+- [x] `npm run test` passes the smoke suite. **6 files / 28 specs, ~4 s**, and
+      every mechanical claim in it was proven to fail before being kept.
+- [x] Conventions doc finalised and registered; README present.
+- [x] `CLAUDE.md §4` has the Phase-5 handoff note (§4.9).
+
+**Departures from this plan, and what stage 6 settled:**
+
+1. **The polish list was already discharged, and the audit is the deliverable
+   rather than the work.** Every item this stage names — the `data-agent-step`
+   strip, the `untrustedContent` hint, empty states, skeletons, toasts — was
+   built by the stage that shipped the surface it belongs to, because a stage
+   that leaves its own screen half-finished is not finished. What remained was a
+   sweep: one stale comment in `router.tsx`, the scaffold's `vite.svg`, and a
+   re-verification of the bundle after `mapbox-gl` entered the graph. Recorded
+   here because "stage 6 did almost none of its stated polish work" reads as a
+   cut, and it is the opposite.
+2. **Four dev dependencies, not two.** `vitest` + `@testing-library/react`
+   cannot run a test: Vitest's default environment is `node`, with no `document`.
+   `jsdom` and `@testing-library/jest-dom` join them, both recorded in
+   [`02-tech-stack.md`](../02-tech-stack.md) §7.2.3 with `msw`, `happy-dom`,
+   `@vitest/coverage-v8` and `user-event` as the rejected alternatives.
+3. **Six specs, not four, and one of the four moved.** `defaultQueryFn` is
+   module-private in `queryClient.ts`, so "key → path + params" is asserted on
+   **`resolveQueryKey`**, its exported half. The two additions are static scans
+   enforcing §5 and §5.1 of the conventions, which had been prose-only since
+   stage 1 — the frontend twins of the backend's `process-env-boundary.spec.ts`,
+   and the check `CLAUDE.md` §4.8.12 said this stage owed.
+4. **The seam is an axios adapter, and there is no `vi.mock` in the repository.**
+   Mocking `@/lib/session` would have replaced precisely the single-flight
+   refresh the smoke test exists to exercise. `src/test/httpStub.ts` replaces the
+   transport instead, which leaves every module under test running real code —
+   and it must be imported **first** in `setup.ts`, because `axios.create()`
+   copies `defaults.adapter` at creation time and `session.ts` creates its client
+   at module scope. Evaluated second, the stub sits unused and jsdom attempts a
+   real request, silently.
+5. **`src/app/App.tsx` is new.** `main.tsx` composed
+   `ThemeProvider > Providers > RouterProvider` inline, so a spec would have had
+   to re-declare the very nesting it claims to test — and that nesting is
+   load-bearing in both directions. `main.tsx` now owns the stylesheet and the
+   root mount; `App` owns the tree.
+6. **`import.meta.env.DEV` is exempt from the one-reader rule**, and the
+   exemption is a finding rather than an oversight. Vite substitutes it as a
+   literal at the import site, which is what lets Rollup tree-shake
+   `scriptedTransport.ts` out of the production bundle; behind a re-exported
+   module constant that elimination would depend on cross-module constant
+   propagation instead. The scan looks for `VITE_`, and pins the list of files
+   reading the build-mode constants so the exemption cannot spread quietly.
+7. **The mark is PNG, so §5's SVG-and-`currentColor` spec does not apply.** The
+   delivered artwork has no SVG and no colour seam; the lockup gets its
+   theme-flip from the wordmark, which is type set in Inter. Two facts came out
+   of measuring it: the alpha bounding box is **972 × 860 in a 1254 square**
+   (1.13:1, not square, with 12–18% padding), so the committed in-app asset is
+   cropped and downscaled rather than used as delivered; and
+   `apple-touch-icon.png` arrived **transparent**, which iOS composites on black,
+   so it is committed flattened onto white.
+8. **No violet token was added.** The mark carries the only gradient and the only
+   violet in the application; the UI stays Tailwind blue on zinc. Reconciling
+   them would spend the brand's distinctiveness on making the interface louder.
 
 ## Architecture (folder tree)
 
@@ -1038,9 +1098,28 @@ The frontend is where the thesis's core principles — **transparency** and **bo
 
 ## Phase-level Definition of Done
 
-- [ ] All six stages' DoDs met.
-- [ ] A user can register/verify/login, chat with streaming responses, see agent steps and reasoning, hit a guardrail refusal, approve/decline a `save_trip` and an `update_preferences`, reload mid-approval and recover, browse trips with a working map, edit preferences and see them affect the next turn, and manage account/password — all against the live backend with in-memory-only access tokens and single-flight refresh.
-- [ ] Every form in the application is built from the D8 layer (`FormBase` + fields) over a feature Zod schema; no inline `Controller`s.
-- [ ] `docs/06-frontend-conventions.md` finalised and registered in `CLAUDE.md §2/§8`; Plan 04 registered in `CLAUDE.md §4`; `§4.8` Phase-5 handoff note written; `frontend/README.md` present.
-- [ ] Dependency table merged into `docs/02-tech-stack.md`; three agent skills registered in `docs/07-agent-skills.md §5`.
-- [ ] Smoke tests pass; comprehensive FE testing explicitly recorded as deferred.
+- [x] All six stages' DoDs met.
+- [ ] **Pending the owner's pass.** A user can register/verify/login, chat with
+      streaming responses, see agent steps and reasoning, hit a guardrail
+      refusal, approve/decline a `save_trip` and an `update_preferences`, reload
+      mid-approval and recover, browse trips with a working map, edit preferences
+      and see them affect the next turn, and manage account/password — all
+      against the live backend with in-memory-only access tokens and
+      single-flight refresh. *Every one of these was verified per stage against
+      the live backend (17 + 25 + 38 + 50 checks) and by the stage-2 browser
+      pass; what is outstanding is the single end-to-end walk of the whole
+      sequence in one sitting. There is no browser automation in this project, so
+      this box is a person's to tick — the script is in stage 6's plan file.
+      Budget ~8 chat turns plus 3 approval turns against a 20/day quota.*
+- [x] Every form in the application is built from the D8 layer (`FormBase` +
+      fields) over a feature Zod schema; no inline `Controller`s.
+- [x] `docs/06-frontend-conventions.md` finalised and registered in
+      `CLAUDE.md §2/§8`; Plan 04 registered in `CLAUDE.md §4`; the Phase-5
+      handoff note written (**`§4.9`**, not `§4.8` — `§4.8` is this phase's own
+      stage log, and the handoff is the §4.2/§4.7 category);
+      `frontend/README.md` present.
+- [x] Dependency table merged into `docs/02-tech-stack.md` (§7.1–§7.2.3); three
+      agent skills registered in `docs/07-agent-skills.md` — in **§3 Installed**,
+      not §5, which correctly reads "nothing is currently pending".
+- [x] Smoke tests pass; comprehensive FE testing explicitly recorded as deferred
+      (`06-frontend-conventions.md` §12).

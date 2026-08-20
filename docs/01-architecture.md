@@ -1,10 +1,13 @@
 # 01 — Architecture
 
 > System architecture, repository layout, and backend module structure.
-> Backend-focused: the frontend structure is deliberately unspecified and will be
-> added when frontend work begins.
+> **Backend-focused, and deliberately so.** The frontend now exists and phase 4
+> is complete, but its structure, laws and conventions live in
+> [`06-frontend-conventions.md`](06-frontend-conventions.md) — this document owns
+> the system and the backend, that one owns the client. What is corrected here is
+> only where this file made a *claim* about the frontend (§2, §2.1).
 >
-> Status: living document. Last updated 2026-08-01.
+> Status: living document. Last updated 2026-08-20 (plan 04 stage 6).
 
 ---
 
@@ -82,13 +85,15 @@ itinera/
 │  ├─ 03-backend-conventions.md
 │  ├─ 04-api-contract.md
 │  ├─ 05-security-model.md     # threat model for the agentic surface
+│  ├─ 06-frontend-conventions.md  # the client's own laws — see the note below
+│  ├─ 07-agent-skills.md
 │  ├─ adr/                     # architecture decision records (as needed)
-│  └─ plans/
-│     └─ 01-bootstrap-and-auth.md
+│  ├─ eval/                    # measured results — generated, do not hand-edit
+│  └─ plans/                   # 01 … 04, all complete
 │
 ├─ backend/                    # NestJS API — see §3
 │
-└─ frontend/                   # Vite + React 19 — structure TBD, do not scaffold
+└─ frontend/                   # Vite + React 19 SPA — structure in 06, not here
 ```
 
 ### 2.1 Consequence of independent projects: the API contract
@@ -101,15 +106,34 @@ backend Zod schemas  →  nestjs-zod  →  OpenAPI document  →  openapi.json
                                                               │
                               ┌───────────────────────────────┴──────────┐
                               ▼                                          ▼
-                    frontend: openapi-typescript                Postman collection
-                    generates types, consumed by
-                    openapi-fetch (typed client)
+                    frontend: hand-written Zod                  Postman collection
+                    schemas per feature, verified
+                    against the live backend
 ```
+
+**This diagram used to say `openapi-typescript` + `openapi-fetch`, and that is
+not what was built.** Plan 04 decision D5 chose a hand-written Zod schema layer
+per feature, and a generated client is explicitly out of that phase's scope. The
+reason is recorded there and holds up: `openapi.json` is **not** a usable
+description of this API's failures — every `>= 400` response in it is
+description-only with no `content` and no schema, and there is no `ErrorResponse`
+among its component schemas, so a generated client types every error body as
+`unknown`. The streaming chat endpoint is not describable by it either. A
+generated client would therefore have covered the easy half of the contract and
+left the two halves that actually bite.
 
 Rules that follow:
 
-- **The backend is the single source of truth for the API contract.** The
-  frontend never hand-writes request or response types.
+- **The backend is the single source of truth for the API contract**, and
+  `openapi.json` is how it is published. What changed is the *consumer*, not the
+  direction.
+- **The frontend hand-writes its request and response types, as Zod schemas
+  under each feature's `api/schemas.ts`** — and because they are hand-written,
+  they are **verified against the live backend** rather than trusted. Every stage
+  of phase 4 ran that verification (17 + 25 + 38 + 50 checks), which is what the
+  generated client would otherwise have given for free on the parts it can
+  describe. Schemas written from a *document* rather than from the wire have been
+  wrong twice in this project; `CLAUDE.md` §4.8.13 is the case that cost the most.
 - `openapi.json` is **generated and committed** at `backend/openapi.json`, so a
   contract change is visible in code review as a diff.
 - Regenerating it is part of the definition of done for any endpoint change.

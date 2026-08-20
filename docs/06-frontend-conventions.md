@@ -3,11 +3,16 @@
 > The rules the `frontend/` project is written to. Read before writing any
 > frontend code, the way `03-backend-conventions.md` is read before backend code.
 >
-> Status: living document, started at plan 04 stage 0 and finalised at stage 6.
-> Sections marked **(stage N)** are placeholders for laws a later stage settles;
-> they are listed here so the shape of the document is visible, not to be guessed
-> at early. The authority for anything not yet written is
-> [`docs/plans/04-frontend.md`](plans/04-frontend.md).
+> Status: **finalised at plan 04 stage 6 (2026-08-20)**, having been written a
+> section at a time from stage 0 onwards. Every law here is now settled by code
+> that exists; where a section names the stage that settled it, that is
+> provenance, not a caveat.
+>
+> Subsection numbers are allocation order, not reading order — several were added
+> after their neighbours. They are cited from source comments in `frontend/src`
+> and from `CLAUDE.md`, so **a number is a stable identifier and must not be
+> reassigned**; stage 6 restored the *ordering* by moving two blocks and
+> renumbering nothing.
 
 ---
 
@@ -128,8 +133,14 @@ frontend/src/
   hooks/          # ALSO CLI-owned — see §2.2
   lib/            # axios.ts, session.ts, authToken.ts, errors.ts,
                   #   apiPath.ts, queryClient.ts, utils.ts
-  test/           # smoke tests + setup                           (stage 6)
+  assets/         # brand artwork — imported, hashed and bundled by Vite,
+                  #   unlike public/ which is copied verbatim. See §11.1
+  test/           # the smoke suite, its setup and its HTTP stub — see §12
 ```
+
+`public/` holds only what a browser asks for by a fixed URL: the favicon set,
+`apple-touch-icon.png` and `site.webmanifest`. Anything a component imports goes
+in `src/assets/`, where a missing file is a build error rather than a 404.
 
 A feature owns its pages, its components, its hooks and its schemas. A component
 used by two features moves to `components/common/`; a component used by one
@@ -175,12 +186,30 @@ D3 rules out a store; the directory arrives only if that decision is reversed).
   `ui/input-group.tsx`). That is not an exception to the law so much as an
   admission that those filenames are not ours to choose.
 
-## 5. `import.meta.env` has exactly one reader
+## 5. A `VITE_` variable has exactly one reader
 
-`src/config/env.ts` is the only module allowed to touch `import.meta.env`,
+`src/config/env.ts` is the only module allowed to read a `VITE_` variable,
 mirroring the backend's `process.env` boundary (`CLAUDE.md` §4.2.4) for the same
 reason: a variable read inline where it is used is a variable nobody can
 enumerate.
+
+**Enforced by `src/test/envBoundary.test.ts`** since stage 6 — a
+comment-stripping static scan, the twin of the backend's
+`process-env-boundary.spec.ts`, because the risk is a *new* file and no
+behavioural test can see one.
+
+**The build-mode constants are exempt, and that is not a loophole.**
+`import.meta.env.DEV`, `PROD` and `MODE` are not configuration; they are values
+Vite **substitutes as literals at the import site**, and that substitution is the
+whole point. `ChatSession.tsx` guards its scripted-transport branch with
+`import.meta.env.DEV`, which becomes a literal `false` in a production build, so
+Rollup drops the branch and tree-shakes `scriptedTransport.ts` and its fixtures
+out of the bundle entirely. Re-exported as a module constant from `env.ts`, that
+elimination would stop being a substituted literal and start depending on
+cross-module constant propagation — a weaker guarantee, traded for a rule that
+was never about build mode. The spec scans for `VITE_` for exactly this reason,
+and separately pins the list of files reading `DEV`/`PROD`/`MODE` so the
+exemption stays a decision rather than a habit.
 
 Every `VITE_`-prefixed value is **public** — Vite inlines it into the shipped
 bundle. No secret may ever be added. `.env.example` is committed and must stay in
@@ -211,6 +240,14 @@ can enumerate: when it changes, the compiler is silent and the break surfaces in
 whichever screen held the stale copy. One registry gives a rename one edit site,
 and it is the same argument the backend makes for not storing a derived value
 twice (`03-backend-conventions.md` §6).
+
+**Enforced by `src/test/pathLiteralBoundary.test.ts`** since stage 6. Its pattern
+is *derived* from both registries rather than restated — the API segments are
+`Object.keys(apiRoutes)`, which are the first path component of every entry, and
+the app segments are `appRoutes`' string values — so a route registered tomorrow
+is covered with no edit to the spec. Comments are stripped first, which is
+load-bearing: several files in this project discuss these paths, and every one of
+them would otherwise be a false positive.
 
 **Every `apiRoutes` entry is a function returning a segment array, and that array
 is simultaneously the URL and the TanStack Query key.** See §9.1 — the two uses
@@ -250,11 +287,12 @@ No test covers the CORS configuration: `createTestApp` builds its own
 application and never runs `main.ts`, and `rate-limit.e2e-spec.ts` drives
 supertest in-process. That is why it is written down here.
 
-## 7. Where plan 04 is already known to be wrong
+## 7. Where plan 04 is wrong
 
 Recorded here rather than only in the plan, because this is the document a
 frontend session reads first. Each row is a place following the plan literally
-produces broken or non-idiomatic code.
+produces broken or non-idiomatic code. The plan is complete and is now the record
+of *why*; where it and this document disagree, **this one is right**.
 
 | Plan 04 says | What is true |
 |---|---|
@@ -282,6 +320,9 @@ produces broken or non-idiomatic code.
 | `POST /trips` gets a client writer and the trips empty state offers a manual create | Built at stage 5 as **neither**, by decision. The approval-gated `save_trip` is the only way a plan comes into existence, which is the durable-state story the screen exists to show; a manual creator would also need a nested editor for a document `PATCH` deliberately cannot touch. The endpoint stays exercised by the backend suite. |
 | `PATCH /users/me` takes the profile | It takes **`displayName` and `avatarUrl` only**, and it is the one request DTO in the API that is a plain `z.object` rather than a `strictObject` — an unknown key is silently **stripped**, not rejected (verified on the wire). Email, `emailVerified` and `lastLoginAt` are the system's. |
 | Deleting handles "204/403/404" as three outcomes of one call | They are three *different* calls. A `DELETE` of a trip that does not exist is a **404**, not a silent success — unlike logout, which is idempotent by design. An empty `PATCH` body is a 400 on both `/trips/{id}` and `/users/me/preferences`, so a form must disable submit rather than send `{}`. |
+| `vitest` + `@testing-library/react` are the test dependencies (stage 6) | Those two cannot run a test. `jsdom` is mandatory — Vitest's default environment is `node`, with no `document` — and `@testing-library/jest-dom` supplies the matchers. Four dev dependencies, and the resolved majors differ from every `^` range the plan guessed. [`02-tech-stack.md`](02-tech-stack.md) §7.2.3. |
+| The smoke suite is four specs: `App`, the token holder, `defaultQueryFn`, one D8 form | Six. `defaultQueryFn` is module-private in `queryClient.ts`, so the URL-building claim is asserted on **`resolveQueryKey`**, which is its exported half; and two mechanical boundary specs were added for §5 and §5.1, which had been prose-only since stage 1. |
+| The mark is deliverable as SVG with `currentColor` (stage 6 spec) | The delivered artwork is **PNG**, so there is no SVG favicon and no `currentColor` seam in the mark. The lockup gets its theme-flip from the *wordmark*, which is type. §11.1. |
 
 ## 8. The AI SDK version pair is a hard rule
 
@@ -558,12 +599,12 @@ since the account was created, and rejecting it client-side would lock out
 exactly the person who needs to sign in and change it. The backend makes the
 same distinction for the same reason (`04-api-contract.md` §3.11).
 
-## 11. Layout law (completed at stage 6)
+## 11. Layout law
 
-*The Design blueprint in [`plans/04-frontend.md`](plans/04-frontend.md) is
-carried here when the implementation stages have settled it. Stage 2 settled the
-two frames below; the chat and trip screens are added by the stages that build
-them.*
+Plan 04's Design blueprint, carried here by the stages that settled it — stage 2
+the two frames, stage 5 the trip and profile screens, stage 6 the mark. The
+blueprint remains the record of what was *intended*; this section is what was
+built, and where the two differ this one is right.
 
 ### 11.0 Two frames, and what renders its own header
 
@@ -587,6 +628,45 @@ The sidebar's four zones are fixed by the blueprint — brand, **New chat** plus
 nav, the scrolling thread list, the user menu in the footer. The thread-list zone
 exists from stage 2 as a labelled placeholder rather than being added later, so
 the sidebar's proportions are settled once.
+
+### 11.1 The mark has one home
+
+`src/components/common/Brand.tsx` renders the lockup — the mark beside the word
+"Itinera" — and is the **only** place allowed to. The sidebar header, the auth
+screens and anywhere else a mark belongs all render `<Brand />`, so replacing the
+identity is an edit to one file. A second inline "Itinera" in the tree is a
+convention violation for the same reason a duplicated derived column is
+(`03-backend-conventions.md` §6): two copies of one answer eventually disagree.
+
+Three things about the lockup are decisions rather than defaults.
+
+**The mark is artwork; the word is type.** A wordmark drawn into the image would
+be a third typeface in a product that has two, would go soft when scaled, and
+would need a second file for dark mode. Set in Inter it inherits
+`text-foreground` and flips for free.
+
+**The committed asset is cropped, and the delivered one is not.** The artwork
+arrived square with 12–18% padding and an alpha bounding box of 972 × 860 in a
+1254 square — so 1.13:1, because the orbital ring extends sideways. At 20 px that
+padding is most of the mark. `src/assets/itinera-mark.png` is trimmed to those
+bounds and downscaled to 192 px wide, which puts spacing under this component's
+control and stays past 3× at every size below.
+
+**The mark carries the only gradient and the only violet in the application**
+(`#1095FC` → `#3F32ED` → `#7B42FB`; everything else is Tailwind blue on zinc).
+That is not an inconsistency waiting to be reconciled by adding a violet token —
+it is the brand appearing where a brand belongs and nowhere else, so the
+interface around it stays quiet. Do not introduce a violet accent to "match" it.
+
+**One asset serves both themes, and that holds for the silhouette rather than
+for every pixel.** Measured: 33% of its opaque pixels are below 3:1 against
+white (the pale orbit and the rims on its three dots), and its darkest pixel is
+1.70:1 against the dark background (the pin's shaded underside). Each theme
+therefore loses a different secondary detail while the blue-to-violet body and
+the three solid dots carry the shape in both. At the 20–32 px this is rendered
+at, that is the right trade against maintaining two assets — but it is the reason
+**the mark must not be pressed into service as a large hero graphic** without
+looking at it in both themes first.
 
 ### 11.2 A text link is a `Button variant="link"`, never a styled `<Link>`
 
@@ -620,15 +700,6 @@ pinned to the corner *and* wastes the padding the component already reserved.
 The split is by role, not by convenience: the corner slot is for dismissing or
 closing, and an action that belongs to the sentence ("Send the link again")
 stays in the description beside it.
-
-### 11.1 The wordmark has one home
-
-There is no logo asset. `src/components/common/Brand.tsx` renders the text
-"Itinera" and is the **only** place allowed to do so — the sidebar header, the
-auth screens and anywhere else a mark belongs all render `<Brand />`. Dropping in
-a real logo is then an edit to one file. A second inline "Itinera" in the tree is
-a convention violation for the same reason a duplicated derived column is
-(`03-backend-conventions.md` §6): two copies of one answer eventually disagree.
 
 ### 11.4 The trip and profile screens (stage 5)
 
@@ -779,8 +850,68 @@ learnable.
 
 Comprehensive frontend test coverage is **deliberately deferred** — the thesis
 contribution is the MCP-based agentic architecture, which the backend's 687 specs
-carry. Phase 4 ships a Vitest smoke suite only (stage 6), and this document
-records that as a decision rather than an omission.
+carry. Phase 4 ships a Vitest smoke suite only, and this is the decision on the
+record rather than an omission.
+
+`npm run test` (`vitest run`) / `npm run test:watch`. Six files, 28 specs, ~4 s.
+`vitest.config.ts` merges `vite.config.ts` so the `@` alias and the React plugin
+are declared once.
+
+### 12.1 What the suite covers, and what it deliberately does not
+
+| Spec | Claim |
+|---|---|
+| `app.test.tsx` | The whole tree boots. Provider nesting, one refresh under StrictMode, the boot gate, the redirect law, a lazy route chunk |
+| `authToken.test.ts` | The token holder round-trips, notifies on *change* only, and unsubscribes |
+| `apiPath.test.ts` | The query-key law over the real registry, including all four throw paths |
+| `form.test.tsx` | The D8 layer binds label to control, renders the schema's message, and gives a password field its own accessible name |
+| `envBoundary.test.ts` | §5, mechanically |
+| `pathLiteralBoundary.test.ts` | §5.1, mechanically |
+
+**There is still no browser automation**, and that is the honest limit. Routing
+behaviour beyond the boot redirect, scroll and pagination, the streaming
+transport, the approval flow, the map, and anything about layout or computed
+style are covered **by a person walking the application** — not by a run. The
+classes of defect this leaves to people are real and have happened: the shell's
+missing bounded height, which passed `tsc`, ESLint and the build while the chat
+did not scroll at all (§14.1), is the archetype.
+
+### 12.2 One seam, and it is a transport, not a module
+
+`src/test/httpStub.ts` installs an **axios adapter** on `axios.defaults`. No
+`vi.mock`, no `msw`. The backend has zero `jest.mock` calls by policy
+(`CLAUDE.md` §4.5.38) and the argument carries: mocking `@/lib/session` would
+replace precisely the single-flight refresh the smoke test exists to exercise,
+leaving a spec that asserts its own stub. Replacing the socket leaves
+`session.ts`, `axios.ts`, its interceptors and `errors.ts` all running real code.
+
+Two consequences to know before writing a spec:
+
+- **`setup.ts` imports `./httpStub` first, and the order is load-bearing.**
+  `axios.create()` copies `axios.defaults.adapter` into the instance at creation
+  time, and `session.ts` creates its refresh client at module scope. Evaluated
+  second, the stub would sit unused while jsdom attempted a real request —
+  silently. `requestLog()` is the check: a spec asserting a request was seen goes
+  red if the stub was bypassed.
+- **A handler may return a promise**, which is how a loading state is observed
+  deterministically instead of raced. `app.test.tsx` holds the refresh open to
+  assert the boot gate.
+
+`setup.ts` also stubs `window.matchMedia` (jsdom has none, and `ThemeProvider`
+calls it during render) and clears the token and the query cache after each spec,
+both being module singletons that outlive one. `ResizeObserver` and
+`IntersectionObserver` are **not** stubbed — nothing here mounts their users, and
+the day something does, its failure will name what it needs.
+
+### 12.3 A scan with no negative control is not a check
+
+Every mechanical claim in this suite was **proven to fail** before being kept,
+which is the lesson of §4.8.15 — a measurement that cannot go red is measuring
+nothing. On 2026-08-20: adding one `import.meta.env.VITE_API_URL` and one
+`"/trips"` to `src/lib/utils.ts` reddened both boundary specs by name; setting
+`bootstrapped`'s initial state to `true` reddened two of the three `app.test.tsx`
+cases; and deleting the `if (inFlight) return inFlight` line from `session.ts`
+turned one refresh into two. Do the same for anything added here.
 
 
 ## 13. UI state law
@@ -855,6 +986,30 @@ render"** — its stated purpose is "prevents rendering 0 or NaN". The hazard is
 non-boolean operand, not `&&`. One rule satisfies both. See
 [`07-agent-skills.md`](07-agent-skills.md) §4.
 
+### 13.4 `BlockUI` — stage 3, not before
+
+A wrapper that decides pending / error / empty / data once, so §13.1 and §13.2
+and the `error.code` branch are applied in one place instead of per screen:
+
+```tsx
+<BlockUI query={q} skeleton={<ThreadRowSkeleton />} empty={<Empty>…</Empty>}>
+  {(data) => …}
+</BlockUI>
+```
+
+Deliberately **not built at stage 2**, which has two query-driven surfaces (the
+boot gate and `/users/me`) — the auth screens are mutations, which report
+`isPending` on a button rather than swapping a region. A wrapper abstracted from
+two call sites is a guess at what the other call sites will need. Stage 3 has
+five at once (thread list, message history, pending approval) and introduces it
+there.
+
+**Built at stage 3**, `components/common/BlockUI.tsx`. `skeleton` is required
+rather than optional — every caller here knows the shape of its result, and a
+required prop is what stops a spinner appearing in a slot with a known size.
+`isEmpty` defaults to "an empty array", so anything else must say so. The error
+branch reads `error.code`, never `error.message`, for the reason in §9.7.
+
 ### 13.5 A confirmation is `ConfirmationDialog`, never a hand-built `AlertDialog`
 
 `components/common/ConfirmationDialog.tsx`. Two variants, and the difference is
@@ -917,30 +1072,6 @@ a `requestFullscreen()` element the browser paints only that element's subtree �
 so a tooltip on a control *inside* something full-screen does not appear, though
 the `aria-label` still does. The only such control is the one that leaves full
 screen, whose meaning is never less obvious than the moment after it was pressed.
-
-### 13.4 `BlockUI` — stage 3, not before
-
-A wrapper that decides pending / error / empty / data once, so §13.1 and §13.2
-and the `error.code` branch are applied in one place instead of per screen:
-
-```tsx
-<BlockUI query={q} skeleton={<ThreadRowSkeleton />} empty={<Empty>…</Empty>}>
-  {(data) => …}
-</BlockUI>
-```
-
-Deliberately **not built at stage 2**, which has two query-driven surfaces (the
-boot gate and `/users/me`) — the auth screens are mutations, which report
-`isPending` on a button rather than swapping a region. A wrapper abstracted from
-two call sites is a guess at what the other call sites will need. Stage 3 has
-five at once (thread list, message history, pending approval) and introduces it
-there.
-
-**Built at stage 3**, `components/common/BlockUI.tsx`. `skeleton` is required
-rather than optional — every caller here knows the shape of its result, and a
-required prop is what stops a spinner appearing in a slot with a known size.
-`isEmpty` defaults to "an empty array", so anything else must say so. The error
-branch reads `error.code`, never `error.message`, for the reason in §9.7.
 
 ---
 

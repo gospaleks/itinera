@@ -849,6 +849,76 @@ it through a canvas `fillStyle`, which is the one colour conversion the platform
 performs for us. Passing the token's text straight to a `line-color` type-checks
 and silently draws nothing.
 
+### 7.2.3 Added at stage 6 (installed 2026-08-20)
+
+The first and only test dependencies in `frontend/`, all four `devDependencies`.
+
+| Dependency | Version | Rationale (hard rule 1) |
+|---|---|---|
+| `vitest` | 4.1.11 | Plan 04's choice. It reads `vite.config.ts`, so the `@` alias and the React plugin are declared once and a spec resolves imports exactly as the build does |
+| `@testing-library/react` | 16.3.2 | Plan 04's choice. Brings `@testing-library/dom` 10.4.1 as a peer, which npm installs automatically and which is therefore **not** declared here |
+| `jsdom` | 30.0.1 | **Not in plan 04's table.** Vitest's default environment is `node`, where `document` does not exist, so nothing can render without it. The plan names `vitest` + `@testing-library/react` and stops one package short of a suite that runs |
+| `@testing-library/jest-dom` | 7.0.1 | **Not in plan 04's table.** `toBeVisible`, `toHaveAccessibleName`, `toHaveAttribute`, and failure output that prints the offending DOM rather than `null`. Registered through its `/vitest` entry point in `src/test/setup.ts` |
+
+Plan 04's table was written before anything was installed and its `^` ranges were
+guesses; the resolved majors above differ from every one of them (it expected RTL
+17, jest-dom 6, jsdom 28). Take this table as the record.
+
+**Rejected: `msw`.** The suite needs one seam, and it is an axios adapter —
+twenty lines in `src/test/httpStub.ts`, no service worker, no request-handler
+DSL, and it leaves `session.ts`, `axios.ts` and its interceptors running their
+real code. `msw` would be a dependency and a second HTTP model to keep in step
+with the one the application actually uses.
+
+**Rejected: `happy-dom`.** Faster, and the suite is already 3–5 s. `jsdom` is the
+better-documented of the two for the three things this suite leans on —
+`matchMedia` being absent, `XMLHttpRequest` existing, and `history` backing
+`createBrowserRouter` — and a smoke suite is the wrong place to spend a debugging
+afternoon on an environment difference.
+
+**Rejected: `@vitest/coverage-v8`.** A coverage number over a deliberately
+partial suite invites reading it as a quality figure. Comprehensive frontend
+testing is recorded as deferred (`06-frontend-conventions.md` §12); a percentage
+would blur that decision rather than express it.
+
+**Rejected: `@testing-library/user-event`.** Nothing here drives a multi-step
+interaction — the form spec asserts wiring, not typing. It is the right addition
+the day a spec needs a real keystroke sequence.
+
+#### Brand assets, and the one that had to be changed
+
+The mark was delivered as PNG (no SVG), 1:1, transparent, in the usual favicon
+set. Three facts about it are worth not rediscovering:
+
+- **The artwork is not square.** Its alpha bounding box is 972 × 860 of a
+  1254 × 1254 canvas — 1.13:1, because the orbital ring extends sideways — with
+  12–18% padding around it. Right for a favicon, wrong for a 20 px lockup, so
+  `src/assets/itinera-mark.png` is cropped to those bounds and downscaled to
+  192 px wide (25 KB), and `Brand.tsx` owns the spacing instead of the export.
+- **`apple-touch-icon.png` arrived transparent and is committed opaque.** iOS
+  composites a transparent touch icon **on black** rather than honouring the
+  alpha, so it was flattened onto `#FFFFFF` — the same colour
+  `site.webmanifest` declares as `background_color`.
+- **The mark carries the only gradient and the only violet in the application.**
+  Sampled: `#1095FC` → `#3F32ED` → `#7B42FB`. The UI palette is Tailwind blue on
+  zinc and **is not being changed to match**: the brand appears where a brand
+  belongs and nowhere else, which is also why no violet token was added.
+- **"Works in both themes" is true of the silhouette, not of every pixel**, and
+  it was measured rather than taken on trust. **33% of the mark's opaque pixels
+  fall below 3:1 against white** — the pale orbital ring and the white rims on
+  its three waypoint dots — while its darkest pixel (`#1620A6`, the pin's shaded
+  underside) is only **1.70:1 against `#09090B`**. So each theme loses a
+  different secondary detail: the orbit softens on light, the pin's shading
+  merges on dark. What carries the shape in both is the mid-range blue-to-violet
+  body (3–7:1 on white, brighter still on dark) and the three solid dots, so the
+  mark is recognisable either way at the 20–32 px it is actually rendered at.
+  Recorded because the alternative — two assets, one per theme — is a real cost
+  and this measurement is what says it is not worth paying.
+
+Both derived files were produced by a throwaway Node script (decode, crop,
+box-downscale over premultiplied alpha, flatten, re-encode with Paeth filtering)
+rather than by adding an image library. It is not committed — the outputs are.
+
 ### 7.3 The AI SDK pair rule
 
 `ai` and `@ai-sdk/react` version together, and the npm `latest` tag points at the

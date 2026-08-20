@@ -1,4 +1,4 @@
-import path from "path"
+import path from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
@@ -25,7 +25,11 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      // `import.meta.dirname` rather than `__dirname`: this file is ESM, and
+      // Vite's native config loader warns on the CommonJS global. Still through
+      // `path.resolve`, because a URL's `pathname` on Windows carries a leading
+      // slash ("/D:/…") that no file-system call accepts.
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   server: {

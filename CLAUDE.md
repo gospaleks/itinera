@@ -39,9 +39,9 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
 | [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Complete.** Read it for how the agent was built and why — Mastra runtime, streaming chat, memory threads, native tools, scope guardrail, tracing. Every stage records its departures from the written plan, and several correct it. |
 | [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | **Complete.** Read it before touching anything MCP. Its §5 records which API facts were verified against installed packages and which turned out to be drift; every stage records its departures, and several correct the plan rather than the code. Stage 7 is closed as further work with a cost assessment. |
-| [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md) | **Active.** Read it before any frontend work. Stack decisions with rationale (D1–D8), the verified wire contract, the Design blueprint, and the stage plan. Its §5 pins were written before installing — read stage 0's departure block for which of them turned out to be wrong. |
+| [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md) | **Complete.** The record of *why* the frontend is built the way it is — stack decisions D1–D8, the verified wire contract, the Design blueprint. For *how* to write frontend code, read `06` below instead; it is the finalised authority and this plan defers to it. Its §5 pins were written before installing and four were wrong; every stage carries a departure block, and several correct the plan rather than the code. |
 | [`docs/05-security-model.md`](docs/05-security-model.md) | Before touching anything an untrusted party can reach — a tool result, a tool description, an MCP server definition. The threat model for the agentic surface, what actually stops each attack, and the one mitigation that is deliberately *not* a boundary. |
-| [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) | Before writing any frontend code. Folder and naming law, the `import.meta.env` boundary, the Base UI generation, the dev proxy, and the table of where plan 04 is already known to be wrong. |
+| [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) | **Finalised.** Before writing any frontend code — the way `03-backend-conventions.md` is read before backend code. Folder and naming law, the `import.meta.env` boundary and its one carve-out, the data layer, the D8 form law, the layout law, the chat law, what the smoke suite covers and what it deliberately does not, and the table of where plan 04 is wrong. Its subsection numbers are cited from source comments — **never renumber one**. |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Before adding an agent skill, and before trusting one. How they are installed and committed, and the table of where their generic advice is wrong for this repository. |
 | [`docs/eval/README.md`](docs/eval/README.md) | Before citing any measured number, and before changing a measurement script. What has been measured, at which boundary, and what the figures do **not** support. The tables beside it are generated — never hand-edit them. |
 
@@ -66,8 +66,9 @@ of `frontend-design` and `vercel-react-best-practices`, are in
 [`docs/07-agent-skills.md`](docs/07-agent-skills.md) §4.
 
 Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named in
-section 4 below. **[`docs/plans/04-frontend.md`](docs/plans/04-frontend.md) is
-active** — 01, 02 and 03 are complete.
+section 4 below. **There is currently no active plan** — 01, 02, 03 and 04 are
+all complete, and `05` is written when phase 5 begins, not before (§5.2). What
+phase 5 inherits is §4.9.
 
 ---
 
@@ -118,8 +119,9 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > a session that trusts a stale checklist will redo or skip work. Tick a box in
 > the same commit that earns it.
 
-- **Phase:** 4 of 6 — *Frontend* — is **IN PROGRESS**, on
-  [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md). **Stages 0 and 1 are
+- **Phase:** 4 of 6 — *Frontend* — is **COMPLETE**, all six stages, on
+  [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md). **What phase 5
+  inherits is §4.9.** **Stages 0 and 1 are
   complete**: `frontend/` is scaffolded and runnable, three agent skills are
   installed and registered, [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md)
   exists, and the data layer is in place — the in-memory token, the axios
@@ -153,9 +155,18 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   settled that **`POST /trips` gets no UI at all** (§4.8.70), so the
   approval-gated `save_trip` is the single path a plan takes into existence.
   Verified against the live backend with 50 checks at a cost of **zero model
-  turns**. Stage 6 is not started. Progress and the facts each stage
-  settled are in §4.8. Phase 4 has made exactly **one** backend change and will
-  make no more: `exposedHeaders` on `enableCors` (§4.8.21).
+  turns**. **Stage 6 is complete**: the frontend's first automated tests — a
+  Vitest smoke suite of 6 files / 28 specs — plus the brand mark and favicon set,
+  and the documents that close the phase. Its two most useful findings are that
+  **the polish list it was written to do had already been done** by the stages
+  that shipped those surfaces (§4.8.86), and that **`import.meta.env.DEV` must
+  stay inline or the production tree-shake stops being a guarantee** (§4.8.88).
+  Every mechanical claim in the suite was proven to fail before being kept
+  (§4.8.90). Progress and the facts each stage settled are in §4.8. Phase 4 made
+  exactly **one** backend change and no more: `exposedHeaders` on `enableCors`
+  (§4.8.21). **One phase-level DoD box is deliberately unticked** — the
+  single end-to-end demo walk, which is a person's to do and is scripted in the
+  plan; every behaviour in it has per-stage live verification behind it.
 - **Phase 3 of 6** — *MCP integration* — is **COMPLETE**, on
   [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md).
   Stages 0 through 5 are complete: the agent consumes an external MCP
@@ -203,15 +214,19 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   of the others, and almost always because an installed package disagreed with
   the documentation it was written from — read the departure blocks before
   trusting §5.
-- **Active plan:** [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md),
-  stages 0–5 of 6 complete. Its §5 pin table and several of its stage-0 tasks were
+- **Completed plan:** [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md),
+  all six stages. Its §5 pin table and several of its stage-0 tasks were
   written before anything was installed, and four of them turned out to be wrong
   — the toast library, the Zod resolution, the AI SDK tags, and the stated reason
-  for the dev proxy. All four are recorded in §4.8 and in
-  [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) §7.
-- **Focus:** frontend. The backend is feature-complete for phases 1–3 and phase 4
-  adds **no backend endpoint** — the frontend consumes the existing 30 operations
-  only. §4.7 is the wire contract it is written against.
+  for the dev proxy. Every stage recorded its own departures, and
+  [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) §7 is the
+  single table of where following the plan literally produces broken code. **That
+  conventions document, not this plan, is now the authority** for how the
+  frontend is written.
+- **Focus:** none — phase 4 closed on 2026-08-20 and phase 5 has no plan yet.
+  The backend is feature-complete for phases 1–3, and phase 4 added **no backend
+  endpoint** — the frontend consumes the existing 30 operations only. §4.7 is the
+  wire contract it was written against; §4.9 is what phase 5 inherits.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -1701,7 +1716,7 @@ marker, which is a signal to a client too, not only to the model
 | 3 | Chat core (transport, streaming, threads, history) | **complete** |
 | 4 | HITL approval | **complete** |
 | 5 | Trips & profile | **complete** |
-| 6 | Polish, hardening & docs | not started |
+| 6 | Polish, hardening & docs | **complete** |
 
 Facts stage 0 settled — same "not re-derivable from one file" category as §4.2:
 
@@ -1769,14 +1784,18 @@ Facts stage 0 settled — same "not re-derivable from one file" category as §4.
     latter for chat UI in a shadcn project, which the plan was written before.
     `stores/` waits for D3 to be reversed, which nothing yet suggests.
 11. **The wordmark has exactly one home**, `src/components/common/Brand.tsx`.
-    There is no logo asset; every place a mark belongs renders `<Brand />` so
-    that adding one later is a single-file edit. A second inline "Itinera" in the
-    tree is a convention violation.
+    ~~There is no logo asset;~~ **the mark arrived at stage 6** (§4.8.93) and
+    `Brand` now composes it with the word — which is exactly the single-file edit
+    this rule was set up to make possible. Every place a mark belongs renders
+    `<Brand />`; a second inline "Itinera" in the tree is a convention violation.
 12. **`src/env.ts` is the only reader of `import.meta.env`**, mirroring the
-    backend's `process.env` boundary (§4.2.4) for the same reason. Unlike the
+    backend's `process.env` boundary (§4.2.4) for the same reason. ~~Unlike the
     backend it is **not** yet enforced by a spec — the smoke suite arrives at
-    stage 6, and this is a candidate for it. *(Moved to `src/config/env.ts` in
-    stage 1, §4.8.19.)*
+    stage 6, and this is a candidate for it.~~ **Enforced since stage 6**, by
+    `src/test/envBoundary.test.ts` — and the rule turned out to be narrower than
+    stated: it is about **`VITE_` variables**, because `import.meta.env.DEV` must
+    stay inline or the production tree-shake stops being a guarantee (§4.8.88).
+    *(Moved to `src/config/env.ts` in stage 1, §4.8.19.)*
 
 Facts stage 1 settled:
 
@@ -1859,9 +1878,10 @@ Facts stage 1 settled:
 24. **The backend suite is unchanged at 687 green — 491 unit + 196 e2e**, on
     2026-08-16, with the CORS edit in place. `openapi.json` is untouched at 23
     paths / 30 operations: phase 4 adds no endpoint, so neither export script
-    was run. **There is still no frontend test framework** — Vitest arrives at
-    stage 6 by decision, so nothing in `frontend/` is covered by an automated
-    check beyond `tsc`, `eslint` and the build.
+    was run. ~~**There is still no frontend test framework**~~ — true through
+    stage 5; **stage 6 added Vitest** (§4.8.87). Between stages 1 and 5, nothing
+    in `frontend/` was covered by an automated check beyond `tsc`, `eslint` and
+    the build, which is worth knowing when reading those stages' claims.
 
 Facts stage 2 settled:
 
@@ -1947,11 +1967,12 @@ Facts stage 2 settled:
     including the `state.from` return, and the verify banner. No browser
     automation exists in this project — Playwright would be a dependency for a
     stage that otherwise adds none — so **nothing in `frontend/` is covered by an
-    automated behavioural test**. That is a decision (Vitest smoke suite at stage
-    6), but it means a regression in routing, session restore or the banner will
-    be found by a person rather than by a run. If the boot gate is ever
-    suspected, it has a negative control: remove the `bootstrapped` gate and
-    confirm a reload *does* bounce to `/login` (§4.8.15).
+    automated behavioural test**. **Partly corrected at stage 6**: the boot gate
+    *is* now covered, by `app.test.tsx`, which holds the refresh open and asserts
+    the gate renders and nothing else does (§4.8.90) — the negative control this
+    fact describes is the one that spec was built from. **Browser automation is
+    still absent**, so the redirect law's `state.from` return, the verify banner,
+    and everything about scroll and layout remain a person's to check.
 40. **A mutation that unmounts its own caller loses its `mutate()` callbacks,
     silently, and this repository has four of them.** React Query runs them only
     while the observer has listeners (`mutationObserver.js:77`). Setting or
@@ -2335,6 +2356,164 @@ Facts stage 5 settled:
     **50 checks green including four negative controls**, on 2026-08-19, at a
     cost of zero model turns.
 
+Facts stage 6 settled:
+
+86. **The polish list stage 6 was written to do had already been done, and that
+    is a property of how the phase was run rather than an accident.** Audited on
+    2026-08-20: the transient `data-agent-step` strip, the `untrustedContent`
+    hint, empty states (`Empty` in ten places), skeletons (nine call sites) and
+    toasts (seventeen) were all built by the stage that shipped the surface they
+    belong to. What actually remained was a sweep — one stale comment in
+    `router.tsx`, the scaffold's `vite.svg`, a bundle re-verification — plus the
+    two things no earlier stage could do: the test framework and the mark.
+    Recorded because "stage 6 did almost none of its stated work" reads as a cut
+    and is the opposite. **The general rule this confirms: a stage finishes its
+    own screen.** A phase that defers polish to a final stage arrives there with
+    a list of things nobody remembers the reason for.
+87. **The frontend now has automated tests, and the shape of the suite is the
+    decision.** `npm run test` → `vitest run`, 6 files / 28 specs, ~4 s warm.
+    Four dev dependencies, two of them beyond plan 04's table because that pair
+    cannot run a test at all (`docs/02-tech-stack.md` §7.2.3). The seam is an
+    **axios adapter** on `axios.defaults`, so the repository still contains
+    **zero** module mocks — the same policy as the backend (§4.5.38), and here
+    it is load-bearing rather than stylistic: mocking `@/lib/session` would
+    replace the single-flight refresh the smoke test exists to exercise.
+    `src/test/httpStub.ts` must be imported **first** in `setup.ts`, because
+    `axios.create()` copies `defaults.adapter` at creation time and `session.ts`
+    creates its refresh client at module scope — evaluated second, the stub sits
+    unused while jsdom attempts a real request, silently.
+88. **`import.meta.env.DEV` is not configuration, and routing it through
+    `env.ts` would break the guarantee it exists for.** It looks like a breach of
+    conventions §5's "exactly one reader" and is not: Vite substitutes it as a
+    **literal at the import site**, which is what lets Rollup drop the branch and
+    tree-shake `scriptedTransport.ts` and its fixtures out of the production
+    bundle (§4.8.46). Behind a re-exported module constant the elimination would
+    depend on cross-module constant propagation instead. So
+    `src/test/envBoundary.test.ts` scans for `import.meta.env.VITE_`, and
+    separately **pins the list of files reading `DEV`/`PROD`/`MODE`** so the
+    exemption stays a decision rather than spreading.
+89. **The two conventions that had been prose-only since stage 1 are now
+    mechanical**, and the second one derives its pattern rather than restating
+    it. `pathLiteralBoundary.test.ts` builds its regex from
+    `Object.keys(apiRoutes)` — which *are* the first path component of every
+    entry — plus `appRoutes`' string values, so a route registered tomorrow is
+    covered with no edit to the spec. Both scans strip comments first, which is
+    not tidiness: half a dozen files in this project discuss these exact paths
+    and every one would otherwise be a false positive.
+90. **Every mechanical claim was proven to fail before being kept** — §4.8.15's
+    rule applied, on 2026-08-20. Adding one `import.meta.env.VITE_API_URL` and
+    one `"/trips"` to `src/lib/utils.ts` reddened both boundary specs *by name*;
+    initialising `bootstrapped` to `true` reddened two of `app.test.tsx`'s three
+    cases; deleting `if (inFlight) return inFlight` from `session.ts` turned one
+    refresh into two. The last is the one worth keeping: **the smoke test asserts
+    exactly one refresh under StrictMode**, which is the single-flight guarantee
+    §4.8.14 measured, now defended by a run.
+91. **`src/app/App.tsx` exists so the smoke test renders the real tree.**
+    `main.tsx` composed `ThemeProvider > Providers > RouterProvider` inline, and
+    a spec re-declaring that nesting would stay green through a reordering — of
+    an order that is load-bearing in both directions. `main.tsx` now owns the
+    stylesheet and the root mount only.
+92. **The router is a module-level `createBrowserRouter`, so specs in one file
+    share one history — and `window.history.pushState` does not reset it.** The
+    URL moves while `router.state.location` does not, which makes a location
+    assertion compare against a page nothing navigated to. Found by writing that
+    `beforeEach` and watching the third spec fail on `'/'` vs `'/chat'`. The
+    specs run in order and each is written to be independent of where the
+    previous one left off, which is what the guards are for anyway.
+93. **The delivered mark is PNG and is not square**, so plan 04's SVG-and-
+    `currentColor` spec does not apply and the artwork could not be used as
+    exported. Measured: the alpha bounding box is **972 × 860 in a 1254 square**
+    (1.13:1 — the orbital ring extends sideways) with 12–18% padding, which is
+    right for a favicon and, at 20 px, is most of the mark. The committed
+    `src/assets/itinera-mark.png` is cropped to those bounds and downscaled to
+    192 px (25 KB), so `Brand.tsx` owns the spacing. **`apple-touch-icon.png`
+    arrived transparent** and is committed flattened onto `#FFFFFF`, because iOS
+    composites a transparent touch icon on black rather than honouring the alpha.
+    Both were produced by a throwaway Node script — decode, crop, box-downscale
+    over premultiplied alpha, flatten, re-encode with Paeth filtering — rather
+    than by adding an image dependency for a one-off.
+94. **The mark carries the only gradient and the only violet in the application,
+    and no violet token was added.** Sampled `#1095FC` → `#3F32ED` → `#7B42FB`
+    against a UI palette that is Tailwind blue on zinc. Reconciling the two would
+    spend the brand's distinctiveness on making the interface louder; the brand
+    appears where a brand belongs and nowhere else. The lockup's theme-flip comes
+    from the **wordmark**, which is type set in Inter and inherits
+    `text-foreground` — which is also why the word was not drawn into the image.
+    **"One asset works in both themes" was measured, not assumed, and it is true
+    of the silhouette rather than of every pixel**: 33% of the mark's opaque
+    pixels sit below 3:1 against white (the pale orbit and its dot rims) and its
+    darkest pixel is 1.70:1 against `#09090B` (the pin's shaded underside), so
+    each theme loses a *different* secondary detail while the blue-to-violet body
+    and the three solid dots carry the shape in both. Fine at the 20–32 px it is
+    rendered at; check it in both themes before ever using it larger.
+95. **The bundle was re-verified after `mapbox-gl` entered the graph**, on
+    2026-08-20: no chunk contains a `scriptedTransport` scenario id and none
+    contains the React Query devtools panel, so both dev-only paths are still
+    genuinely absent rather than merely hidden. Current chunks: `mapbox-gl`
+    1 823 KB (**502 KB gzip**), `ChatPage` 345 KB (97 KB), `TripDetailPage`
+    45 KB (14.5 KB), `AppShell` 132 KB (40.7 KB), `ProfilePage` 28 KB (9 KB),
+    `TripMap` 26 KB (9.4 KB), `TripsPage` 3.8 KB (1.5 KB); the mark is a
+    25 KB hashed asset.
+96. **The backend is untouched and stays at 687 specs / 23 paths / 30
+    operations.** Stage 6 adds no endpoint and no backend source change, so
+    neither export script was run. `frontend/` is now: typecheck, lint,
+    `format:check` and 28 specs, all green on 2026-08-20.
+97. **One phase-level DoD box is deliberately unticked**, and it is the
+    end-to-end demo walk. Every behaviour in it has per-stage live verification
+    behind it (17 + 25 + 38 + 50 checks) plus the stage-2 browser pass; what is
+    outstanding is walking the whole sequence once in one sitting, which needs a
+    person because **there is still no browser automation in this project**. The
+    script and its quota budget are in the plan.
+
+### 4.9 What phase 5 inherits
+
+The same category as §4.2 and §4.7, for the phase that is now next. A phase-5
+session does not need to know how the frontend was built; it needs the handful of
+facts that are not visible in any single file.
+
+**Read [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md)
+first** — it is the finalised authority for how `frontend/` is written, and plan
+04 is now only the record of *why*. Where the two disagree, the conventions are
+right.
+
+1. **`frontend/` is an independent npm project.** No root `package.json`, nothing
+   shared with `backend/` but the wire contract. Every frontend command runs
+   inside it — including `npx shadcn`, which from the repository root reports an
+   empty project with no error (§4.8.8).
+2. **Four laws bind any new screen**, and all four are enforced somewhere:
+   a query key **is** a path (§4.8.18); **no path literal outside `src/config/`**
+   (a spec since stage 6); every form is the **D8 layer** over a Zod schema, never
+   an inline `Controller`; and `Skeleton` vs `Spinner` is chosen by whether the
+   result's *shape* is known, with `Empty` for every empty state.
+3. **Two boundaries are now mechanical, and one has a carve-out.**
+   `src/test/envBoundary.test.ts` and `src/test/pathLiteralBoundary.test.ts` are
+   the frontend twins of the backend's `process-env-boundary.spec.ts`.
+   `import.meta.env.DEV` is exempt and must stay inline (§4.8.88).
+4. **The suite is deliberately shallow, and what it does not cover is a list, not
+   a gap.** Routing beyond the boot redirect, scrolling and pagination, the
+   streaming transport, approvals, and anything about layout or computed style
+   are verified **by a person**. The archetype is the shell's missing bounded
+   height (§4.8.49a): `tsc`, ESLint and the build were all green while the chat
+   did not scroll at all. Adding Playwright is the obvious next step and is
+   deliberately not phase 4's.
+5. **Develop the chat without spending model quota.** `?stream=<scenario>` on
+   `/chat` swaps in a scripted transport with fixtures copied from live wire
+   output — ten scenarios including a 429 countdown, a provider outage and a
+   mid-stream truncation, none of which can be produced against a healthy
+   backend on demand. It is dev-only and verified absent from the production
+   bundle. The chat tier is **5 requests/min, 20/day**.
+6. **Deployment has exactly one open constraint, and it is already solved on the
+   backend.** The dev proxy exists for `X-Thread-Id`, not for the refresh cookie
+   (§4.8.5), and stage 1 added `exposedHeaders` to `main.ts` — the phase's only
+   backend change — so a cross-origin deployment now works. Serving both from one
+   origin remains one less thing that can differ.
+7. **The brand has one home**, `components/common/Brand.tsx`, and the mark is the
+   only gradient and the only violet in the application (§4.8.94). Do not add a
+   violet token to "match" it.
+8. **Phase 4 added no endpoint.** `openapi.json` is unchanged at 23 paths / 30
+   operations and the backend suite is unchanged at 687 specs. A phase-5 session
+   that finds either number different is looking at its own work.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -2369,9 +2548,9 @@ Documents already anticipated — create them when their phase begins, not befor
 | Document | Create when | Contents |
 |---|---|---|
 | ~~`docs/05-security-model.md`~~ | **Created** — plan 03 stage 6 | Threat model for the agentic surface: three injection vectors, the `userId` trust boundary, approval gating, and the tool-result shield with an explicit statement that it is *not* a boundary. Phase 1's auth security stays in `01`/`03` |
-| ~~`docs/06-frontend-conventions.md`~~ | **Created** — plan 04 stage 0 | Frontend folder and naming law, the `import.meta.env` boundary, the Base UI generation, the dev proxy, and where plan 04 is already known to be wrong. Sections for the data layer, the form law and the layout law are stubbed and filled by the stage that settles each |
+| ~~`docs/06-frontend-conventions.md`~~ | **Created** at plan 04 stage 0, **finalised** at stage 6 | Frontend folder and naming law, the two enforced boundaries, the Base UI generation, the dev proxy, the data layer, the D8 form law, the layout law, the chat law, the testing decision, and where plan 04 is wrong. Each section was filled by the stage that settled it. Subsection numbers are cited from source comments — add, never renumber |
 | ~~`docs/plans/03-<slug>.md`~~ | **Created and complete** — [`03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | MCP servers and clients, the approval-gated write path, the `trips` table, the native-vs-MCP measurement, the security demonstration |
-| ~~`docs/plans/04-<slug>.md`~~ | **Created and active** — [`04-frontend.md`](docs/plans/04-frontend.md) | The frontend plan, written against §4.7 |
+| ~~`docs/plans/04-<slug>.md`~~ | **Created and complete** — [`04-frontend.md`](docs/plans/04-frontend.md) | The frontend plan, written against §4.7 |
 | `docs/plans/05-<slug>.md` | Phase 5, when it begins | Not before (§5.2) |
 | ~~`docs/eval/`~~ | **Created** — plan 03 stage 4 | Measured results and their protocols. `README.md` is written; everything else in it is generated by an eval script and carries a "do not hand-edit" header |
 
@@ -2538,6 +2717,19 @@ npm run format                    # prettier --write
 npm run format:check              # prettier --check — the same glob as `format`,
                                   # so anything it reports, `format` fixes. The
                                   # pre-commit hook runs this over staged files
+npm run test                      # the Vitest smoke suite — 6 files / 28 specs,
+                                  # ~4 s. Needs NOTHING running: the one HTTP
+                                  # seam is an axios adapter in src/test/, so no
+                                  # spec reaches the network or the backend.
+                                  # Deliberately shallow — docs/06 §12 lists what
+                                  # it does not cover, and there is still no
+                                  # browser automation in this project
+npm run test:watch                # the same, in watch mode
+
+# develop the chat without spending model quota (5 req/min, 20/day):
+#   http://localhost:5173/chat?stream=approval
+# Ten scenarios in src/features/chat/transport/scriptedTransport.ts, fixtures
+# copied from live wire output. Dev-only, verified absent from the build.
 
 # shadcn components are added by the CLI, which owns src/components/ui/.
 # Run it INSIDE frontend/ — from the repository root it finds no components.json
@@ -2639,16 +2831,23 @@ itinera/
 │  └─ openapi.json        #   generated, committed
 └─ frontend/              # Vite 8 + React 19 SPA — see docs/06-frontend-conventions.md
    ├─ src/
-   │  ├─ app/             #   providers.tsx, router.tsx (createBrowserRouter)
+   │  ├─ app/             #   App.tsx (the whole tree), providers.tsx, router.tsx
    │  ├─ config/          #   env.ts + apiRoutes.ts/appRoutes.ts — the ONLY place
-   │  │                   #     import.meta.env is read or a path literal exists
+   │  │                   #     a VITE_ variable is read or a path literal exists,
+   │  │                   #     and src/test/ has a spec for each of those
    │  ├─ features/        #   auth/, chat/, threads/, trips/, profile/
    │  ├─ components/      #   ui/ (CLI-owned), forms/ (D8), common/, theme/
    │  ├─ hooks/           #   ALSO CLI-owned — shadcn writes use-mobile.ts here
    │  ├─ lib/             #   axios, session (single-flight refresh), authToken,
    │  │                   #     errors, apiPath, queryClient, utils
-   │  └─ test/            #   smoke tests (stage 6)
+   │  ├─ assets/          #   itinera-mark.png — imported and hashed, unlike
+   │  │                   #     public/, which is copied verbatim
+   │  └─ test/            #   the smoke suite + setup.ts + httpStub.ts (the ONE
+   │                      #     HTTP seam: an axios adapter, never a module mock)
+   ├─ public/             #   favicon set, apple-touch-icon, site.webmanifest
    ├─ components.json     #   shadcn config: style base-vega, base "base", hugeicons
    ├─ vite.config.ts      #   @ alias + the /api/v1 dev proxy — read its comment
+   ├─ vitest.config.ts    #   merges vite.config.ts, so the alias is declared once
+   ├─ README.md           #   setup, scripts, the two quiet traps, ?stream= fixtures
    └─ .env.example        #   mirrors src/config/env.ts; every VITE_ value is public
 ```
