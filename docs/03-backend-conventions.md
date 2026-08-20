@@ -580,6 +580,44 @@ Four facts about the e2e suite specifically:
   schema. That is checked by running the tools against the live services when the
   stage is done, not by a scheduled test.
 
+### 10.1 An agent turn's stop rules travel in pairs
+
+`stopWhen` is a **per-call** option on `agent.stream()`, `approveToolCall()` and
+`declineToolCall()` — not a field on the `Agent` config — so it cannot be
+declared once for the agent and must be passed at every site that starts a turn.
+`src/agent/stop-conditions.ts` therefore exports the condition as a constant, and
+both `ChatService` and `ApprovalsService` import it rather than writing a lambda.
+
+**`maxSteps` must go with it, always.** Mastra composes the two like this
+(`@mastra/core/dist/agent-Dj30gJa3.js:26031-26034`):
+
+```js
+if (maxSteps && typeof maxSteps === "number") {
+  stopWhenToUse = [stepCountIs(maxSteps), ...userConditions];
+} else stopWhenToUse = stopWhen ?? stepCountIs(5);
+```
+
+So passing `stopWhen` on its own **replaces** the default `stepCountIs(5)`
+instead of adding to it, and the agent silently loses its step cap. Nothing
+fails; a looping turn simply stops being bounded. Same family as ADR-0002's and
+ADR-0003's traps: a safety-relevant setting whose cost is invisible in the types.
+
+### 10.2 A diagnostic predicate must be false on the happy path
+
+A log line that fires on the common case is not a diagnostic — it is noise, and
+noise is what stops anyone reading the log on the day it matters.
+
+The concrete instance: `isCutShort` in `src/agent/stop-conditions.ts` first
+excluded only the *continuation* reasons (`tool-calls`), which made every healthy
+final step qualify — `stop` is not `tool-calls` either. It shipped past a green
+suite and a code review, and the first live turn logged
+`agent.turn.cut_short` on a perfectly normal answer. It now excludes Mastra's
+terminal reasons as well, and a unit spec asserts `false` for each of them,
+proven to fail without the check.
+
+The general rule: when a predicate decides whether to *record* something rare,
+write the test for the common case first.
+
 ---
 
 ## 11. Comments and documentation

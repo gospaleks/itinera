@@ -22,6 +22,16 @@ type GenerateResult = Awaited<
 >;
 
 /**
+ * The finish payload, derived rather than restated.
+ *
+ * `unified` is a literal union, so typing it as `string` widens the whole part
+ * out of `LanguageModelV3StreamPart` and `tsc` rejects the array — which is the
+ * error a hand-written `{ unified: string; raw: string }` produces, three files
+ * away from the property that caused it.
+ */
+type FinishReason = Extract<StreamPart, { type: 'finish' }>['finishReason'];
+
+/**
  * A language model that answers from a script.
  *
  * `ai/test` rather than `@mastra/core/test-utils/llm-mock`: the latter's export
@@ -42,8 +52,21 @@ export function createMockModel(
   {
     chunkDelayInMs = 5,
     generateDelayMs = 0,
+    finishReason = { unified: 'stop', raw: 'stop' },
   }: {
     chunkDelayInMs?: number;
+    /**
+     * How the reply ends.
+     *
+     * Overridden by exactly one spec, and the reason is worth stating: a
+     * `unified` value outside Mastra's `TERMINAL_FINISH_REASONS`
+     * (`stop`, `error`, `length`, `content-filter`) makes the agent loop run a
+     * further step, which is the defect `src/agent/stop-conditions.ts` exists
+     * to stop. Scripting it here is what turns that into a deterministic test
+     * instead of something only reproducible against a live provider that
+     * chooses when to truncate.
+     */
+    finishReason?: FinishReason;
     /**
      * How long `doGenerate` takes to answer.
      *
@@ -74,7 +97,7 @@ export function createMockModel(
       // older example shows a bare string and three flat numbers. Copying a v5
       // snippet here produces a type error whose message names the property but
       // not the reason.
-      finishReason: { unified: 'stop', raw: 'stop' },
+      finishReason,
       usage: {
         inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
         outputTokens: { total: 20, text: 20, reasoning: 0 },
@@ -95,6 +118,9 @@ export function createMockModel(
    */
   const generated: GenerateResult = {
     content: [{ type: 'text', text: chunks.join('') }],
+    // Deliberately *not* the overridden reason: this path serves thread
+    // titling, which has no agent loop to continue and no reason to inherit a
+    // truncation being scripted for the streaming path.
     finishReason: { unified: 'stop', raw: 'stop' },
     usage: {
       inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },

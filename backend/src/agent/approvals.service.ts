@@ -8,6 +8,7 @@ import { TRAVEL_AGENT_ID } from './agents/travel.agent';
 import { NoPendingApprovalException } from './exceptions';
 import { MASTRA_INSTANCE } from './mastra.provider';
 import { resourceIdFrom, type AgentRequestContext } from './request-context';
+import { MAX_TURN_STEPS, stopOnUnactionableStep } from './stop-conditions';
 import { ThreadsService } from './threads.service';
 
 /** A suspended tool call, narrowed to the fields that are always present. */
@@ -141,6 +142,20 @@ export class ApprovalsService {
       toolCallId: pending.toolCallId,
       requestContext: context,
       abortSignal,
+
+      /**
+       * The same guard the opening turn carries, for the same reason: a resumed
+       * turn runs the model exactly as a fresh one does, so it can be cut short
+       * by the provider in exactly the same way. Both fields, always — passing
+       * `stopWhen` alone would delete Mastra's default step cap
+       * (`stop-conditions.ts`).
+       *
+       * There is no `onStepFinish` here to match `ChatService`'s: the log exists
+       * to capture a raw provider reason for diagnosis, and one recording site
+       * on the far more common path is enough to learn from.
+       */
+      maxSteps: MAX_TURN_STEPS,
+      stopWhen: stopOnUnactionableStep,
       memory: {
         thread: threadId,
         resource: resourceIdFrom(context),

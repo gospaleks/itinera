@@ -2465,11 +2465,14 @@ Facts stage 6 settled:
     person because **there is still no browser automation in this project**. The
     script and its quota budget are in the plan.
 
-Facts settled *after* stage 6, by polish rather than by a plan:
+Facts settled *after* the plans closed, by polish and by defect fixes rather
+than by a plan:
 
-> Phase 4 is closed, but the frontend is not "finished" — the repository owner
+> Phase 4 is closed, but the project is not "finished" — the repository owner
 > was explicit about that. Work here keeps its own numbering so the stage log
-> stays an honest record of what each stage did.
+> stays an honest record of what each stage did. It covers **both** projects:
+> §4.8.101 is a backend fix, and it belongs here rather than in §4.5 because no
+> plan asked for it.
 
 98. **The sidebar collapses to a 48 px rail, not off-canvas**
     (`collapsible="icon"`, 2026-08-20). Four things survive — the mark, **New
@@ -2509,6 +2512,44 @@ Facts settled *after* stage 6, by polish rather than by a plan:
      also the one part of the collapse the smoke suite can check — jsdom applies
      no CSS, but it can assert the `data-state` the rail is drawn from, and the
      spec was proven to fail without the read.
+101. **A finish reason Mastra does not recognise made it send a request Google
+     rejects, and every chat turn that hit it died mid-sentence** (fixed
+     2026-08-20, `src/agent/stop-conditions.ts`). Its terminal set is
+     `["stop", "error", "length", "content-filter"]`
+     (`agent-Dj30gJa3.js:22686`); anything else — `other`, which is what the AI
+     SDK maps every unrecognised provider reason to — is read as "the model has
+     more to say", so the loop runs another step
+     (`:24077`). That step has **nothing to append**: no tool was called, so
+     there is no tool result, and there is no new user message. The provider
+     receives a conversation whose last entry is its own text and answers
+     `400 Requests ending with a model turn are not supported`. Because that
+     lands past `writeHead`, `AllExceptionsFilter` returns early on
+     `headersSent` (§4.5.17), so the reply just stops and **nothing is
+     persisted** — the reported thread held zero messages, which is what made it
+     look like a frontend bug. Diagnosed from `mastra_ai_spans`, not inferred:
+     of 153 recorded steps, 84 finished `stop`, 40 `tool-calls`, 24 `error` and
+     **5 `other`**, the last averaging 1305 reasoning tokens against 409 on
+     healthy ones, with text cut after 18–177 tokens. Not an output-token cap —
+     nothing sets `maxOutputTokens` and the totals are far below the ceiling.
+     **The guard is `stopWhen`, and it must be passed with `maxSteps` or it
+     deletes Mastra's default `stepCountIs(5)`** — the trap is in
+     `docs/03-backend-conventions.md` §10.1. Measured with the guard removed:
+     **5** provider calls, not 2, because the loop repeats until the step cap.
+102. **The live verification run found a defect in the fix itself, and that is
+     the strongest argument for having done it.** The first `isCutShort`
+     excluded only `tool-calls`, so every healthy final step qualified and the
+     new `agent.turn.cut_short` warning fired on a completely normal answer —
+     past a green suite, because no spec asserted the *common* case. Now in
+     `docs/03-backend-conventions.md` §10.2 as a rule: a predicate that decides
+     whether to record something rare gets its happy-path test written first.
+     The run also settled two things it was not looking for: `MODEL_UNAVAILABLE`
+     works end to end (a clean 503 envelope, §4.5.57), and the 503 was Google
+     reporting *"this model is currently experiencing high demand"* rather than
+     quota — plausibly why five truncations clustered on two days and none
+     before. **The truncation itself did not reproduce in four turns**, so the
+     raw provider reason behind `other` is still unknown; the log now captures
+     `providerMetadata` whole, so the next natural occurrence settles it without
+     a second investigation.
 
 ### 4.9 What phase 5 inherits
 
@@ -2556,8 +2597,16 @@ right.
    only gradient and the only violet in the application (§4.8.94). Do not add a
    violet token to "match" it.
 8. **Phase 4 added no endpoint.** `openapi.json` is unchanged at 23 paths / 30
-   operations and the backend suite is unchanged at 687 specs. A phase-5 session
-   that finds either number different is looking at its own work.
+   operations. The backend suite is **701 specs** (503 unit + 198 e2e) — 687 at
+   the end of phase 4, plus the 14 that came with the post-plan fix in §4.8.101.
+   A phase-5 session that finds a different number is looking at its own work.
+9. **A turn can end without the model having finished**, and the client is not
+   told. §4.8.101's guard stops the crash, but a provider-side truncation still
+   leaves a reply that simply stops mid-sentence with a normal `finish` chunk.
+   Surfacing that in the UI — so the user is not left guessing whether the agent
+   stalled — is **agreed, unbuilt work** and the obvious first task for whoever
+   picks the frontend up next. The signal exists server-side
+   (`agent.turn.cut_short`); nothing carries it onto the wire yet.
 
 ---
 

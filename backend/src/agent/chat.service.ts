@@ -1,10 +1,16 @@
 import type { Mastra } from '@mastra/core/mastra';
 import type { MastraModelOutput } from '@mastra/core/stream';
 import { Inject, Injectable } from '@nestjs/common';
+import { PinoLogger } from 'nestjs-pino';
 
 import { TRAVEL_AGENT_ID } from './agents/travel.agent';
 import { MASTRA_INSTANCE } from './mastra.provider';
 import { resourceIdFrom, type AgentRequestContext } from './request-context';
+import {
+  isCutShort,
+  MAX_TURN_STEPS,
+  stopOnUnactionableStep,
+} from './stop-conditions';
 import { ThreadsService } from './threads.service';
 
 export interface ChatTurn {
@@ -39,7 +45,10 @@ export class ChatService {
   constructor(
     @Inject(MASTRA_INSTANCE) private readonly mastra: Mastra,
     private readonly threads: ThreadsService,
-  ) {}
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(ChatService.name);
+  }
 
   async run(
     context: AgentRequestContext,
@@ -79,6 +88,47 @@ export class ChatService {
       },
       requestContext: context,
       abortSignal,
+
+      /**
+       * Both fields, always — see `stop-conditions.ts`. `stopWhen` alone would
+       * replace Mastra's default `stepCountIs(5)` instead of composing with it,
+       * leaving the turn with no step cap at all.
+       */
+      maxSteps: MAX_TURN_STEPS,
+      stopWhen: stopOnUnactionableStep,
+
+      /**
+       * The only place the provider's real finish reason can still be found.
+       *
+       * The AI SDK collapses every reason it does not recognise into `"other"`
+       * and Mastra stores only that mapped value, so a cut-short turn otherwise
+       * leaves nothing to say *why* — which is what made the first
+       * investigation of this a database dig through `mastra_ai_spans`.
+       *
+       * `providerMetadata` is logged **whole** rather than mined for a specific
+       * key. A first draft read `providerMetadata.google.finishReason` and
+       * reported `null` against a live turn, because that is not where Gemini
+       * puts it. Guessing the shape of an undocumented, provider-specific
+       * object is how a diagnostic quietly stops diagnosing; the object is
+       * small and this fires only on the rare path, so it goes in as it is.
+       *
+       * Fires on nothing else: `isCutShort` excludes both the terminal reasons
+       * and `tool-calls`.
+       */
+      onStepFinish: (step) => {
+        if (!isCutShort(step)) return;
+
+        this.logger.warn(
+          {
+            threadId: thread,
+            finishReason: step.finishReason,
+            providerMetadata: step.providerMetadata,
+            textLength: step.text?.length ?? 0,
+            usage: step.usage,
+          },
+          'agent.turn.cut_short',
+        );
+      },
     });
 
     return { threadId: thread, created, output };
