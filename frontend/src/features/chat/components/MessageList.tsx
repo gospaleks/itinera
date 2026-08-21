@@ -2,7 +2,7 @@ import { useEffect } from "react"
 import type { ChatStatus } from "ai"
 
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
-import { Message, MessageContent } from "@/components/ui/message"
+import { Message, MessageContent, MessageFooter } from "@/components/ui/message"
 import { Marker, MarkerContent } from "@/components/ui/marker"
 import {
   MessageScroller,
@@ -18,32 +18,13 @@ import type {
   AgentStepData,
   ItineraUIMessage,
 } from "@/features/chat/api/schemas"
+import { ActivityIndicator } from "@/features/chat/components/ActivityIndicator"
 import { AgentStepStrip } from "@/features/chat/components/AgentStepStrip"
+import { CopyMessageButton } from "@/features/chat/components/CopyMessageButton"
 import type { ApprovalAnswer } from "@/features/chat/components/MessagePart"
 import { MessagePart } from "@/features/chat/components/MessagePart"
-import { ThinkingIndicator } from "@/features/chat/components/ThinkingIndicator"
-
-/**
- * Whether a message has anything `MessagePart` would actually draw.
- *
- * An assistant message exists before it has content: the stream opens with
- * `start` and `step-start`, both of which render nothing. Asking "is there an
- * assistant message yet?" would therefore hide the waiting indicator a second
- * too early and leave a blank column; asking what is *renderable* is the same
- * question `MessagePart` answers, kept in one place so the two cannot drift.
- */
-function hasVisibleContent(message: ItineraUIMessage): boolean {
-  return message.parts.some((part) => {
-    if (part.type === "text") return part.text.length > 0
-    if (part.type === "step-start") return false
-    // Drawn by the tool part beside it, never on its own, so it is not content
-    // in its own right (see `MessagePart`).
-    if (part.type === "data-tool-call-approval") return false
-    // A transient part never reaches `parts` at all, so anything else left here
-    // — reasoning, a tool call, a tripwire — is drawn.
-    return true
-  })
-}
+import { activityPhase } from "@/features/chat/lib/activityPhase"
+import { messageText } from "@/features/chat/lib/messageText"
 
 interface MessageListProps {
   messages: ItineraUIMessage[]
@@ -140,39 +121,34 @@ export function MessageList({
   const streaming = status === "streaming" || status === "submitted"
 
   /**
-   * Nothing of the reply is on screen yet.
-   *
-   * The role test is load-bearing: for the first moment after sending, the last
-   * message is the **user's**, which has visible content — so asking only
-   * "does the last message render anything?" would answer yes and hide the
-   * indicator exactly when it is needed. What is being asked is whether the
-   * *assistant* has produced anything, and it has not until an assistant
-   * message exists and carries a drawable part.
-   */
-  const awaitingReply =
-    lastMessage === undefined ||
-    lastMessage.role !== "assistant" ||
-    !hasVisibleContent(lastMessage)
-
-  /**
    * Whether a tool is still working *right now*.
    *
    * `done` and `failed` are terminal, and a strip made only of terminal rows is
    * a strip of ticks — which is what the model looks like it is doing nothing
    * behind. It is not: after a tool returns, the result goes back to the model
    * and the next step of the turn begins, which is another wait with nothing on
-   * screen. So the indicator returns for it.
+   * screen.
    */
   const stepRunning = steps.some(
     (step) => step.status === "geocoding" || step.status === "fetching"
   )
 
   const showSteps = streaming && steps.length > 0
-  // Not "there are no steps yet" — that hid the indicator for the whole gap
-  // between a tool finishing and the model resuming, leaving a frozen tick that
-  // reads as a hang. The real question is whether anything is *actively* in
-  // progress: before the first step nothing is, and between steps nothing is.
-  const showThinking = streaming && awaitingReply && !stepRunning
+
+  /**
+   * The generic status word, or `null` when it would be noise.
+   *
+   * Two suppressions, and they are different in kind. A **running step** is
+   * suppressed here, because it is already saying something specific ("Locating
+   * Niš…") and the vague word would be talking over it — the vague-to-specific
+   * rule. Anything **actively arriving** is suppressed inside `activityPhase`,
+   * which is where the message parts are read.
+   *
+   * A strip of *finished* ticks suppresses nothing: it describes what has
+   * happened, not what is happening, and the wait behind it is the silence users
+   * read as a hang.
+   */
+  const phase = streaming && !stepRunning ? activityPhase(lastMessage) : null
 
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
@@ -220,6 +196,19 @@ export function MessageList({
               const isUser = message.role === "user"
               const isLast = message.id === lastMessage?.id
 
+              /**
+               * A message is copyable once it has text and has stopped moving.
+               *
+               * Withheld mid-stream on purpose: the button would appear as the
+               * first token lands and copy half a sentence, and an action whose
+               * result depends on when you reached it is worse than one that
+               * arrives a moment later. A message with no text at all — a turn
+               * that only asked for an approval — gets no footer either, rather
+               * than a button that copies an empty string.
+               */
+              const copyable = messageText(message)
+              const showCopy = copyable.length > 0 && !(streaming && isLast)
+
               return (
                 <MessageScrollerItem
                   key={message.id}
@@ -234,10 +223,7 @@ export function MessageList({
                       {isUser ? (
                         <Bubble align="end">
                           <BubbleContent className="whitespace-pre-wrap">
-                            {message.parts
-                              .filter((part) => part.type === "text")
-                              .map((part) => part.text)
-                              .join("")}
+                            {copyable}
                           </BubbleContent>
                         </Bubble>
                       ) : (
@@ -266,6 +252,45 @@ export function MessageList({
                           )}
                         </div>
                       )}
+
+                      {/*
+                        `MessageFooter` is the registry's own slot for this, and
+                        using it buys the alignment for free: it carries
+                        `group-data-[align=end]/message:justify-end`, so the same
+                        markup puts the button under the left edge of an answer
+                        and under the right edge of the user's own bubble. It
+                        belongs inside `MessageContent` rather than beside it —
+                        `Message` itself is a *row* (avatar | content), and only
+                        `MessageContent` is the column.
+
+                        Revealed on hover, in the pattern the registry uses for
+                        its own sidebar actions (`ui/sidebar.tsx:570`): a copy
+                        icon under all forty messages of a conversation is noise,
+                        and this is what every reference client does. Three
+                        details make that safe rather than clever —
+
+                        `opacity`, never `hidden`, so the row occupies its height
+                        in both states and nothing shifts when the pointer
+                        arrives.
+
+                        `group-focus-within` beside `group-hover`, so the button
+                        is reachable by keyboard. Without it the control exists,
+                        takes a tab stop, and is invisible while focused.
+
+                        `max-md:opacity-100`, because Tailwind gates `hover:` and
+                        `group-hover:` behind `@media (hover: hover)` — on a
+                        touch screen the reveal never fires, so below `md` the
+                        button is simply always there. Written as three variants
+                        that all set `100` over a base of `0`, which is
+                        order-independent; a `md:opacity-0` written the other way
+                        round would depend on how Tailwind happens to sort two
+                        conflicting variants.
+                      */}
+                      {showCopy && (
+                        <MessageFooter className="opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 max-md:opacity-100">
+                          <CopyMessageButton text={copyable} />
+                        </MessageFooter>
+                      )}
                     </MessageContent>
                   </Message>
                 </MessageScrollerItem>
@@ -275,17 +300,18 @@ export function MessageList({
             {/* Outside the message list, because neither of these is a message:
                 both are transient and gone the moment the turn finishes.
 
-                They stack rather than exclude each other, and the rule is about
-                *active work*, not about which exists. A running step already
-                says what is happening, so the indicator stays out of its way;
-                but a strip of finished ticks says nothing about the model
-                thinking behind them, so it comes back underneath. That covers
-                both silences in a turn — before the first step, and between a
-                tool returning and the model resuming. */}
-            {(showSteps || showThinking) && (
+                They stack rather than exclude each other — the strip reports
+                what the agent *did*, the indicator names what it is doing now,
+                and a turn with several tool calls needs both at once.
+
+                `ActivityIndicator` is mounted only for the wait it describes and
+                unmounted the moment anything arrives. That is its contract, not
+                an implementation detail: it holds the clock for one silence, so
+                remounting is what resets it. */}
+            {(showSteps || phase !== null) && (
               <MessageScrollerItem messageId="agent-progress">
                 {showSteps && <AgentStepStrip steps={steps} />}
-                {showThinking && <ThinkingIndicator />}
+                {phase !== null && <ActivityIndicator phase={phase} />}
               </MessageScrollerItem>
             )}
           </MessageScrollerContent>

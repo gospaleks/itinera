@@ -916,9 +916,18 @@ contribution is the MCP-based agentic architecture, which the backend's 687 spec
 carry. Phase 4 ships a Vitest smoke suite only, and this is the decision on the
 record rather than an omission.
 
-`npm run test` (`vitest run`) / `npm run test:watch`. Six files, 28 specs, ~4 s.
-`vitest.config.ts` merges `vite.config.ts` so the `@` alias and the React plugin
-are declared once.
+`npm run test` (`vitest run`) / `npm run test:watch`. Seven files, 40 specs, ~4 s
+warm. `vitest.config.ts` merges `vite.config.ts` so the `@` alias and the React
+plugin are declared once.
+
+**Expect the first run after a cold start to be an order of magnitude slower**,
+and re-run once before investigating a failure — the same rule the backend has
+for its own cold start (`CLAUDE.md` §4.3). Building the jsdom environment
+dominates a cold run here (measured at 38 s of the 52 s first run on
+2026-08-21), and the spec that loses that race is always `app.test.tsx`'s boot
+gate, because it is the one with a 10 s budget of its own: it holds the refresh
+open on purpose. Warm, the whole suite is 3.5 s and green. A second failure is a
+finding; the first is usually the environment.
 
 ### 12.1 What the suite covers, and what it deliberately does not
 
@@ -930,6 +939,17 @@ are declared once.
 | `form.test.tsx` | The D8 layer binds label to control, renders the schema's message, and gives a password field its own accessible name |
 | `envBoundary.test.ts` | §5, mechanically |
 | `pathLiteralBoundary.test.ts` | §5.1, mechanically |
+| `activityPhase.test.ts` | §14.2.1's phase derivation, over part shapes copied from the wire |
+
+`activityPhase.test.ts` is the one chat spec, and it is here rather than deferred
+with the rest of the chat because it needs nothing the rest needs — no DOM, no
+transport, no model, just a pure function over the AI SDK's part union. Its
+subject is also the exact class of defect a run catches and review does not: the
+condition it replaced was true for the whole turn after the first token, so every
+later silence went unmarked while `tsc`, ESLint and the build stayed green.
+Nothing about *time* is covered — the appear delay and the "Still …" wording live
+in two timers inside a component the suite never mounts, and both are exercised
+by hand through `?stream=multi-step`.
 
 **There is still no browser automation**, and that is the honest limit. Routing
 behaviour beyond the boot redirect, scroll and pagination, the streaming
@@ -976,6 +996,11 @@ nothing. On 2026-08-20: adding one `import.meta.env.VITE_API_URL` and one
 cases; and deleting the `if (inFlight) return inFlight` line from `session.ts`
 turned one refresh into two. Do the same for anything added here.
 
+On 2026-08-21, for `activityPhase.test.ts`: restoring the old rule — return
+`null` as soon as the assistant message holds anything drawable — reddened
+**six of its eleven cases by name**, and they are exactly the silences and
+suppressions the change exists to produce.
+
 
 ## 13. UI state law
 
@@ -992,8 +1017,16 @@ Pick by **whether the shape of the result is known**:
   value; a spinner in a slot that has a known size produces a reflow the moment
   the data lands.
 - **`Spinner`** when it is not — a button mid-submit, an inline action, the boot
-  gate in `AuthProvider`, where what renders next is exactly what is being
-  decided.
+  gate in `AuthProvider`, and **a conversation's history**, where what renders
+  next is exactly what is being decided.
+
+That last one was a skeleton first and was wrong for the reason the rule gives.
+Three stacked blocks standing in for a transcript claimed a layout that was
+almost never the one that arrived: one exchange landed under three grey slabs,
+forty landed under the same three. The placeholder produced the jump it exists to
+prevent. The **title** beside it keeps its skeleton — one line of text at a known
+size is exactly the case a skeleton is for — so the two appear together on that
+screen, which is the rule working rather than an inconsistency.
 
 Neither is the default. Both appear in the shell for this reason: `UserMenu`
 renders a skeleton row, `AuthProvider` renders a centred spinner.
@@ -1273,44 +1306,95 @@ Develop it with `?stream=cut-short`, which is deliberately a **different**
 scenario from `?stream=truncate`: that one is the *transport* dying with no
 `finish` at all, and telling the two apart is most of the value of having both.
 
-### 14.2.1 The wait before the first token is marked, and by exactly one thing
+### 14.2.1 Every silence in a turn is marked, not only the first
 
 A turn does not begin producing text immediately: the **scope classifier is a
 second model call that runs ahead of the chat model on every turn** (`CLAUDE.md`
 §4.5.52), so there is a real second or two in which the composer has cleared and
 nothing has appeared. Unmarked, that reads as a dropped message.
 
-Two components cover it, and the rule between them is about **active work**, not
-about which one exists:
+**That is one silence of several, and treating it as the only one was the
+defect.** A turn also goes quiet while the model composes a tool call after
+having spoken, while a tool without progress events runs, and — longest of all —
+between a tool returning and the model resuming. Through every one of those the
+screen showed nothing at all, which is what "it looks like it crashed" meant when
+it was reported.
 
-- `AgentStepStrip` shows whenever there are steps at all.
-- `ThinkingIndicator` shows whenever **nothing is actively running** and the
-  assistant has produced nothing drawable — which is true before the first step,
-  and true again between a tool returning and the model resuming.
+Two components cover a turn, and the division is by **specificity**:
 
-So a running step displaces the indicator, and a strip of finished ticks does
-not. That second case is not hypothetical: `done` and `failed` are terminal, and
-after a tool returns its result goes back to the model for another silent wait.
-A strip of static ticks through that wait reads as a hang — which is exactly how
-it was first reported.
+- `AgentStepStrip` shows whenever there are steps at all. It reports what the
+  agent *did*.
+- `ActivityIndicator` names what it is doing *now*, whenever nothing more
+  specific is speaking.
 
-The progression is deliberately vague-to-specific: "Thinking…" gives way to
-"Locating Niš…", and back to "Thinking…" while the model digests the answer.
+They stack; they do not exclude each other. A **running** step suppresses the
+indicator, because "Locating Niš…" is the better sentence and the vague word
+would talk over it. A strip of **finished** ticks suppresses nothing — `done` and
+`failed` are terminal, so a static tick says nothing about the model working
+behind it.
 
-The condition for the indicator asks whether the **assistant** has produced
-anything drawable, not whether the last message has content — immediately after
-sending, the last message is the *user's*, which does have content, so the
-simpler test hides the indicator exactly when it is needed.
+#### The word comes from the transcript, not from a clock
+
+`activityPhase` (`features/chat/lib/activityPhase.ts`) reads the last message and
+returns one of three phases, or `null` when something is already arriving:
+
+| Phase | Read from | Word |
+|---|---|---|
+| `thinking` | no tool part in the turn yet — or none that is this turn's business | Thinking… |
+| `gathering` | a tool call is awaiting its result | Gathering data… |
+| `analysing` | every call has returned and the model is working with them | Analysing the results… |
+
+A rotation on a timer was the alternative and is **rejected**: a word that
+advances on the clock eventually claims something that is not happening —
+"Planning…" while the turn is in fact blocked on a currency lookup. Every word
+here is a statement about a state the message is demonstrably in, and the
+vaguest of them is also the fallback, so an unrecognised shape degrades into the
+claim that cannot be wrong.
+
+Two readings inside that function are worth keeping:
+
+- **An empty streaming text part is not arrival.** `text-start` creates the part
+  before the first delta and `MessagePart` draws nothing for it, so treating the
+  part's existence as content would blank the indicator over a blank column.
+- **A gated call is skipped entirely.** While it waits, the turn has ended and it
+  is the *user* being waited on; while it runs, `ApprovalCard` carries the busy
+  state on the button that started it. Either way a second, vaguer line under it
+  is noise (§14.2.3).
+
+#### The component owns one wait, and is mounted for exactly that long
+
+`ActivityIndicator` holds two timers and **no reset branch**: the caller mounts
+it when a silence begins and unmounts it when anything arrives, so a new wait is
+a new instance. The alternative — one long-lived instance driven by a `waiting`
+prop — needs a synchronous `setState` in an effect on the falling edge, which
+`react-hooks/set-state-in-effect` rejects and which would re-render on every
+chunk. A phase *change* does not remount, so the clock spans the whole silence
+rather than restarting three times inside it.
+
+- **250 ms before it appears.** Not taste: without it the indicator flashes for a
+  frame at the end of **every** turn, because `text-end` marks the last text part
+  `done` while `finish` arrives in a later task — one render in which the turn is
+  still streaming with nothing arriving. It also swallows every sub-frame gap
+  between chunks. Anything under ~400 ms still reads as immediate.
+- **10 s to "Still …".** Ten seconds of an unchanging word is where a working
+  screen starts to look like a stuck one. This is the only thing here that is
+  about the clock, and all it claims is that the same thing is still happening.
 
 `shimmer`, never a spinner and never a custom keyframe. It is the registry's own
 utility, it is what `ReasoningBlock` and `AgentStepStrip` already use for
 in-progress text, and it is a **text** effect (`background-clip: text`) — a word
-that breathes rather than a widget that spins.
+that breathes rather than a widget that spins, and one that would not compete
+with the spinner in a running strip row above it. It also switches itself off
+under `prefers-reduced-motion`, which `tw-animate-css` does **not** do — so the
+crossfade on a phase change is written `motion-safe:animate-in
+motion-safe:fade-in-0` and the shimmer needs no guard.
 
-The scripted fixtures reproduce the gap (`CLASSIFIER_GAP_MS`) rather than
-streaming instantly, or the indicator would be untestable without spending model
-quota — the same reasoning that keeps the fixtures' payload shapes copied from
-the live wire.
+The scripted fixtures reproduce the waits rather than streaming instantly, or
+none of this would be testable without spending model quota: `CLASSIFIER_GAP_MS`
+for the first gap, and `?stream=multi-step` for the mid-turn ones — a turn of
+three model calls whose tool (`list_past_trips`) deliberately emits no progress
+events, and whose last gap exceeds ten seconds so the "Still …" wording can be
+seen at all.
 
 ### 14.2.2 A gated tool call *does* have a state of its own — but only live
 
@@ -1539,7 +1623,7 @@ So `ChatPage` fetches history and mounts `<ChatSession key={threadId ?? "new"}>`
 React's `key` does the resetting and `useChat` is given no `id` at all. When the
 first turn finishes, `ChatSession` **primes the history cache from the messages
 it already has** and only then navigates — without that, the key change would
-show a loading skeleton over a conversation that is finished and on screen.
+show the history spinner over a conversation that is finished and on screen.
 
 ### 14.7 A turn with no `X-Thread-Id` creates nothing
 
@@ -1560,3 +1644,81 @@ The same rule set rejects reading a ref during render, which is why the active
 thread id is state rather than a ref: `useChat` resolves its `transport` through
 a ref on every call, so a transport rebuilt on re-render is picked up on the next
 request and nothing needs to be mutable across renders.
+
+### 14.9 The model's caveat is one line, under the composer
+
+An agentic travel planner states plainly that it can be wrong, and this is where:
+a single muted line beneath the composer, in `ChatSession`. Three decisions in it
+are deliberate.
+
+**It is not an `Alert`.** A callout is the registry's component for something
+that has just happened; a standing caveat that is identical on every screen and
+in every state must not wear that costume, or it trains the user to ignore the
+one alert that matters. `text-xs text-muted-foreground` is the softest legible
+step in this scale, which is the whole brief — present, not shouting.
+
+**It names what to check.** "AI can make mistakes" is a caveat nobody can act
+on. Prices, opening hours and entry rules are the three things *this* agent will
+get confidently wrong: they change faster than a model's knowledge and **no tool
+in this project verifies any of them** — the live data it does have is weather,
+exchange rates and geography. So the sentence is specific because the system's
+limits are specific.
+
+**It lives under the composer rather than in it.** `Composer` is a control and
+knows nothing about product copy; the caveat is a statement about the answers
+above it. The position also means it appears in every state the screen has,
+including the empty one before the first message — which is when a first-time
+user is deciding how much to trust what follows.
+
+It is **not** an `aria-live` region and carries no `role`: static prose, met once
+in document order. The same caveat is *not* repeated on a saved trip, which is a
+gap worth naming rather than a decision — an itinerary is the agent's output
+read days later, out of the conversation that produced it.
+
+### 14.10 A message action goes in `MessageFooter`, revealed on hover
+
+Copying a message is the first one, on both roles, and the registry has the slot
+for it: `MessageFooter` inside `MessageContent`. Using it rather than a hand-built
+row buys the alignment — the footer carries
+`group-data-[align=end]/message:justify-end`, so identical markup puts the button
+under the left edge of an answer and under the right edge of the user's bubble.
+Note that it belongs **inside** `MessageContent`: `Message` itself is a *row*
+(avatar | content) and only `MessageContent` is the column.
+
+The reveal follows the registry's own sidebar pattern (`ui/sidebar.tsx:570`),
+because an action icon under all forty messages of a conversation is noise. Three
+details make it safe rather than clever:
+
+- **`opacity`, never `hidden`** — the row keeps its height in both states, so
+  nothing shifts when the pointer arrives.
+- **`group-focus-within` beside `group-hover`** — without it the button takes a
+  tab stop while invisible, which is worse than not having it.
+- **`max-md:opacity-100`** — Tailwind gates `hover:` and `group-hover:` behind
+  `@media (hover: hover)`, so on a touch screen the reveal never fires at all.
+  Below `md` the button is simply always there. Written as three variants that
+  all set `100` over a base of `0`, which is order-independent; the `md:opacity-0`
+  spelling depends on how Tailwind sorts two conflicting variants.
+
+Two rules about the action itself:
+
+**What is copied is decided in `lib/messageText.ts`, and it is the text parts
+only.** Not reasoning, not tool arguments or results — those are evidence, kept
+*inspectable* on screen and not what anyone wants pasted into a note. It is the
+**markdown source**, because the plan is headings, tables and lists and every
+plausible destination renders or shows markdown; reading `innerText` off the DOM
+would flatten the table that carries the itinerary. Parts are joined on a blank
+line, since a multi-step turn produces one text part per step.
+
+**The confirmation is the button, not a toast.** `IconButton`'s single `label`
+becomes the tooltip *and* the accessible name (§13.6), so flipping it to "Copied"
+flips both and they cannot drift. A toast per copy announces something the user
+did on purpose and stacks in a long conversation; a **failure** does get one,
+because then nothing happened and the button cannot say so. The reachable failure
+is a page served over plain HTTP from anything but `localhost`, where
+`navigator.clipboard` is absent and the property access itself throws — which is
+why the `try` wraps the access, not just the `await`.
+
+The footer is withheld while the last message is still streaming, and withheld
+entirely for a message with no text (a turn that only asked for an approval). An
+action whose result depends on when you reached it is worse than one that arrives
+a moment later.

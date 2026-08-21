@@ -251,8 +251,8 @@ export function ChatSession({
         // invisible. The URL change flips `ChatPage`'s `key`, so this
         // component is replaced by a fresh one seeded from the history query
         // — and without this the query would go to the network for messages
-        // that are already on screen, showing a skeleton over a finished
-        // conversation.
+        // that are already on screen, putting the history spinner over a
+        // finished conversation.
         queryClient.setQueryData(
           apiRoutes.agent.threadMessages(activeThreadId, {
             page: 0,
@@ -268,7 +268,7 @@ export function ChatSession({
         )
 
         // The suspension state has to be primed too, or the remount blocks on
-        // a cold `pending-approval` query and shows the skeleton this priming
+        // a cold `pending-approval` query and shows the spinner this priming
         // exists to prevent. `null` is right even when the turn *did* end in
         // an approval request: the messages primed above already carry it as
         // `approval-requested`, and `withPendingApproval` leaves those alone.
@@ -478,6 +478,32 @@ export function ChatSession({
           streaming={streaming}
           cooldownSeconds={cooldownSeconds}
         />
+
+        {/*
+          Under the composer, because that is the last thing read before sending
+          and the last thing seen after an answer — and because it is the one
+          place on the screen that is present in every state, including the empty
+          one.
+
+          Quiet on purpose: `text-xs text-muted-foreground` is the softest
+          legible step in this scale, and an `Alert` — the registry's component
+          for a callout — would be exactly wrong here. A standing caveat that
+          never changes must not look like a warning about something that just
+          happened.
+
+          The copy names what to check rather than saying "AI can make
+          mistakes": a caveat that cannot be acted on is decoration. Prices,
+          opening hours and entry rules are the three things this agent will
+          confidently get wrong, since they change faster than any model's
+          knowledge and no tool here verifies them.
+
+          Not an `aria-live` region and not `role="note"` — it is static prose
+          and a screen reader should meet it in document order, once.
+        */}
+        <p className="pt-2 text-center text-xs text-muted-foreground">
+          Itinera can make mistakes. Confirm prices, opening hours and entry
+          rules before you travel.
+        </p>
       </div>
     </div>
   )

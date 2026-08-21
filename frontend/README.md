@@ -78,7 +78,13 @@ So `?stream=<scenario>` on `/chat` replaces the transport with a scripted stream
 
 ```
 http://localhost:5173/chat?stream=approval
+http://localhost:5173/chat?stream=multi-step
 ```
+
+The second one is the slow one on purpose: a turn of three model calls with its
+mid-turn pauses left in, which is the only way to watch the activity indicator
+walk `Thinking… → Gathering data… → Analysing the results… → Still analysing…`
+without waiting for a bad day upstream.
 
 Scenarios are listed in
 [`src/features/chat/transport/scriptedTransport.ts`](src/features/chat/transport/scriptedTransport.ts),
@@ -88,8 +94,12 @@ guarded by `import.meta.env.DEV`, and verified absent from the production bundle
 ## Testing
 
 `npm run test` runs a deliberately partial suite: the application boots, the
-token holder, the query-key law, the D8 form layer, and two static scans that
-enforce the `import.meta.env` and path-literal boundaries. Comprehensive
+token holder, the query-key law, the D8 form layer, the chat's activity-phase
+derivation, and two static scans that enforce the `import.meta.env` and
+path-literal boundaries. Expect the **first** run to be far slower than the
+warm ~4 s — building the jsdom environment dominates it, and the spec that loses
+that race is `app.test.tsx`'s boot gate. Re-run once before investigating a
+failure. Comprehensive
 frontend testing is **recorded as deferred**, not overlooked — the thesis
 contribution is the agentic architecture, which the backend's 687 specs carry.
 

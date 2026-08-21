@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import { ChatSession } from "@/features/chat/components/ChatSession"
 import { useThreadHistory } from "@/features/chat/hooks/useThreadHistory"
 import { DeleteThreadDialog } from "@/features/threads/components/DeleteThreadDialog"
@@ -99,10 +100,20 @@ export default function ChatPage() {
       />
 
       {waitingForHistory ? (
-        <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-6">
-          <Skeleton className="h-16 w-2/3 self-end" />
-          <Skeleton className="h-32 w-full" />
-          <Skeleton className="h-20 w-5/6" />
+        /*
+         * A spinner, not a skeleton, and this is the rule rather than a
+         * preference (conventions §13.1): a skeleton is for a result whose
+         * *shape* is known, and a transcript's is not. Three blocks standing in
+         * for a conversation of unknown length claimed a layout that was almost
+         * never the one that arrived — one exchange landed under three grey
+         * slabs, forty landed under the same three — so the placeholder itself
+         * produced the jump it exists to prevent.
+         *
+         * The title beside it keeps its skeleton: one line of text at a known
+         * size is exactly the case a skeleton is for.
+         */
+        <div className="flex flex-1 items-center justify-center">
+          <Spinner className="size-6 text-muted-foreground" />
         </div>
       ) : (
         <ChatSession

@@ -2101,7 +2101,11 @@ Facts stage 3 settled:
     The first draft made them mutually exclusive and that was wrong — `done` and
     `failed` are terminal, so after a tool returned, its result went back to the
     model for another silent wait under a row of static ticks, which reads as a
-    hang. Reported that way by the repository owner. Both use `shimmer`, the
+    hang. Reported that way by the repository owner. ~~Fixed by dropping the
+    mutual exclusion.~~ **Corrected on 2026-08-21** (§4.8.104): dropping it was
+    necessary and not sufficient — `awaitingReply` was false as soon as a tool
+    part existed, so this exact wait stayed unmarked and the component is now
+    `ActivityIndicator` over a different question. Both use `shimmer`, the
     registry's own **text** effect, rather than a spinner or a hand-written
     keyframe. The scripted fixtures reproduce the gap (`CLASSIFIER_GAP_MS`)
     instead of streaming instantly, or the indicator could not be exercised
@@ -2571,6 +2575,104 @@ than by a plan:
      `06-frontend-conventions.md` §14.2.5, developable without quota through
      `?stream=cut-short` — deliberately a different scenario from
      `?stream=truncate`, which is the *transport* dying with no `finish` at all.
+104. **"Has the assistant produced anything yet" marked one silence of four, and
+     the other three showed nothing at all** (fixed 2026-08-21;
+     `ThinkingIndicator` is now `ActivityIndicator`, over the new pure
+     `features/chat/lib/activityPhase.ts`). Stage 3's condition was
+     `streaming && awaitingReply && !stepRunning`, and `awaitingReply` went false
+     the moment the message held **anything** drawable — a sentence, or merely a
+     tool card. So after the first token nothing was ever marked again: not the
+     model composing a tool call after speaking, not a tool without progress
+     events running, and not the gap between a tool returning and the model
+     resuming, which is the longest of them. **§4.8.49b believed it had fixed
+     that last one and had not**: adding `!stepRunning` was necessary and was
+     defeated by `awaitingReply`, because a tool part *is* drawable — so the two
+     conditions could never both hold once a tool existed. Reported as "izgleda
+     kao da je sve puklo". The question asked is now "is anything arriving right
+     now" rather than "has anything been produced", which is a different question
+     with the same shape and is why the old one looked correct.
+105. **The word is derived from the transcript, and a rotating vocabulary was
+     rejected for a reason worth keeping.** Three phases — `thinking` /
+     `gathering` / `analysing`, from whether a tool part exists and whether it is
+     awaiting its result — so every label states something the message is
+     demonstrably in. A timer-driven rotation ("Thinking… → Planning… →
+     Composing…") was the alternative and would eventually claim an activity that
+     is not happening, which in a thesis demo is the one failure mode worse than
+     silence. The vaguest label is also the fallback, so an unrecognised shape
+     degrades into the claim that cannot be wrong. Three smaller findings behind
+     it: a **gated** call is skipped entirely, because `ApprovalCard` already
+     carries its own state and a second vaguer line under it is noise; an
+     **empty** streaming text part is not arrival, since `text-start` precedes the
+     first delta and draws nothing; and the component is **mounted for exactly one
+     wait**, which is what lets both its timers live in one empty-dependency
+     effect with no reset branch — the long-lived alternative needs a synchronous
+     `setState` in an effect, which `react-hooks/set-state-in-effect` rejects. A
+     phase change does not remount, so the clock spans the whole silence.
+     **250 ms before it appears is not taste**: without it the indicator flashes
+     for one frame at the end of every turn, because `text-end` marks the text
+     `done` while `finish` arrives in a later task.
+106. **Verified in the browser by sampling the page, because the windows are too
+     short to catch across tool round trips.** An 80 ms sampler on
+     `[role="status"]`, read back in one call — a screenshot or a
+     `wait_for(text)` cannot catch a two-second phase when each tool round trip
+     costs seconds. On `?stream=multi-step`: `Thinking…` → (silent while text
+     streams) → `Thinking…` → `Gathering data…` → `Analysing the results…` →
+     `Still analysing…` at **16 966 ms**, against a mount at ~6 965 ms and a
+     10 000 ms threshold — one continuous wait, to the millisecond.
+     **Then one real turn against the live backend** (a weather + currency
+     question, 1/20 of the daily quota), because the fixture is this project's
+     own construction and could agree with itself while disagreeing with the
+     wire: `Thinking…` at 6.9 s → the strip's own labels taking over at 10.2 s
+     (`Locating Niš` → `Fetching the forecast` → `Converting EUR to RSD`) →
+     **`Analysing the results…` at 10.9 s beside a strip of finished rows** →
+     suppressed again at 12.9 s when the forecast was *retried* → `Analysing`
+     again → gone at 15.4 s when the text arrived. Both silences it covered
+     there, 10.9→12.9 s and 13.2→15.4 s, were previously blank screen. The
+     history-loading change was measured the same way: the spinner is 24 px at
+     centre (951, 447) of the pane for ~190 ms, with exactly **one** skeleton left
+     on screen, which is the page title. `activityPhase`'s eleven specs were
+     proven to fail first (§12.3) — restoring the old rule reddens **six by
+     name**. The suite is now **7 files / 40 specs**; two of those eleven exist
+     because the first draft of the test used a shape the SDK's union forbids
+     (`input-available` carries `approval?: never`, `ai/dist/index.d.ts:1743`),
+     so a gated call in flight is `approval-requested` — caught by `tsc`, not by
+     the run, since Vitest does not typecheck. Two things this run also settled,
+     neither of them sought: the frontend suite has a **cold-start race** of its own (jsdom setup
+     was 38 s of a 52 s first run, and the spec it fails is always
+     `app.test.tsx`'s boot gate, the only one with its own 10 s budget — re-run
+     once, exactly as §4.3 says for the backend); and `LoginPage` logs two Base UI
+     `nativeButton` warnings on every visit, which is **pre-existing** and
+     untouched here.
+107. **Two smaller chat surfaces landed the same day, and each has one decision
+     in it worth keeping** (2026-08-21, conventions §14.9 and §14.10).
+     The **model caveat** is one muted line under the composer — deliberately
+     *not* an `Alert`, because a standing caveat identical in every state must not
+     wear the costume of something that has just happened, or it trains the user
+     past the one alert that matters. Its copy names what to check (prices,
+     opening hours, entry rules) rather than saying "AI can make mistakes",
+     because those three are precisely what this agent has **no tool to verify**
+     — the live data it holds is weather, exchange rates and geography. It is not
+     repeated on a saved trip, which is a named gap rather than a decision.
+     **Copying a message** goes in the registry's `MessageFooter`, which must sit
+     *inside* `MessageContent` — `Message` itself is a row (avatar | content) —
+     and which supplies the left/right alignment per role for free. Three things
+     came out of building it: the copied text is the **markdown source** of the
+     text parts only, since reading `innerText` would flatten the table that
+     carries the itinerary and tool JSON is evidence rather than an answer; the
+     hover reveal needs **`max-md:opacity-100`**, because Tailwind gates
+     `group-hover:` behind `@media (hover: hover)` and on a touch screen it would
+     otherwise never appear; and the confirmation is the button flipping to a tick
+     through `IconButton`'s one `label`, with a toast reserved for the *failure*
+     — `navigator.clipboard` is absent over plain HTTP off `localhost`, and the
+     property access throws rather than rejecting.
+     **One measurement here was wrong twice before it was right**, which is the
+     transferable part: `getComputedStyle(...).opacity` read straight after
+     `hover()` returned `0`, then `0.032` — the 150 ms `transition-opacity` caught
+     mid-flight, not a broken selector. A CSS transition makes "measure
+     immediately after the event" a race, and the honest probe is the hover
+     *chain* (`document.querySelectorAll(":hover")`), which showed the group
+     resolving correctly all along. Playwright's `isVisible()` is no help either:
+     it ignores opacity entirely.
 
 ### 4.9 What phase 5 inherits
 
@@ -2605,8 +2707,9 @@ right.
    deliberately not phase 4's.
 5. **Develop the chat without spending model quota.** `?stream=<scenario>` on
    `/chat` swaps in a scripted transport with fixtures copied from live wire
-   output — ten scenarios including a 429 countdown, a provider outage and a
-   mid-stream truncation, none of which can be produced against a healthy
+   output — twelve scenarios including a 429 countdown, a provider outage, a
+   mid-stream truncation and a turn whose mid-turn pauses are left in
+   (`multi-step`, §4.8.104), none of which can be produced against a healthy
    backend on demand. It is dev-only and verified absent from the production
    bundle. The chat tier is **5 requests/min, 20/day**.
 6. **Deployment has exactly one open constraint, and it is already solved on the
@@ -2833,18 +2936,22 @@ npm run format                    # prettier --write
 npm run format:check              # prettier --check — the same glob as `format`,
                                   # so anything it reports, `format` fixes. The
                                   # pre-commit hook runs this over staged files
-npm run test                      # the Vitest smoke suite — 6 files / 28 specs,
-                                  # ~4 s. Needs NOTHING running: the one HTTP
-                                  # seam is an axios adapter in src/test/, so no
-                                  # spec reaches the network or the backend.
-                                  # Deliberately shallow — docs/06 §12 lists what
-                                  # it does not cover, and there is still no
-                                  # browser automation in this project
+npm run test                      # the Vitest smoke suite — 7 files / 40 specs,
+                                  # ~4 s warm. Needs NOTHING running: the one
+                                  # HTTP seam is an axios adapter in src/test/,
+                                  # so no spec reaches the network or the
+                                  # backend. Deliberately shallow — docs/06 §12
+                                  # lists what it does not cover, and there is
+                                  # still no browser automation in this project.
+                                  # A COLD run is ~15x slower (jsdom setup) and
+                                  # times out app.test.tsx's boot gate; re-run
+                                  # once before investigating — docs/06 §12
 npm run test:watch                # the same, in watch mode
 
 # develop the chat without spending model quota (5 req/min, 20/day):
 #   http://localhost:5173/chat?stream=approval
-# Ten scenarios in src/features/chat/transport/scriptedTransport.ts, fixtures
+#   http://localhost:5173/chat?stream=multi-step   # the mid-turn silences
+# Twelve scenarios in src/features/chat/transport/scriptedTransport.ts, fixtures
 # copied from live wire output. Dev-only, verified absent from the build.
 
 # shadcn components are added by the CLI, which owns src/components/ui/.

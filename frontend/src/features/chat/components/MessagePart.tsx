@@ -1,9 +1,4 @@
-import {
-  isDataUIPart,
-  isReasoningUIPart,
-  isTextUIPart,
-  isToolOrDynamicToolUIPart,
-} from "ai"
+import { isDataUIPart, isReasoningUIPart, isTextUIPart, isToolUIPart } from "ai"
 
 import type { ItineraUIPart } from "@/features/chat/api/schemas"
 import { ApprovalCard } from "@/features/chat/components/ApprovalCard"
@@ -83,7 +78,11 @@ export function MessagePart({
     )
   }
 
-  if (isToolOrDynamicToolUIPart(part)) {
+  // `isToolUIPart` covers static *and* dynamic tool parts;
+  // `isToolOrDynamicToolUIPart`, which this used to call, is a deprecated alias
+  // of it (`ai/dist/index.d.ts:1946-1948`) — the same function under an older
+  // name, so the swap is a rename.
+  if (isToolUIPart(part)) {
     const toolName = "toolName" in part ? part.toolName : part.type.slice(5)
 
     // An `approval` field is the whole discriminator, and it is present in

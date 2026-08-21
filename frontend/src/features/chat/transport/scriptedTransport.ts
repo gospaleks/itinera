@@ -48,6 +48,7 @@ type Beat = { chunk: Chunk } | { pause: number } | { fail: ApiError }
 export const SCENARIOS = [
   "plain",
   "tooling",
+  "multi-step",
   "refusal",
   "untrusted",
   "approval",
@@ -66,11 +67,27 @@ export type Scenario = (typeof SCENARIOS)[number]
  *
  * Not padding: the scope classifier is a **second** model call that runs ahead
  * of the chat model on every turn (CLAUDE.md §4.5.52), so the wait is real and
- * the `ThinkingIndicator` exists to cover it. A fixture that streamed instantly
+ * the `ActivityIndicator` exists to cover it. A fixture that streamed instantly
  * would make that indicator untestable — which is the same failure as a fixture
  * that invents a payload shape.
  */
 const CLASSIFIER_GAP_MS = 900
+
+/**
+ * A silence in the middle of a turn, long enough to be seen.
+ *
+ * The `multi-step` fixture is built around these two, and they are the whole
+ * reason it exists: a healthy backend cannot be asked to pause on demand, so
+ * without a fixture the mid-turn phases are only ever seen by accident on a
+ * slow live turn.
+ *
+ * `STALL_MS` deliberately exceeds `ActivityIndicator`'s `STILL_AFTER_MS` of ten
+ * seconds, which is the only way to see the "Still …" wording without waiting
+ * for a genuinely bad day upstream. It makes the scenario slow — that is what it
+ * is for.
+ */
+const STEP_GAP_MS = 2200
+const STALL_MS = 11_500
 
 /** Split into deltas so the UI is exercised the way a real stream exercises it. */
 function streamText(id: string, text: string): Beat[] {
@@ -354,6 +371,68 @@ function scenarioBeats(scenario: Scenario): Beat[] {
         ...streamText(
           "t1",
           "It stays clear and hot — 19 °C to 33 °C. Plan the fortress for the morning."
+        ),
+        { chunk: { type: "finish-step" } },
+        { chunk: { type: "finish", finishReason: "stop" } },
+      ]
+
+    case "multi-step":
+      /**
+       * A turn made of three model calls, with the silences left in.
+       *
+       * Every other fixture streams one step and is therefore silent about the
+       * thing that actually breaks: a turn does not stop needing feedback once
+       * the first token has arrived. This one walks all three phases in order —
+       *
+       * 1. `thinking` — the classifier gap, before anything exists;
+       * 2. `thinking` again — text has arrived and the model is now composing a
+       *    tool call, which produces no chunks at all;
+       * 3. `gathering` — `list_past_trips` is in flight. Chosen deliberately: it
+       *    is one of the tools that emits **no** `data-agent-step`, so the strip
+       *    stays empty and the generic word is the only feedback there is;
+       * 4. `analysing` — the result is back and the model is working with it,
+       *    and this gap is stretched past ten seconds so the "Still …" wording
+       *    can be seen.
+       *
+       * Before the phase model existed, everything from (2) onwards showed
+       * nothing whatsoever, which is what "it looks like it crashed" meant.
+       */
+      return [
+        { pause: CLASSIFIER_GAP_MS },
+        { chunk: { type: "start" } },
+        { chunk: { type: "start-step" } },
+        ...streamText("t1", "Let me look at what you have saved already."),
+        { chunk: { type: "finish-step" } },
+        { pause: STEP_GAP_MS },
+        { chunk: { type: "start-step" } },
+        {
+          chunk: {
+            type: "tool-input-available",
+            toolCallId: "call-9",
+            toolName: "list_past_trips",
+            input: {},
+          },
+        },
+        { pause: STEP_GAP_MS },
+        {
+          chunk: {
+            type: "tool-output-available",
+            toolCallId: "call-9",
+            output: {
+              ok: true,
+              trips: [
+                { title: "Three days in Ohrid", status: "completed" },
+                { title: "Vienna, long weekend", status: "planned" },
+              ],
+            },
+          },
+        },
+        { chunk: { type: "finish-step" } },
+        { pause: STALL_MS },
+        { chunk: { type: "start-step" } },
+        ...streamText(
+          "t2",
+          "You have been to Ohrid and you have Vienna planned. Shall I build on either of those?"
         ),
         { chunk: { type: "finish-step" } },
         { chunk: { type: "finish", finishReason: "stop" } },
