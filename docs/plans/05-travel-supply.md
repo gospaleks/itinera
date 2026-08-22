@@ -1,0 +1,372 @@
+# Plan 05 — Travel supply, option selection and simulated booking
+
+**Document path:** `docs/plans/05-travel-supply.md`
+**Project:** Itinera (bachelor's thesis practical component, Faculty of Electronic Engineering, University of Niš — "Agentski AI sistem zasnovan na velikim jezičkim modelima i Model Context Protocol-u za inteligentno planiranje putovanja", supervisor prof. dr Dragan Stojanović)
+**Status:** Planned (not started)
+**Author:** Lead engineer
+**Last updated:** 22 August 2026
+
+---
+
+## 1. Purpose
+
+Phase 5 closes the last step of the core user journey that nothing in the system yet demonstrates: `docs/00-project-overview.md` §3.1 item 6, *"where the agent is not confident, it presents options instead of choosing — the user picks."* It does so by adding a second custom MCP server, `travel-supply`, over a **simulated** catalogue of stays and activities, and by using Mastra's tool **suspend/resume** so that a search pauses the run with three or four options, the interface renders them, the user chooses, and the run continues with the choice. The chosen option is then booked through the approval gate phase 3 built.
+
+After this phase the system shows the three levels of bounded autonomy side by side in one conversation — step visibility (phase 2), option selection (this phase) and action approval (phase 3) — and the thesis can state that the *definition-bound-to-a-source* pattern of ADR-0003 is a reusable design rather than a one-off, because a second server is built on it.
+
+Two constraints from the repository owner shape every stage and are recorded here so a session does not optimise against them:
+
+1. **This is simulation, and it need not be perfect.** When an API fact does not hold at install, the stage records a departure and either finds an alternative or narrows scope. Every stage names its *cut-first* item — the thing that goes if the part-time budget runs out — so the cut is a decision made now, not a scramble made later.
+2. **The supply must be easy to switch off and easy to replace.** If the project continues after the defence, the simulated catalogue is the part most likely to be swapped for a real provider (the owner named a Booking.com MCP server as a candidate, which as far as is known is neither free nor publicly available — **[verify later, not in this phase]**). So the supply enters the system through one interface and one environment switch, and no tool, route, schema or screen may reach the simulation directly.
+
+The register matches plans 02–04: precise, evidence-first, honest about what is *described* versus *implemented*. Section 5 lists which API facts were verified against current documentation and which can only be confirmed against the installed packages; stage 0 exists to discharge the latter before any feature code is written.
+
+## 2. Status & prerequisites
+
+**Phases 1–4 are COMPLETE** (`CLAUDE.md` §4). Facts this plan builds on, none of them re-derivable from a single file:
+
+- **Identity.** `createAgentRequestContext(user)` is the only writer of `MASTRA_RESOURCE_ID_KEY`; tools read it and never take a `userId` (hard rule 4). `resumeStream` honours `requestContext` and passing it is mandatory (§4.6.36).
+- **Approval.** `update_preferences` and `save_trip` carry `requireApproval: true`. The client never sends a `runId`: `POST /agent/chat/approval` finds the run through `listSuspendedRuns({ threadId, resourceId })` (§4.6.35). `GET /agent/threads/{id}/pending-approval` serves `args` from the snapshot. One `tool-call-approval` chunk becomes two v6 parts (§4.6.38). A declined call emits no chunk (§4.8.56). Input processors do not run on a resume (§4.6.37).
+- **Concurrency.** Any tool with `requireApproval` *or a suspend schema* forces `toolCallConcurrency` to 1 for every turn (§4.6.41). The travel agent already pays this, so **nothing in this phase adds a concurrency cost**.
+- **Streaming.** `prepareAgentStream` / `sendAgentStream` in `src/agent/stream-response.ts` are the two functions every streaming route must go through (§4.6.40). A tool never throws (§4.5.39); an MCP tool is wrapped by `wrapMcpTools` to keep that true (§4.6.9).
+- **Tool results.** `ToolResultShieldProcessor` marks the result of any tool not in the allowlist of this project's own tool ids (ADR-0005). New first-party tools must be added to that allowlist or their results are marked as third-party content.
+- **Custom server pattern (ADR-0003).** Tool definitions are parameterised by a source; the agent binds them to real data in-process, the stdio entry point binds them to a demo source and has **no import path** to `UsersService`, Drizzle or `pg` — enforced by `stdio-entrypoint.spec.ts`, which rejects `*.service.ts` / `*.repository.ts` / `*.module.ts` / `*.controller.ts` under `modules/` (§4.6.60). `new MCPServer({ id })` throws in CommonJS; omit `id` and call `setId()` (§4.6.23). stdout is the protocol (§4.6.24). A resource is readable only if `listResources` enumerates it (§4.6.56).
+- **MCP path ignores `requireApproval`** (§4.6.21). By construction the same is true of anything that pauses a run — see decision 4.4.
+- **Schemas reachable by a tool are wire formats for a provider's function-calling API** (§4.6.69): no `z.literal`, no non-string enums; `tool-schema-portability.spec.ts` guards the class.
+- **Frontend.** `06-frontend-conventions.md` is the authority. The approval card is driven by the *tool part* (`part.approval !== undefined`), rehydrated after reload by patching the transcript from the snapshot (`withPendingApproval`, §4.8.54–55). Answers travel in `sendMessage`'s per-request `body` (§4.8.58). `?stream=<scenario>` fixtures are copied from live wire output and are the no-quota development path. Transient data parts never reach `message.parts` (§4.8.42).
+- **Quota.** The chat tier is 5 requests/min, 20/day. Every live verification in this plan states its cost in turns.
+- **Suite.** Backend 702 specs (503 unit + 199 e2e), `openapi.json` 23 paths / 30 operations; frontend 7 files / 40 specs. A session that finds different numbers is looking at its own work.
+
+**Locked versions (do not change):** as in plan 03 §2 — `@mastra/core@1.57.0`, `@mastra/mcp@1.15.0` (exact, hard rule 5), `@modelcontextprotocol/sdk@1.30.0`, `@mastra/ai-sdk@1.7.2`, `ai@6.0.244` backend / `ai@6.0.256` + `@ai-sdk/react@3.0.259` frontend. MCP spec revision 2025-11-25.
+
+**New dependencies:** **none planned** on either side. The PRNG is ~10 lines (decision 4.6). Hold expiry is lazy (decision 4.7), so `@nestjs/schedule` is not added. Any stage that finds it needs a package proposes it under hard rule 1 first.
+
+## 3. Scope
+
+### 3.1 Deliverables (numbered)
+
+1. **`SupplySource` seam + `SUPPLY_PROVIDER` switch** — one interface over search/availability/hold/book, one environment variable (`off | simulated`), tools registered only when the provider is on, and the prompt telling the truth either way.
+2. **Seeded deterministic catalogue** — stays and activities over a curated real skeleton (destinations, neighbourhoods, coordinates), synthetic content with season / weekend / lead-time / length-of-stay price dynamics and deliberate failure cases (sold out, over budget, minimum stay).
+3. **`travel-supply` MCP server** — a second Mastra `MCPServer` exposing tools (`search_stays`, `search_activities`, `check_availability`, `hold_option`, `create_booking`), resources (`supply://destinations`, `supply://bookings/{id}`) and one prompt (`choose_stay`), over stdio against a demo source, Inspector-proven.
+4. **Option selection via tool suspend/resume** — `search_stays` (and `search_activities`) suspend the agent run with 3–4 options; `POST /agent/chat/resume` continues it with the user's choice; `GET /agent/threads/{id}/pending-selection` serves the options for a reloaded page.
+5. **Simulated booking** — `bookings` table, approval-gated `create_booking` linked to a trip, `hold_option` with lazy TTL expiry, `GET/DELETE /bookings` REST.
+6. **Frontend** — option cards from the suspend part, a resume path through the same `useChat`, rehydration after reload, a bookings page, the booking shown on the trip detail, scripted fixtures for all of it.
+7. **Documents** — ADR-0006 (two levels of human control: selection and approval), `05-security-model.md` updated for the new write surface, `04-api-contract.md`, `01-architecture.md`, `02-tech-stack.md`, `CLAUDE.md` §4.10/§4.11, a `docs/eval/` note if anything is measured.
+
+### 3.2 Explicitly deferred (out of Phase 5 — see §9)
+
+- Flights (the whole `search_flights` / IATA / airline skeleton). Stays and activities only, by decision with the owner.
+- A real supply provider (Booking.com or any other). The seam exists so one can be added; none is.
+- Live **MCP elicitation** in chat. Option selection here is a framework-level suspend; elicitation stays Inspector-proven (plan 03 decision 4.5).
+- Streamable HTTP *serving* of either custom server (plan 03 stage 7 closure stands).
+- Browser automation. The option cards and the resume path are verified the way the approval card was — a throwaway harness against the live backend plus a manual browser pass.
+- Payments of any kind, even simulated card forms. A booking is a row with a status.
+
+## 4. Decisions settled by this plan
+
+### 4.1 The supply is a source behind a switch, and the simulation is one binding (→ reversibility)
+
+`src/mcp/travel-supply/supply-source.ts` defines `SupplySource` — `searchStays`, `searchActivities`, `checkAvailability`, `hold`, `book`, `listDestinations` — and **nothing outside `src/mcp/travel-supply/` may import the simulation**. Two bindings exist: `createSimulatedSupplySource(seed, clock)` for the agent *and* the stdio entry point (there is no per-user data in a catalogue, so unlike `travel-profile` both paths may share the binding — the demo/real split of ADR-0003 applies to `bookings`, not to the catalogue), and later, `createBookingComSupplySource()` or similar, which does not exist. `SUPPLY_PROVIDER` in `env.schema.ts` is `z.enum(['off', 'simulated']).default('simulated')`; with `off`, `createTravelSupplyTools` is not called, no supply tool is in the agent's set, `renderToolGuidance` omits the supply sentence, `GET /agent/status` reports `capabilities.supply: false`, and the frontend hides the bookings navigation and the supply affordances. **Rationale:** the owner wants to be able to switch the feature off and to replace it with a real provider. A seam the tools are written against is what makes both a one-line change; a switch that removes the tools rather than stubbing them is what keeps the prompt honest (§4.6.13's lesson). The `bookings` table and its REST stay on either setting — a booking is the user's record regardless of who supplied the option.
+
+### 4.2 Option selection is a tool suspend, not a tool output (→ ADR-0006)
+
+`search_stays` declares `suspendSchema` (the options) and `resumeSchema` (`{ selectedOptionId }`), and its `execute` returns `await suspend(payload)` when no selection is present. The run pauses, the client renders cards, and `POST /agent/chat/resume` calls `agent.resumeStream(resumeData, { runId, toolCallId, requestContext })`. **Rationale:** the owner made framework-level suspend/resume mandatory, and it is the right call for the thesis — it is the mechanism the framework provides for exactly this, it is model-independent (the model cannot decide to skip the pause), it persists through `mastra_workflow_snapshot` like an approval, and it is a *second* HITL primitive distinct from approval: selection shapes *what* the agent does next, approval gates *whether* a change is committed. That distinction is ADR-0006. **Fallback, recorded now:** if stage 0 cannot prove the chunk→part chain on the installed build (§5, risks 1–3), `search_stays` returns its options as ordinary tool output with `toModelOutput` instructing the model to present them and wait, and the selection arrives as the next user message. Same cards, same data; what is lost is the framework guarantee, and the thesis says so.
+
+### 4.3 Selection and approval share one route family but not one route
+
+`POST /agent/chat/resume` is a new route rather than an extension of `/approval`. Both find the run through `listSuspendedRuns({ threadId, resourceId })` and both pipe the continuation through `prepareAgentStream` → `sendAgentStream`; the shared part is extracted into `ResumeService.requireSuspendedCall(context, threadId, toolCallId?)`, which returns the suspended call and whether it `requiresApproval`. **Rationale:** the two requests carry different bodies (`{ approved }` vs `{ resumeData }`), are validated by different `strictObject`s, and answer different suspension kinds; one route with a discriminated body would have to reject an approval answer to a selection call in a handler rather than at the schema. The branch on `toolCall.requiresApproval` is asserted both ways: approving a selection call and resuming an approval call are **400**, not silent no-ops. The client still never sends a `runId` (§4.6.35).
+
+### 4.4 The MCP server cannot pause a run, so the stdio binding returns instead of suspending
+
+Over MCP, `tools/call` is one request and one response; there is no channel on which a `tool-call-suspended` could reach a remote client, exactly as `requireApproval` is unread on that path (ADR-0003 finding 2). So `createTravelSupplyTools({ source, selection })` takes `selection: 'suspend' | 'return'`: the agent's copy suspends, the MCP server's copy returns the full option list as the tool result. **Rationale:** one definition with one switch is the honest way to ship a server whose search tool means the same thing on both paths while admitting that only one path can pause. The thesis states this as the third instance of the transport-asymmetry theme (ADR-0002/0003 and §4.6.41): a framework HITL primitive that exists on the in-process path and is structurally absent on the protocol path. `npm run verify:supply-server` asserts that `tools/call search_stays` over stdio returns options and does not hang.
+
+### 4.5 Real skeleton from a curated, offline, attributed dataset — never from Mapbox
+
+Destinations (~10, European, including Niš and Belgrade), their neighbourhoods and centre coordinates live in `src/mcp/travel-supply/data/destinations.ts`, hand-curated from GeoNames (CC BY 4.0, attributed in the file header and in `02-tech-stack.md`). Stay and activity coordinates are seeded offsets from a neighbourhood centre within a radius. The seed script is **offline**: no network call at seed time. **Rationale, and it is a legal one:** Mapbox's Product Terms (1 Oct 2025, §2.7) forbid using geocoding results "to develop a general database of points-of-interest, locations, addresses", and temporary geocoding results may not be stored at all; the permanent tier is paid and still carries the POI-database prohibition. A seed that stores Mapbox results would violate the terms of the one paid-capable account this project has. Open-Meteo geocoding (CC BY 4.0 per its terms, CC BY-NC per its GitHub — either satisfies a thesis) is used only by an optional `verify:supply-skeleton` script that checks the curated coordinates against a second source; Overpass/OSM (ODbL) is not used, because a stored POI table is close enough to a derivative database that share-alike could attach. Mapbox stays what it is: the runtime map and the live geospatial tools.
+
+### 4.6 Deterministic generator: `splitmix32` over a SHA-256-derived seed, multiplicative price factors
+
+`src/mcp/travel-supply/simulation/prng.ts` implements `splitmix32` (full 2³² period, ~8 lines, no dependency) seeded from the first four bytes of `sha256(`${SEED}:${destination}:${checkIn}:${nights}:${kind}`)` via `node:crypto`. Price is `base × season(month) × weekend(dow) × leadTime(daysUntilArrival) × lengthOfStay(nights) × noise(seeded)`, each factor a small table or clamped linear curve with its parameters in one typed constants file. Failure cases — sold out, minimum-stay, over budget — are rolls from the same stream, so they are reproducible. **Rationale:** the question this answers at a defence is "why is this a simulation and not a mock": the same query returns the same result on any machine, the dynamics are the standard revenue-management levers (season, day-of-week, booking curve, LOS), and the agent meets problems it must reason around. `SEED` is an environment variable so the demo can be re-rolled and a thesis figure can cite the seed it was produced with. `Math.random` is forbidden in `src/mcp/travel-supply/` by a static spec, the way `process.env` is elsewhere.
+
+### 4.7 Holds expire lazily; a booking is a row with a status
+
+`hold_option` creates a `bookings` row in status `held` with `expires_at = now + 15 min`; `create_booking` (approval-gated) flips an unexpired hold to `confirmed` or books directly if no hold exists. Expiry is evaluated on read inside the same transaction (`held AND expires_at < now()` → treated and written as `expired`). **Rationale:** PostgreSQL has no row TTL, a sweeper needs `@nestjs/schedule` (a dependency with no other consumer, hard rule 1) and multi-instance locking this deployment will never need, and a hold that expires the moment someone looks at it is indistinguishable from one that expired on a timer for every purpose this demo has. **`hold_option` is the cut-first item of stage 4**: `create_booking` alone is the booking story; the hold is the nicer one.
+
+### 4.8 Verification budget is part of the plan
+
+Every live check is priced in chat turns against the 20/day tier, and every stage's DoD lists which boxes rest on a mock model, which on a throwaway harness against the live backend, and which on a person in a browser (§4.8.39's honesty, carried forward). Stage 0 spends **0** turns; the whole phase is budgeted at **≤ 12** live turns, which is less than one day's quota spread across stages.
+
+## 5. Key API facts verified (August 2026)
+
+Checked against current Mastra / AI SDK / MCP documentation and GitHub issues, not old posts. `[API DRIFT]` where reality differs from older material; `[verify at install]` where only the installed bundle can settle it. **Stage 0 discharges every `[verify at install]` below before stage 3 starts.**
+
+**Mastra tool suspend/resume (`@mastra/core` 1.x):**
+- `createTool({ suspendSchema, resumeSchema, requireApproval, … })`. Docs: `suspendSchema` is "the structure of the payload passed to `suspend()`… returned to the client when the tool suspends"; `resumeSchema` is "the expected structure of `resumeData` when the tool is resumed." Both may be Zod.
+- `execute` shape: the human-in-the-loop page uses `execute: async (inputData, context) => { const { resumeData, suspend } = context?.agent ?? {}; … return await suspend?.({ … }) }`. Older material uses `execute: async ({ context, suspend, resumeData })`. **[API DRIFT / verify at install]** — confirm which destructuring `1.57.0` actually populates (`context.agent.suspend` vs top-level) from `dist/tools/tool.d.ts`.
+- **`suspend()` does not throw.** "Return immediately after calling it (e.g. `return await suspend({ … })`). Code after `await suspend(…)` still runs before the tool pauses." The tool must `return` the suspend call.
+- Stream chunk on suspend: **`tool-call-suspended`**, payload under `chunk.payload.suspendPayload` (with `toolCallId`, `toolName`). `generate()` reports `finishReason: 'suspended'` with `output.suspendPayload` and `output.runId`.
+- Resume: `agent.resumeStream(resumeData, { runId, toolCallId?, requestContext, … })`. `toolCallId` is optional — "when omitted, the agent resumes the most recent suspended tool call." `requestContext` is merged into the resumed options (already proven for approval, §4.6.36).
+- `listSuspendedRuns({ threadId, resourceId })` returns runs "waiting on a tool-call approval **or on a tool that suspended**"; each `toolCalls[]` entry carries `toolCallId, toolName, args, requiresApproval, suspendPayload`. Storage-backed, so it survives restart. Snapshots live in the same `mastra_workflow_snapshot` table approvals use (no migration) and are deleted when the run finishes. **[verify at install]** that a *suspend* (not approval) snapshot round-trips through a second `createTestApp`, as §4.6 stage 3 proved for approvals.
+- A tool may declare **both** `requireApproval` and a suspend schema ("if either is true, the call pauses"). Not used here — selection and booking are different tools — but it is the reason decision 4.3 branches on `requiresApproval` per call.
+- `autoResumeSuspendedTools` (agent option): resumes a suspended tool from the next user message by extracting `resumeData` per `resumeSchema`; requires memory and the same thread; never applies to `requireApproval` tools. **[API DRIFT]** older material calls this `resumeAfterUserMessage`. **Not used** — option cards need a deterministic resume, not an extraction; recorded as further work for free-text choice ("uzmi treću").
+- **Known issue, Mastra #10439:** "Tool output validation fails if tool has `outputSchema` and is suspended during agent stream." **Design consequence:** the suspending tools declare **no `outputSchema`**; the option and result shapes are validated by Zod inside `execute` instead. **[verify at install]** whether 1.57.0 still exhibits it; if not, the schema may return.
+- **Known issue, Mastra #11531 / #12042 (Jan 2026, closed via PR #11538):** the resumed stream emitted only `tool-output-available` with no preceding `tool-input-*` parts, and `useChat` threw "no tool invocation found for tool call". **[verify at install]** that `@mastra/ai-sdk@1.7.2` carries the fix. If it does not, `withSelfContainedResume` — a `TransformStream` in the resume route, the same shape as `withFixedRefusal` — re-emits `tool-input-available` for the suspended call ahead of the output, and stage 0 records it as a departure.
+- **Mastra #11579** (resumable *streams* after disconnect) is a feature request, not shipped. A reload mid-selection is served from `listSuspendedRuns`, never from reconnecting the original stream — the same path the approval card already takes.
+
+**`@mastra/ai-sdk@1.7.2`, `toAISdkStream(…, { version: 'v6' })`:**
+- A suspend emits a **`data-tool-call-suspended`** data part (root cause text of #11531). **[verify at install]** (a) whether it carries `transient` — if it does, it never reaches `message.parts` (§4.8.42) and the cards must be driven from the tool part plus the snapshot, which is the approval card's shape anyway; (b) whether a second part accompanies it, as `data-tool-call-approval` accompanies `tool-approval-request`; (c) the tool part's `state` while suspended — expected `input-available` with no `approval` field, which is exactly the persisted shape §4.8.54 measured for a suspended *approval*, so the distinguishing signal on reload is the snapshot, not the part.
+- The continuation carries no `start` chunk and merges into the on-screen assistant message (§4.8.57) — expected identical for a selection resume, asserted rather than assumed.
+
+**AI SDK v6 client (`ai@6.0.256`, `@ai-sdk/react@3.0.259`):**
+- Tool part `state` union: `input-streaming | input-available | approval-requested | approval-responded | output-available | output-error | output-denied`; `input-available` carries `approval?: never`. Render switches must stay exhaustive.
+- `sendMessage(message?, { body })` — per-request body is the only non-stale channel (§4.8.58 already relies on it). The selection is posted as `sendMessage(undefined, { body: { resumeData } })` through a transport whose endpoint is overridden per request, the way the approval answer is.
+- `sendAutomaticallyWhen` stays unused (§4.8.59 — the installed wrapper runs regardless; an explicit `sendMessage()` is the one request).
+
+**`@mastra/mcp@1.15.0`, second `MCPServer`:**
+- Multiple servers per process are ordinary (`Mastra({ mcpServers: { a, b } })` is only a registry, §4.6.22 — not used here either). Each server is its own stdio entry point: `src/scripts/travel-supply-stdio.ts`, with the same `console.*` redirection and the same `setId()` workaround as the profile server.
+- MCP spec 2025-11-25: tool names are unique **per server**; a `search_stays` on `travel-supply` cannot collide with anything on `travel-profile`. Names: ASCII letters/digits/`_`/`-`/`.`, 1–128 chars.
+- Tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) are in the 2025-03-26 revision onward and `createTool` exposes them under `mcp.annotations`; `MCPServer` forwards them. **[verify at install]** on the `tools/list` output of `verify:supply-server`. Plan: searches `readOnlyHint: true, openWorldHint: false`; `hold_option` `idempotentHint: false`; `create_booking` `destructiveHint: true` (the spec's "destructive" covers irreversible commits, which a booking is).
+- `suspendSchema` on an MCP-listed tool: no document states what `tools/call` does with `suspend()`; the inference from the `requireApproval` finding is that nothing can pause. **Decision 4.4 removes the question**: the MCP copy never suspends. `verify:supply-server` asserts the call returns.
+
+**Gemini function declarations:** `inputSchema` is sent to the model on every turn; `suspendSchema` and `resumeSchema` are not (the latter only feeds `autoResumeSuspendedTools`). So portability (§4.6.69) applies to `inputSchema` only, and the four new input schemas are covered by the existing `tool-schema-portability.spec.ts` automatically — but the suspend payload is *not* free: it is persisted in the snapshot and, if the data part is not transient, in the transcript. Keep options to what a card needs (id, name, neighbourhood, price per night, total, rating, three highlights, lat/lon) — **no** descriptions longer than a sentence.
+
+**PRNG and pricing:** `splitmix32` (Weyl increment `0x9e3779b9`, full period) and `mulberry32` are the standard dependency-free 32-bit generators; neither is cryptographic, which is irrelevant here. Seasonal/weekend/lead-time/LOS are the four levers every hotel revenue-management primer lists; shoulder-season discounts of 10–20 % and a rising close-in premium on high-demand dates are defensible defaults and are the constants' documented starting values.
+
+**Data licences:** GeoNames CC BY 4.0 (attribution); OurAirports public domain (not needed — no flights); OSM/Overpass ODbL with share-alike on derivative databases; Open-Meteo geocoding CC BY 4.0 per terms / CC BY-NC 4.0 per GitHub **[conflict, both satisfied]**, ≤ 10 000 calls/day non-commercial. Mapbox: temporary geocoding results "cannot be stored"; permanent tier paid; Product Terms §2.7 forbid a POI database from geocoding results in either tier.
+
+## 6. Stages
+
+Each stage lists goal, tasks, files, the **cut-first** item, what it settles for later stages, and a DoD checklist that says what each box rests on (mock / live harness / person).
+
+### Stage 0 — Suspend/resume spine verification + seam + switch (0 turns)
+
+**Goal.** Prove, on the installed bundle and with no feature code, that a tool suspend produces a known chunk, that `toAISdkStream` turns it into known parts, that `resumeStream` continues it, and that a second `createTestApp` can rediscover and resume it. Establish the `SupplySource` seam and the `SUPPLY_PROVIDER` switch with the provider `off`, so the agent is unchanged when this phase is disabled.
+
+**Tasks.**
+1. Write a throwaway `suspend_probe` tool in `test/support/` (not `src/`) with `suspendSchema`/`resumeSchema`, drive it with `createToolCallingMockModel` through `agent.stream()`, and record in `test/agent-suspend.e2e-spec.ts`: the `fullStream` chunk type and payload shape; the v6 parts on the wire after `toAISdkStream` (type names, `transient` presence, the tool part's `state`); what `listSuspendedRuns` returns (`requiresApproval: false`, `suspendPayload` present); that `resumeStream(resumeData, { runId, toolCallId, requestContext })` completes and what parts the continuation carries; that a second app against the same database resumes it. Every `[verify at install]` in §5 becomes a sentence in the spec's describe names.
+2. Probe #10439: the same tool *with* an `outputSchema`; record whether the suspend path fails validation on 1.57.0.
+3. Probe #11531: assert the continuation is self-contained (a `tool-input-available` precedes `tool-output-available` for the resumed call, or `useChat` would throw). If it is not, write `withSelfContainedResume` now and keep the spec.
+4. Add `SUPPLY_PROVIDER` to `env.schema.ts` / `.env.example` (`off | simulated`, default `simulated`); `SEED` (integer, default `42`). Add `supply-source.ts` with the interface and `createNullSupplySource()`; `createTravelAgent` takes `supplyTools` only when the provider is on. Extend `GET /agent/status` with `capabilities: { maps, supply }` (maps already derivable from §4.6.47's `hasMaps`).
+5. Add `src/mcp/travel-supply/__tests__/no-math-random.spec.ts` (static scan, comment-stripping, same pattern as `process-env-boundary.spec.ts`) — it passes trivially now and guards stage 1.
+6. Frontend: read `capabilities.supply` from `/agent/status` into the shell; nothing rendered yet.
+
+**Files.** `backend/test/agent-suspend.e2e-spec.ts`, `backend/test/support/suspend-probe.tool.ts`, `backend/src/config/env.schema.ts`, `backend/src/mcp/travel-supply/supply-source.ts`, `backend/src/agent/agents/travel.agent.ts`, `backend/src/agent/status.controller.ts`, `frontend/src/features/…/api/schemas.ts` (status shape).
+
+**Cut-first.** Nothing — stage 0 is the gate. If task 1 cannot produce a resumable run, decision 4.2's fallback is adopted **here**, stages 3 and 5 are rewritten to the return-and-wait shape before any of them starts, and the plan records it under this stage.
+
+**Settles for later stages.** The exact chunk and part names stage 3 codes against and stage 5 renders; whether the suspend data part is transient (decides whether cards come from the part or from the snapshot); whether suspending tools may carry `outputSchema`; whether a self-contained-resume transform is needed; the seam and the switch every later stage plugs into.
+
+**DoD.**
+- [ ] `agent-suspend.e2e-spec.ts` green with a mock model, asserting chunk type, part names, snapshot rediscovery, cross-app resume, and the continuation's shape (**mock**).
+- [ ] The `outputSchema` probe and the self-contained-resume probe each have a recorded outcome in §5 `[verify at install]` lines, struck through or confirmed (**mock**).
+- [ ] With `SUPPLY_PROVIDER=off`: the agent's tool set, `renderToolGuidance` output and the whole existing suite are **byte-identical** to before this stage — a spec diffs `agent.getInstructions()` against a stored fixture (**mock**).
+- [ ] `GET /agent/status` reports `capabilities.supply`; `openapi.json` regenerated, Postman exported.
+- [ ] Zero live turns spent. Suite count recorded.
+
+### Stage 1 — Seeded deterministic catalogue
+
+**Goal.** A `SupplySource` binding that answers searches from an in-memory, seeded, reproducible catalogue with realistic price dynamics and deliberate failure cases, with no database and no network.
+
+**Tasks.**
+1. `data/destinations.ts`: ~10 destinations — id, name, country, centre lat/lon, 3–5 neighbourhoods with centres, a season profile (peak months), base price band. Curated from GeoNames with the attribution header. Include Niš, Belgrade, Rome, Lisbon, Prague, Vienna, Athens, Barcelona, Budapest, Ljubljana (adjust freely; the count matters, the list does not).
+2. `simulation/prng.ts` (`splitmix32`, `seedFrom(parts: string[])` via `node:crypto`), `simulation/pricing.ts` (the four factors + noise, constants in `simulation/pricing.constants.ts` with doc comments citing the RM levers), `simulation/catalogue.ts` (generates N stays per destination deterministically from the destination seed: name from templated vocabularies per type — hotel / apartment / hostel — neighbourhood, seeded offset ≤ 800 m, rating, amenities, minimum stay, a capacity calendar), `simulation/activities.ts` (categories aligned with the preferences `interests` enum: food, culture, history, nature, nightlife, art, shopping, sport; duration, price, time-of-day, seeded coordinates).
+3. `simulated-supply-source.ts`: `searchStays({ destinationId, checkIn, nights, guests, budgetPerNight?, type? })` ranks by fit to the caller's budget and returns up to 4 with **one deliberately imperfect** when the budget is tight (over budget or sold out) so the agent has something to explain; `searchActivities({ destinationId, date?, interests? })`; `checkAvailability(optionId, checkIn, nights)`; `hold`/`book` delegate to a `BookingStore` injected in stage 4 (stage 1 ships a memory store for the demo path).
+4. A `clock` parameter everywhere a date is compared (lead time, expiry) — never `new Date()` inside the simulation, so specs are deterministic and a demo can be frozen.
+5. Unit specs: same seed ⇒ same results (byte-equal JSON); different seed ⇒ different; weekend > weekday for the same stay; closer check-in ⇒ higher price on a peak month; a sold-out case is reachable and reproducible; `no-math-random.spec.ts` now has something to guard.
+
+**Files.** `backend/src/mcp/travel-supply/{data,simulation}/*`, `simulated-supply-source.ts`, `__tests__/*.spec.ts`.
+
+**Cut-first.** The capacity calendar (per-day availability). Without it, "sold out" is a seeded roll per query rather than a consequence of earlier holds — acceptable for a demo, and the thesis would state it.
+
+**Settles for later stages.** The option shape (`StayOption`, `ActivityOption` Zod schemas in `supply.schemas.ts`, shared by tools, MCP resources, the bookings table's snapshot column and the frontend) and the seed contract.
+
+**DoD.**
+- [ ] Determinism, dynamics and failure-case specs green (**unit, no network**).
+- [ ] `StayOption` / `ActivityOption` schemas exported and used by the source; a `toCard()` projection exists for the suspend payload (the part of an option a card needs, see §5 Gemini note).
+- [ ] Attribution for GeoNames in the data file and in `02-tech-stack.md` §5.
+- [ ] Optional `npm run verify:supply-skeleton` checks curated centres against Open-Meteo geocoding within 5 km and prints the diff (**live, 0 model turns, ~10 HTTP calls**).
+
+### Stage 2 — `travel-supply` MCP server + stdio entry point + Inspector
+
+**Goal.** A second standards-compliant custom server, proven independently of the agent, over the simulated source with a memory booking store — the demo path, the way `travel-profile` has one.
+
+**Tasks.**
+1. `travel-supply.tools.ts`: `createTravelSupplyTools({ source, selection })` producing `search_stays`, `search_activities`, `check_availability`, `hold_option`, `create_booking` (`requireApproval: true`, inert over MCP as for `update_preferences`, declared once — §4.6.39's honesty). `selection: 'return'` here. Annotations per §5. Every tool never throws (`ok: false` + `reason`). `toModelOutput` on searches gives the model a compact table; the UI gets the full option list.
+2. `travel-supply.server.ts`: `MCPServer` (no `id` in the constructor, `setId('travel-supply')`), resources `supply://destinations` (static list) and `supply://bookings/{id}` as a template **plus** enumerated concrete URIs per booking (§4.6.56 — a template alone is unreadable), prompt `choose_stay` (destination, dates, budget, style → the instruction to search, present options, wait).
+3. `src/scripts/travel-supply-stdio.ts`: same `console.*` redirection, no NestJS, no DB. `stdio-entrypoint.spec.ts` is generalised to take the entry-point path, and a second case covers this script.
+4. `verify-supply-server.ts` (`npm run verify:supply-server`): pinned Inspector CLI 1.0.1; `tools/list` (asserts names, annotations present), `resources/list` + `read`, `prompts/list` + `get`, `tools/call search_stays` (asserts it **returns**, with ≥ 1 option, and does not suspend), `tools/call create_booking` (asserts it goes through **ungated** — the pair of evidence §4.6.39 keeps).
+5. `travel-supply.server.spec.ts` over `InMemoryTransport.createLinkedPair()` with a real SDK `Client`, as for the profile server.
+
+**Files.** `backend/src/mcp/travel-supply/{travel-supply.tools.ts, travel-supply.server.ts, resources.ts, prompts.ts}`, `backend/src/scripts/{travel-supply-stdio.ts, verify-supply-server.ts}`, `package.json` scripts.
+
+**Cut-first.** `supply://bookings/{id}` resource enumeration. The static destinations resource and the prompt are enough to claim all three primitives on the second server.
+
+**Settles for later stages.** The tool ids and input schemas stage 3 binds in-process; the Inspector artifact for the thesis.
+
+**DoD.**
+- [ ] `verify:supply-server` passes: 5 tools with annotations, ≥ 2 resources, 1 template, 1 prompt, `search_stays` returns, `create_booking` ungated over MCP (**live subprocess, 0 model turns**).
+- [ ] In-memory SDK client spec green (**unit**).
+- [ ] `stdio-entrypoint.spec.ts` covers both entry points; the supply script's closure contains no `*.service.ts` / `*.repository.ts` / Drizzle / `pg` (**static**).
+- [ ] `tool-schema-portability.spec.ts` covers the five new input schemas with no edit (it walks every tool) (**unit**).
+- [ ] `npm run mcp:travel-supply` documented in `CLAUDE.md` §7.
+
+### Stage 3 — Option selection end-to-end on the backend
+
+**Goal.** The agent's `search_stays` suspends with options; `POST /agent/chat/resume` continues it with the user's choice; a reloaded page can recover the options; everything scoped by the JWT.
+
+**Tasks.**
+1. Bind the tools in-process with `selection: 'suspend'`; `execute` validates the option list, projects `toCard()`, and `return await suspend({ kind: 'stay', options, prompt })`. On resume it reads `resumeData.selectedOptionId`, re-resolves the option through `source.checkAvailability` (the user may have waited; the hold/TTL story starts here) and returns the chosen option as the tool result (or `ok: false, reason: 'no_longer_available'` with the remaining options). Same for `search_activities` with multi-select (`selectedOptionIds`).
+2. Add the five tool ids to `ToolResultShieldProcessor`'s trusted allowlist (they are this project's; leaving them out marks every option list as third-party content).
+3. `ResumeService.requireSuspendedCall(context, threadId, toolCallId?)`: wraps `listSuspendedRuns`, 404 when nothing is pending, returns `{ runId, toolCall }`. `ApprovalsService` is refactored to use it (behaviour byte-identical; the approval e2e is the regression test).
+4. `POST /agent/chat/resume` — body `strictObject({ threadId, toolCallId?, resumeData })`; 400 if the call `requiresApproval`; `resumeData` validated against the tool's `resumeSchema` server-side (the schema is looked up by `toolCall.toolName` from the agent's tool set — never trusted from the client); `agent.resumeStream(resumeData, { runId, toolCallId, requestContext })` → `prepareAgentStream` → `sendAgentStream`, `X-Thread-Id` set unconditionally (input processors do not run on resume, §4.6.37). Own `@Throttle` (10/min, same as approval).
+5. `GET /agent/threads/{id}/pending-selection` — serves `{ toolCallId, toolName, suspendPayload }` from the snapshot for a reloaded page; 404 when none. (Kept separate from `pending-approval` for the same reason as decision 4.3; both read through `ResumeService`.)
+6. `renderToolGuidance`: a supply sentence when the tools resolved ("you can search simulated stays and activities; a search pauses for the traveller's choice") and the honesty section updated — the prompt must not promise real availability.
+7. e2e `agent-selection.e2e-spec.ts` with `createToolCallingMockModel`: suspend → parts on the wire → pending-selection → resume → continuation merges → the chosen option is in the tool result the model sees (`doStreamCalls[n].prompt`); resume by another user is 404 (unexpressible, not rejected); resuming an approval call is 400; resume with an option id not in the snapshot is 400; a second app resumes a run the first suspended.
+
+**Files.** `backend/src/agent/{resume.service.ts, resume.controller.ts, approvals.service.ts}`, `backend/src/agent/agents/travel.agent.ts`, `backend/src/agent/guardrails/tool-result-shield.processor.ts`, `backend/src/agent/tool-guidance.ts`, `backend/test/agent-selection.e2e-spec.ts`, `openapi.json`, `postman/`.
+
+**Cut-first.** `search_activities` multi-select suspend. Activities then return as ordinary output and the agent proposes them in prose; stays alone carry the selection demonstration.
+
+**Settles for later stages.** The resume wire contract (§4.10 for the frontend); the `pending-selection` shape; the rule that `resumeData` is validated against the tool's own `resumeSchema` on the server.
+
+**DoD.**
+- [ ] `agent-selection.e2e-spec.ts` green, including the four negative cases (**mock**).
+- [ ] Approval e2e unchanged and green after the `ResumeService` refactor (**mock**).
+- [ ] Two live turns against real Gemini: one search that suspends, one resume — recorded in the plan with the exact part sequence observed (**live, 2 turns**). This is the only check that proves the real model calls the tool with a portable schema and that the suspend payload survives the real pipeline.
+- [ ] `openapi.json` 25 paths / 32 operations (two new routes), both export scripts run; `04-api-contract.md` §6 gains the resume route and the pending-selection route with the 400/404 vocabulary.
+- [ ] `tool-result-shield.spec.ts` asserts the five supply tools are trusted and an unknown `supply_`-prefixed name is not (**unit**).
+
+### Stage 4 — `bookings` table, holds, approval-gated booking
+
+**Goal.** A booking is a durable row the user owns, created only through the approval gate, linked to a trip when one exists, with lazy hold expiry.
+
+**Tasks.**
+1. Migration `0003_bookings`: `bookings(id uuidv7 pk, user_id fk cascade, trip_id fk null set null, kind enum(stay|activity), option_id text, option_snapshot jsonb, check_in date, nights int, guests int, total_amount numeric, currency text, status enum(held|confirmed|expired|cancelled), expires_at timestamptz null, created_at, updated_at)`. `option_snapshot` is the `StayOption`/`ActivityOption` document — the catalogue can be re-rolled or replaced and a booking still says what was booked (reversibility, decision 4.1). No PostGIS column: coordinates are in the snapshot (§4.6.57's rule).
+2. `BookingsModule` (`modules/bookings/`): repository, service with `requireOwned` (403/404 as trips), `expireIfDue` evaluated inside `SELECT … FOR UPDATE` on every read, `GET /bookings`, `GET /bookings/{id}`, `DELETE /bookings/{id}` (→ `cancelled`, not a hard delete). No `POST /bookings` — same decision as §4.8.70: the approval-gated tool is the single creation path.
+3. `BookingStore` interface in `travel-supply/` with two bindings: `createUserBookingStore(bookingsService)` for the agent, the memory store for stdio (the ADR-0003 split applies *here*, because a booking is per-user).
+4. `hold_option` (in-process): creates a `held` row with `expires_at = now + HOLD_TTL_MINUTES` (constant, 15). `create_booking` (`requireApproval: true`): confirms an unexpired hold or books directly; links to `tripId` only if that trip is the caller's (`TripsService.requireOwned`); returns the booking id. Both take no `userId` (structural, hard rule 4). Approval card args show option name, dates, total, currency.
+5. `travel-profile`'s `traveler://trips/{id}` resource gains a `bookings` array on read (read-only, no schema change to the trip document).
+6. e2e `agent-booking.e2e-spec.ts`: search → select → hold → book suspends for approval → `travel_profiles`/`bookings` unchanged until approved → approve → `confirmed` row; decline → no row; expired hold → `create_booking` answers `ok: false, reason: 'hold_expired'`; another user's trip id → the tool declines (not 403 — a tool has no status vocabulary, §4.6.65).
+
+**Files.** `backend/src/database/schema/bookings.ts`, `drizzle/0003_bookings.sql`, `backend/src/modules/bookings/*`, `backend/src/mcp/travel-supply/{booking-store.ts, user-booking-store.ts, memory-booking-store.ts}`, `backend/test/agent-booking.e2e-spec.ts`, `backend/test/bookings.e2e-spec.ts`.
+
+**Cut-first.** `hold_option` and `expires_at` (decision 4.7). `create_booking` alone, booking directly from the selected option, is the deliverable.
+
+**Settles for later stages.** The booking document the frontend lists and the trip detail shows; the rule that a booking references a snapshot, not a catalogue row.
+
+**DoD.**
+- [ ] Migration applied to dev and test DBs; `mastra-boundary.spec.ts` still green (**static**).
+- [ ] `bookings.e2e-spec.ts` and `agent-booking.e2e-spec.ts` green, including lazy expiry under a frozen clock and the cross-user cases (**mock**).
+- [ ] One live turn: a real-model `create_booking` approval round trip (**live, 2 turns** — the call and the approval continuation).
+- [ ] `openapi.json` 28 paths / 35 operations; exports run; `04-api-contract.md` §7 (bookings) written; `05-security-model.md` §2 asset table gains the bookings row (write only via `create_booking`, approval gate) and §4 names it beside `update_preferences`/`save_trip`.
+- [ ] `verify:supply-server` still passes (the memory store is what stdio uses).
+
+### Stage 5 — Frontend: option cards, resume, rehydration, bookings
+
+**Goal.** The user sees options as cards, picks one, the conversation continues; a reload mid-selection restores the cards; bookings have a page and appear on the trip; all developable without quota.
+
+**Tasks.**
+1. **Scripted fixtures first**: `?stream=selection`, `?stream=selection-resume`, `?stream=selection-reload`, `?stream=booking` in `scriptedTransport.ts`, copied from stage 3/4's recorded wire output — not guessed (§4.8.46's lesson about the approval fixture that had never worked).
+2. `SelectionCard` (`features/chat/components/`) driven by the rule stage 0 settled: if the suspend data part is **persisted**, `part.type === 'data-tool-call-suspended'`; if **transient**, the tool part in `input-available` with no `approval` **plus** a `pendingSelection` patched in from `GET …/pending-selection` — the `withPendingApproval` shape (§4.8.54). One predicate, one render path, exactly as the approval card (§4.8.55). Registry `radio-group` in its choice-card form (Base UI `render` prop, never `asChild`; Field wraps the card — §4.8.25's "read the registry source first"), `card` for each option, `carousel` only if four cards do not fit the bubble width at the smallest layout — measure before adding. A small inline map is **not** added: the trip detail already has the lazy Mapbox chunk (502 KB gzip, §4.8.72) and a second mount per option list is not worth it; coordinates are shown as neighbourhood + distance-to-centre text.
+3. `useResumeSelection`: `sendMessage(undefined, { body: { threadId, toolCallId, resumeData: { selectedOptionId } } })` through the per-request endpoint override to `/agent/chat/resume`; mark the card answered **after** the request (§4.8.60's ordering), disable it on `output-available`; `useChat`'s `addToolOutput` is **not** called (the server produced the output — calling it would write a second one).
+4. `ActivityIndicator` phases: a suspended call is skipped like a gated one (§4.8.105 — the card carries its own state).
+5. Bookings: `features/bookings/` with `api/schemas.ts` + query hooks as public surface (§4.8.61); `BookingsPage` (list, `Empty` state, cancel via `ConfirmationDialog` — the one place it is right, §4.8.51); booking rows on `TripDetailPage`; nav entry only when `capabilities.supply` is true. The model caveat line (§4.8.107) gains a sentence on the bookings page: *simulated — nothing is reserved anywhere*.
+6. Vitest: `selection.test.tsx` renders the card from a fixture part and asserts the choice is posted to the resume route with the snapshot's `toolCallId` (through the axios/fetch seam, no module mock); `activityPhase.test.ts` gains the suspended-call case.
+7. Live verification harness (throwaway, `ssrLoadModule` as in §4.8.49): search → cards → resume → continuation merges into the same bubble → reload → cards restored from `pending-selection` → resume → booking approval → bookings list. Cost **4 turns**. Then one manual browser pass by the owner.
+
+**Files.** `frontend/src/features/chat/{components/SelectionCard.tsx, hooks/useResumeSelection.ts, lib/activityPhase.ts, transport/scriptedTransport.ts}`, `frontend/src/features/bookings/*`, `frontend/src/config/{apiRoutes.ts, appRoutes.ts}`, `frontend/src/test/*`, `docs/06-frontend-conventions.md` §14.11 (selection law).
+
+**Cut-first.** Rehydration after reload (task 2's second branch). Without it a refreshed page shows the tool card without options and the user re-asks; the run is still resumable from the next search. Record it honestly if cut — "a reload mid-selection loses the cards" is a sentence, not a defect.
+
+**Settles.** The selection law in `06`; the fixture set for anyone developing the chat later.
+
+**DoD.**
+- [ ] All four scripted scenarios render and complete without a backend (**dev, 0 turns**).
+- [ ] Vitest 9 files / ≥ 46 specs green; `pathLiteralBoundary` and `envBoundary` untouched because the new paths went into `src/config/` (**unit**).
+- [ ] Live harness: the sequence in task 7, with negative controls (resume with a wrong `toolCallId` → 400 surfaced as a toast; resume after the run finished → 404) (**live, 4 turns**).
+- [ ] Manual browser pass recorded with date: cards keyboard-navigable (radio group), chosen card stays marked after the reply, bookings page and trip rows (**person**).
+- [ ] With `SUPPLY_PROVIDER=off` the nav entry and the cards' code path are absent and the bundle has no `bookings` chunk in the route list… and with it on, `ChatPage`'s chunk grows by less than 15 KB gzip (measured, recorded).
+
+### Stage 6 — Hardening, documents, ADR-0006
+
+**Goal.** Make the phase defensible and leave the repository in the state §5.2 requires.
+
+**Tasks.**
+1. **ADR-0006 — Two levels of human control: selection and approval.** Context: one HITL primitive was not enough to express "present options" without conflating it with "commit a change". Decision: tool suspend for selection, `requireApproval` for commitment, separate routes, one discovery service. Alternatives: a single route with a discriminated body; options as tool output (the fallback); live MCP elicitation (deferred, out-of-band to the UI stream). Consequences: `toolCallConcurrency` already 1 so no new cost; the MCP path cannot pause (decision 4.4); the fallback is a documented downgrade.
+2. `05-security-model.md`: new asset row (bookings), boundary 6 gains `create_booking`; a paragraph on the **selection payload as a new injection surface** — options come from the supply source, which today is first-party, but the moment a real provider binds, option names and highlights are third-party text rendered into cards and read by the model; the shield's allowlist must then *drop* the supply tools. Written now so the swap cannot forget it.
+3. `01-architecture.md` §3 module map (`modules/bookings`, `mcp/travel-supply`), §4 request flow for resume; `02-tech-stack.md` §5 (GeoNames attribution, Mapbox ToS note, PRNG choice, "no `@nestjs/schedule`" with the reason); `00-project-overview.md` §4.4 marked built, §5 data table rows (stays/activities simulated, bookings simulated) confirmed, and the Booking.com candidate recorded under "under consideration" with the seam named; `CLAUDE.md` §4 (phase 5 complete, §4.10 facts settled, §4.11 what phase 6 inherits), §7 commands, §8 map.
+4. `docs/eval/README.md`: one paragraph on what this phase does **not** measure (selection latency is dominated by a human) and one optional figure if cheap — the suspend payload's persisted size per option list, from `mastra_workflow_snapshot`, which is the concrete cost of option selection the thesis can state.
+5. Reconcile every `[verify at install]` in §5 to a struck-through or confirmed line; every stage carries its departure block; `tsc` pre-existing error count still 12 (§4.6.8).
+6. Demo script in this plan's appendix: the one-sitting walk (search → pick → hold → book → bookings page → trip), priced at **≤ 4 turns**, added to the phase-4 demo walk rather than replacing it.
+
+**Files.** `docs/adr/0006-…md`, `docs/adr/README.md`, the documents above, `backend/README.md`, `frontend/README.md`.
+
+**Cut-first.** The eval paragraph's optional figure.
+
+**DoD.**
+- [ ] ADR-0006 committed and registered.
+- [ ] Every document in task 3 updated in the same change as the code it describes; `CLAUDE.md` §2 table links plan 05 as complete and names no active plan.
+- [ ] Full suites green and counted (backend, frontend); `openapi.json`/Postman current; `verify:mapbox`, `verify:mcp-server`, `verify:supply-server` all pass on the closing date.
+- [ ] The `SUPPLY_PROVIDER=off` byte-identity spec from stage 0 still green — the switch was not eroded by five stages of work.
+
+## 7. Risks & mitigations
+
+| # | Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|---|
+| 1 | Suspend chunk→part chain differs on `@mastra/ai-sdk@1.7.2` from documented behaviour (transient part, missing second part, unexpected `state`) | Medium | High for stage 5 | Stage 0 records the real shape with 0 turns; stage 5 has one render path parameterised by that finding; fallback 4.2 exists. |
+| 2 | #11531-class: resumed stream not self-contained, `useChat` throws | Medium | High | Stage 0 probe; `withSelfContainedResume` transform prepared in the same stage if needed, same shape as `withFixedRefusal`. |
+| 3 | #10439: suspending tool with `outputSchema` fails validation | Medium | Low | No `outputSchema` on suspending tools; validate inside `execute`; revisit if the probe is clean. |
+| 4 | Real model does not call `search_stays` (prefers prose, or the schema is rejected as in §4.6.69) | Medium | Medium | Input schemas are plain objects of strings/numbers/enums-of-strings; `tool-schema-portability.spec.ts` walks them; stage 3's two live turns are the proof. The prompt's supply sentence names the tool. |
+| 5 | Quota: a selection is **two** turns minimum, a booking four | High | Medium for verification | Every live check priced; scripted fixtures carry development; total phase budget ≤ 12 turns. |
+| 6 | Scope: part-time budget runs out mid-phase | High | Medium | Every stage names its cut-first item; stages 0–3 alone are a complete thesis story (second server + selection); 4–5 are depth. |
+| 7 | Mapbox ToS breach by a convenient seed script | Low | High (account) | Decision 4.5; the seed is offline; `verify:supply-skeleton` uses Open-Meteo only and stores nothing. |
+| 8 | The switch erodes — a later change reaches the simulation directly | Medium | Medium (reversibility lost) | Stage 0's byte-identity spec with the provider `off`; a static import-boundary spec: nothing outside `mcp/travel-supply/` imports `simulation/`. |
+| 9 | A real provider later needs per-request credentials the seam does not carry | Low now | — | `SupplySource` methods take a `SupplyContext` (clock, currency, **and** an opaque `credentials?`) from day one so the signature does not change. |
+| 10 | `search_activities` multi-select resume semantics are messier than single-select | Medium | Low | Cut-first of stage 3; stays carry the demonstration. |
+
+## 8. Thesis relevance
+
+| Thesis chapter | Stage(s) | What it provides |
+|---|---|---|
+| Bounded autonomy / HITL | 3, 4, 5 | Two distinct human-control primitives — selection (suspend) and approval — demonstrated in one conversation, with the framework mechanics and their asymmetry on the MCP path (ADR-0006) |
+| MCP architecture & primitives | 2 | A **second** custom server with all three primitives; the ADR-0003 source-binding pattern shown to be reusable; tool annotations as the spec's risk vocabulary |
+| Transport & identity | 2, 3 | Third instance of the theme: a run can pause in-process and cannot over `tools/call` |
+| Simulation of external services | 1 | Seeded, reproducible catalogue with RM-grounded dynamics and injected failures — cf. seed-driven sandboxes (ComplexMCP, τ-bench) in agent evaluation literature; the distinction between simulation and mocking stated with evidence |
+| Design for replacement | 0, 6 | The seam-and-switch, and the security consequence of a future real provider recorded before it exists |
+| Security | 4, 6 | A third approval-gated write; the selection payload named as a future injection surface |
+| Further work | 9 | Real provider (Booking.com MCP — availability and pricing unverified), flights, free-text selection via `autoResumeSuspendedTools`, live elicitation, a capacity calendar, a hold sweeper |
+
+## 9. Out of scope for Phase 5
+
+- Flights, airlines, IATA data — by decision with the owner.
+- Any real supply provider. The owner's candidate (a Booking.com MCP server) is recorded in `00-project-overview.md` as *under consideration*; its availability, licensing and pricing are **unverified** and are not researched in this phase.
+- Live MCP elicitation in chat (plan 03 decision 4.5 stands).
+- Streamable HTTP serving of either custom server (plan 03 stage 7 closure stands).
+- Payments, cancellation policies, refunds — a booking has a status and nothing else.
+- Browser automation (still a person's job; see §4.9.4).
+- Any tool accepting `userId`; reintroduction of `@mastra/nestjs`; MCP SDK v2 (hard rules 3–5, permanent).
+
+## 10. Definition of Done (phase-level)
+
+- [ ] A second custom MCP server, `travel-supply`, exposes tools, resources and a prompt over stdio, Inspector-proven with `npm run verify:supply-server`.
+- [ ] `search_stays` suspends the agent run with options; the user's choice resumes it through `POST /agent/chat/resume`; a reload recovers the options from the snapshot; another user's run is unexpressible.
+- [ ] `create_booking` is approval-gated and is the only path a booking takes into existence; `bookings` is the user's durable record with a snapshot of what was booked.
+- [ ] `SUPPLY_PROVIDER=off` leaves the agent, prompt, suite and bundle byte-identical to phase 4's; nothing outside `mcp/travel-supply/` imports the simulation.
+- [ ] The catalogue is deterministic under `SEED`, carries season/weekend/lead-time/LOS dynamics and reproducible failure cases, and is sourced from an attributed offline dataset — never from Mapbox.
+- [ ] Every `[verify at install]` in §5 is resolved, every stage has its departure block, every cut-first item is either built or recorded as cut with the sentence the thesis will use.
+- [ ] ADR-0006 committed; `05-security-model.md`, `04-api-contract.md`, `01`/`02`/`00`, `06` §14.11 and `CLAUDE.md` §4/§7/§8 updated; `openapi.json` and Postman current.
+- [ ] Live verification total ≤ 12 turns, each recorded with date and outcome.
+- [ ] Full suites green on the closing date and counted.
+
+---
+
+## Appendix A — Demo walk addition (≤ 4 turns)
+
+1. *"I'm going to Lisbon 10–13 October, two of us, around €90 a night, we like food."* — progress strip (profile, weather, geocode), then **three or four stay cards** with one flagged over budget. *(1 turn)*
+2. Pick the second card — the reply continues in the same bubble: *"Holding Casa do Castelo for 15 minutes…"* *(resume; 1 turn)*
+3. *"Book it and add it to my trip."* — approval card with option, dates, total. Approve. *(2 turns)*
+4. Open **Bookings**: one confirmed row; open the trip: the stay listed on day 1. Set `SUPPLY_PROVIDER=off`, restart, ask the same question: the agent says it cannot search stays — and says so because the tool is absent, not because it was told to.
+
+## Appendix B — Resume wire contract (for `CLAUDE.md` §4.11 when settled)
+
+To be filled from stage 0 and 3 recordings: chunk name, part names and `transient` flags, tool part `state` while suspended, request/response of `POST /agent/chat/resume` and `GET /agent/threads/{id}/pending-selection`, the 400/404 vocabulary, and whether the continuation carries a `start` chunk.

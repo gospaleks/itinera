@@ -34,3 +34,6 @@ Thumbs.db
 .agents/
 .claude/*
 !.claude/skills/
+
+# demo preparation notes — personal, not part of the project record
+demo-prep/
