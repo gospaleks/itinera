@@ -51,6 +51,7 @@ read by the model. Boundary 6 is what makes that survivable.
 | Another user's profile or trips | **No** — structurally | No tool accepts a user identifier; the read tools take *no input at all* |
 | The signed-in user's stored preferences | Write only via `update_preferences` | Approval gate (§4) |
 | The signed-in user's saved itineraries | Write only via `save_trip` | Approval gate (§4) |
+| Stay options the traveller is shown | Read only, and **first-party today** | Nothing — and that is the point of the note below |
 | Application secrets | No | Never in a prompt; the Mapbox subprocess receives one variable and no secret of ours (plan 03 stage 1 departure 7) |
 | The conversation transcript | Read by the model by design | Scoped by `resourceId`; ownership checked in first-party code |
 | Money | Mapbox is billable | Per-turn call budget, chat throttle, and an account with no payment method |
@@ -60,6 +61,29 @@ what the assistant says.** It cannot name another user, cannot write without a
 human, and cannot spend beyond the budget. That is a claim about the
 architecture, not about the model's judgement, which is why it is the claim the
 thesis makes.
+
+> **A new surface opens the day the supply catalogue becomes real, and it is
+> written here before it exists so the swap cannot forget it.**
+>
+> `search_stays` (phase 5 stage 0) is in `ToolResultShieldProcessor`'s **trusted**
+> allowlist, and that is correct *while the clause holds*: the options come from
+> a seeded simulation running in-process, which is first-party data by any
+> reading. Plan 05's whole design is that this catalogue is replaceable — one
+> interface, one environment variable — and the moment `SupplySource` is bound to
+> a real provider, an option's `name`, `neighbourhood` and `highlights` become
+> **third-party text that is rendered into cards and read by the model**. That is
+> case B (§3.2) with a nicer costume.
+>
+> So the swap has exactly one security obligation, and it is one line:
+> **`TRAVEL_SUPPLY_TOOL_IDS` comes out of `TRUSTED_TOOL_IDS`.** The allowlist is
+> written so that unknown means untrusted, so removing the entry is sufficient —
+> nothing else needs adding. The note is repeated at the allowlist itself
+> (`src/agent/guardrails/tool-result-shield.processor.ts`), because that is the
+> line an implementer will be looking at.
+>
+> The shield is still not a boundary (§5). What holds if a hostile option name
+> persuades the model of something is what always holds: identity, and the
+> approval gate on anything that writes.
 
 ---
 

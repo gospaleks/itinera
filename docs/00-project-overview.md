@@ -152,10 +152,29 @@ stdio connection carries no per-request identity. The agent reads the signed-in
 caller's own rows through the same tools, bound to different data sources.
 [`docs/adr/0003`](adr/0003-stdio-first-custom-mcp-server.md) is the argument.
 
-### 4.4 Travel supply *(later phase, exposed over MCP)*
+### 4.4 Travel supply *(phase 5, in progress)*
 
-A simulated catalogue of flights, stays, and activities with deterministic
-pricing and availability, plus a booking flow that never touches real money.
+A simulated catalogue of stays and activities with deterministic pricing and
+availability, plus a booking flow that never touches real money. **Flights are
+out of scope**, by decision with the supervisor's constraints in mind: stays and
+activities carry the same demonstration at less than half the data work.
+
+Two things are true so far, and the second is the one worth stating in the
+thesis. The **seam** exists: supply reaches the agent through one interface
+(`SupplySource`) behind one environment variable, so the simulated catalogue can
+be switched off entirely or replaced by a real provider without touching a tool,
+a route, a schema or a screen. And the **selection mechanism** is proven on the
+installed framework: a search *suspends the agent run*, the interface renders the
+options, the user picks one, and the run continues with their choice — which is
+`§3.1` item 6, "where the agent is not confident, it presents options instead of
+choosing", implemented as a framework guarantee rather than a prompt instruction.
+The catalogue behind it is still to be built.
+
+A **Booking.com MCP server** is under consideration as the eventual real
+provider, and is recorded here as a candidate rather than a plan: its
+availability, licensing and pricing are unverified, and researching them is
+explicitly not phase 5's work. The seam is what makes it a later decision instead
+of a rewrite.
 
 ### 4.5 Itinerary output *(persistence built in phase 3; the views are phase 4)*
 
@@ -185,8 +204,8 @@ table belongs in the thesis as-is.
 | Weather forecast | Open-Meteo | **Real** |
 | Currency rates | Frankfurter (ECB) | **Real** |
 | Airports, cities, coordinates, airlines | Open datasets, seeded | **Real** |
-| Flight prices and availability | Deterministic generator | **Simulated** |
-| Accommodation offers | Deterministic generator over real coordinates | **Simulated** |
+| ~~Flight prices and availability~~ | — | **Out of scope** — phase 5 covers stays and activities only |
+| Accommodation offers | Deterministic generator over real coordinates | **Simulated** — behind a seam and an environment switch, so a real provider can replace it (§4.4) |
 | Bookings | Own database | **Simulated** |
 | User profiles and history | Own database (seeded for demo) | **Simulated** |
 | Hostile MCP server, for the security demonstration | Fixture, harness-only | **Simulated, and deliberately unreachable** — registered by `npm run demo:injection` and never by `buildMcpServers`, so no deployment can connect to it ([`05-security-model.md`](05-security-model.md)) |
@@ -210,7 +229,7 @@ The repository advances one phase at a time. Each phase has its own plan in
 | **2** | Agent core: LLM integration, streaming chat endpoint, conversation memory, native weather and currency tools | The agent answers and streams through the API |
 | **3** | MCP integration: Mapbox MCP client, custom `travel-profile` MCP server (tools, resources, prompts, elicitation) | The thesis contribution is demonstrable |
 | **4** | Frontend: chat interface, agent step visibility, approval cards, option selection, map and itinerary views | Demonstrable end-to-end product |
-| **5** | Custom `travel-supply` MCP server, simulated booking flow, approval-gated actions | Depth |
+| **5** | Custom `travel-supply` MCP server, **option selection via tool suspend/resume**, simulated booking flow, approval-gated actions | Depth — and the second of the two human-control primitives |
 | **6** | Evaluation, measurement, security demonstration, thesis writing | Results chapter |
 
 Current phase is recorded in `CLAUDE.md`, section 4.

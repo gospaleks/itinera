@@ -227,19 +227,25 @@ backend/
 │     ├─ eval/                    #   the native-vs-MCP measurement's inputs
 │     │  ├─ currency-eval-set.ts  #     the labelled set behind npm run eval:mcp
 │     │  └─ spans.ts              #     reads mastra_ai_spans; the only reader in src/
-│     └─ travel-profile/          #   the server this project exposes
-│        ├─ travel-profile.constants.ts  # tool ids, resource URIs, prompt names
-│        ├─ travel-profile.types.ts      # the two data seams: profile + trips
-│        ├─ travel-profile.source.ts     # real bindings (UsersService, TripsService)
-│        ├─ travel-profile.demo.ts       # demo bindings (stdio only)
-│        ├─ tool-context.ts              # callerFrom — the one identity read
-│        ├─ elicitation.ts               # confirmWrite, shared by both write tools
-│        ├─ profile.tools.ts             # get_traveler_profile, update_preferences
-│        ├─ trip.tools.ts                # list_past_trips, save_trip
-│        ├─ profile.resources.ts         # the composed MCPServerResources
-│        ├─ trip.resources.ts            # traveler://trips/{id} + its enumeration
-│        ├─ profile.prompts.ts           # plan_trip, refine_itinerary
-│        └─ travel-profile.server.ts     # MCPServer — not in the barrel
+│     ├─ travel-profile/          #   the server this project exposes
+│     │  ├─ travel-profile.constants.ts  # tool ids, resource URIs, prompt names
+│     │  ├─ travel-profile.types.ts      # the two data seams: profile + trips
+│     │  ├─ travel-profile.source.ts     # real bindings (UsersService, TripsService)
+│     │  ├─ travel-profile.demo.ts       # demo bindings (stdio only)
+│     │  ├─ tool-context.ts              # callerFrom — the one identity read
+│     │  ├─ elicitation.ts               # confirmWrite, shared by both write tools
+│     │  ├─ profile.tools.ts             # get_traveler_profile, update_preferences
+│     │  ├─ trip.tools.ts                # list_past_trips, save_trip
+│     │  ├─ profile.resources.ts         # the composed MCPServerResources
+│     │  ├─ trip.resources.ts            # traveler://trips/{id} + its enumeration
+│     │  ├─ profile.prompts.ts           # plan_trip, refine_itinerary
+│     │  └─ travel-profile.server.ts     # MCPServer — not in the barrel
+│     └─ travel-supply/           #   the second server's surface (plan 05)
+│        ├─ travel-supply.constants.ts  # tool ids, the selection mode
+│        ├─ supply-source.ts            # THE seam — one interface, one switch
+│        ├─ supply.schemas.ts           # StayOption, its card projection, and
+│        │                              #   the suspend / resume payloads
+│        └─ travel-supply.tools.ts      # search_stays — suspends or returns
 │
 ├─ test/                          # e2e specs
 ├─ drizzle.config.ts
@@ -345,6 +351,30 @@ is no HTTP request at all.
   `TripsService`, so one combined interface would force the provider to build a
   single object out of two Nest providers and would make either half
   unsubstitutable on its own.
+- **`mcp/travel-supply/` is the second server's surface, and it exists to be
+  replaced.** The simulated catalogue is the part most likely to be swapped for
+  a real provider after the defence, so the supply enters the system through
+  exactly one interface (`SupplySource`) and one environment variable
+  (`SUPPLY_PROVIDER`). Two rules make that structural rather than aspirational,
+  and both are static specs written **before** the code they guard: nothing
+  outside this directory may import `travel-supply/simulation/`, and nothing
+  inside it may call `Math.random` — a catalogue that is not reproducible under
+  `SEED` is a mock rather than a simulation, and that difference is a claim the
+  thesis makes.
+
+  **Off means absent, never a null object.** `SUPPLY_PROVIDER=off` resolves to
+  `TravelAgentDeps.supplySource === undefined`, so the tools are never built. A
+  null-object source would still put them in the agent's set, still ship their
+  JSON Schema to the provider on every turn, and still make the generated prompt
+  claim a capability the deployment does not have — which is the failure mode
+  `renderToolGuidance` was written to prevent. `travel.agent.spec.ts` asserts
+  that the tool set and the prompt are byte-identical with the switch off, and
+  that spec was proven to fail when the switch is eroded.
+
+  Unlike `travel-profile`, the agent and a future stdio entry point may share
+  **one** binding of this interface, because a catalogue holds no per-user data.
+  ADR-0003's demo/real split applies to `bookings`, which is per-user, and that
+  gets its own store when it arrives.
 - **`mcp/eval/` is inputs and readers for a measurement, not a runtime
   concern.** `currency-eval-set.ts` is a labelled fixture in the same spirit as
   `agent/guardrails/eval/`; `spans.ts` is the **only code in `src/` that reads

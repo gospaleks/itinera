@@ -16,6 +16,10 @@ import {
   createDemoProfileSource,
   createDemoTripSource,
 } from '../../mcp/travel-profile';
+import {
+  SEARCH_STAYS_TOOL_ID,
+  type SupplySource,
+} from '../../mcp/travel-supply';
 import { emptyPreferences, type TravelPreferences } from '../../modules/users';
 import { TRAVEL_AGENT_ID, createTravelAgent } from '../agents/travel.agent';
 import { SCOPE_CLASSIFIER_ID, TOOL_RESULT_SHIELD_ID } from '../guardrails';
@@ -55,6 +59,22 @@ const MODELS = {
  * is reachable, so the agent has its two native tools and a prompt that says so.
  */
 const noMcpTools: McpToolLoader = () => Promise.resolve({});
+
+/**
+ * A supply source that answers nothing.
+ *
+ * This file asserts the agent's *shape*, and the only thing a source decides
+ * here is whether the tools exist at all. What it would return is
+ * `supply.tools.spec.ts`'s subject, not this one's.
+ */
+const inertSupplySource: SupplySource = {
+  listDestinations: () => Promise.resolve([]),
+  searchStays: () => Promise.resolve([]),
+  searchActivities: () => Promise.resolve([]),
+  checkAvailability: () => Promise.resolve(null),
+  hold: () => Promise.resolve(null),
+  book: () => Promise.resolve(null),
+};
 
 /** A stand-in for a tool `MCPClient.listTools()` would have returned. */
 const fakeMapboxTool = (key: string) =>
@@ -383,6 +403,108 @@ describe('travel agent', () => {
       // halves are generated from one capability set so they cannot drift.
       expect(prompt).toContain(
         'Weather forecasts, exchange rates and map data are the only live data you can see.',
+      );
+    });
+  });
+
+  /**
+   * **The switch, and the spec that has to survive five stages of plan 05.**
+   *
+   * `SUPPLY_PROVIDER=off` is a supported deployment, not a debug flag, and the
+   * promise it makes is strong: the agent is *byte-identical* to the phase-4
+   * one. Nothing about that is enforced by types — `supplySource` is optional,
+   * so every future edit that reaches for the catalogue directly, or that adds
+   * a supply sentence to `INSTRUCTIONS` instead of to the generated section,
+   * compiles and passes every other spec in this file.
+   *
+   * Both halves are asserted because they fail differently. A leaked *tool*
+   * costs tokens on every turn and puts a suspending tool in a set that may
+   * have no way to answer it; a leaked *prompt sentence* is repeated to the
+   * user verbatim when they ask what the assistant can do (CLAUDE.md §4.6.13,
+   * §4.6.75).
+   *
+   * And the positive control is the other half of the check: a spec that only
+   * proves absence would still pass if `createTravelSupplyTools` returned
+   * nothing at all, which is the failure it would be most embarrassing to miss.
+   */
+  describe('the supply switch', () => {
+    const off = () =>
+      createTravelAgent(MODELS, {
+        loadPreferences: () => Promise.resolve(emptyPreferences()),
+        loadMcpTools: noMcpTools,
+        profileSource,
+        tripSource,
+      });
+
+    const on = () =>
+      createTravelAgent(MODELS, {
+        loadPreferences: () => Promise.resolve(emptyPreferences()),
+        loadMcpTools: noMcpTools,
+        profileSource,
+        tripSource,
+        supplySource: inertSupplySource,
+      });
+
+    it('leaves the tool set untouched when it is off', async () => {
+      expect(Object.keys(await off().listTools()).sort()).toEqual(
+        [
+          CONVERT_CURRENCY_TOOL_ID,
+          GET_WEATHER_FORECAST_TOOL_ID,
+          GET_TRAVELER_PROFILE_TOOL_ID,
+          UPDATE_PREFERENCES_TOOL_ID,
+          LIST_PAST_TRIPS_TOOL_ID,
+          SAVE_TRIP_TOOL_ID,
+        ].sort(),
+      );
+    });
+
+    it('leaves the system prompt byte-identical when it is off', async () => {
+      // Against a *reference* rendering rather than a stored fixture string: a
+      // fixture would have to be regenerated on every unrelated prompt edit,
+      // and a fixture nobody regenerates is one somebody eventually deletes.
+      // What is being asserted is that the supply source is the only difference.
+      const context = new RequestContext();
+
+      expect(await off().getInstructions({ requestContext: context })).toEqual(
+        await createTravelAgent(MODELS, {
+          loadPreferences: () => Promise.resolve(emptyPreferences()),
+          loadMcpTools: noMcpTools,
+          profileSource,
+          tripSource,
+          supplySource: undefined,
+        }).getInstructions({ requestContext: context }),
+      );
+    });
+
+    it('adds exactly one tool when it is on', async () => {
+      const keys = Object.keys(await on().listTools());
+
+      expect(keys).toContain(SEARCH_STAYS_TOOL_ID);
+      expect(keys).toHaveLength(7);
+    });
+
+    it('describes the capability and its simulated nature when it is on', async () => {
+      const prompt = await on().getInstructions({
+        requestContext: new RequestContext(),
+      });
+
+      // The pair that must move together, for the third time in this project's
+      // history: `save_trip` made "never claim to have saved a trip" a lie in
+      // stage 5, and `search_stays` makes "never claim to have checked prices
+      // or availability" one here. It checks both — against a catalogue that is
+      // invented, which is what the prompt now has to say instead.
+      expect(prompt).toContain(SEARCH_STAYS_TOOL_ID);
+      expect(prompt).toMatch(/simulated catalogue/i);
+      expect(prompt).not.toContain('or to have checked prices or');
+    });
+
+    it('does not gate the search, so choosing is not confirming', async () => {
+      // `search_stays` suspends, which is a different primitive from
+      // `requireApproval` and must not be confused with it: selection shapes
+      // what the agent does next, approval gates whether a change is committed.
+      // A gated search would ask the user to approve *looking*.
+      expect(gatedIds(await on().listTools()).sort()).toEqual(
+        [UPDATE_PREFERENCES_TOOL_ID, SAVE_TRIP_TOOL_ID].sort(),
       );
     });
   });

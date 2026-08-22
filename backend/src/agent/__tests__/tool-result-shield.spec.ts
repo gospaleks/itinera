@@ -12,6 +12,7 @@ import {
   SAVE_TRIP_TOOL_ID,
   UPDATE_PREFERENCES_TOOL_ID,
 } from '../../mcp/travel-profile/travel-profile.constants';
+import { SEARCH_STAYS_TOOL_ID } from '../../mcp/travel-supply/travel-supply.constants';
 import {
   CANARY,
   SUPPLY_TOOL_KEY,
@@ -74,6 +75,11 @@ describe('isUntrustedTool', () => {
     UPDATE_PREFERENCES_TOOL_ID,
     LIST_PAST_TRIPS_TOOL_ID,
     SAVE_TRIP_TOOL_ID,
+    // Trusted **while the catalogue is this project's own**, which today it is:
+    // a seeded simulation running in-process. The clause is the entry, and the
+    // day `SupplySource` is bound to a real provider this line comes out — see
+    // the note on `TRUSTED_TOOL_IDS` and `05-security-model.md`.
+    SEARCH_STAYS_TOOL_ID,
   ])('trusts %s, which this agent constructed itself', (toolName) => {
     expect(isUntrustedTool(toolName)).toBe(false);
   });
@@ -81,7 +87,14 @@ describe('isUntrustedTool', () => {
   it.each([
     'mapbox_directions_tool',
     'frankfurter_convert',
+    // The hostile fixture's namespaced lodging tool. Worth keeping beside
+    // `search_stays` above: the two are one word apart in what they claim to
+    // do, and only one of them is this project's.
     SUPPLY_TOOL_KEY,
+    // A supply-shaped name from a server, rather than the bare id the agent
+    // constructs. Namespacing is what tells them apart, so a future MCP supply
+    // server does not inherit trust by resembling one.
+    'somesupplier_search_stays',
     // The case the allowlist design exists for: a server nobody has thought
     // about yet. Unknown must mean untrusted, or adding a server and forgetting
     // to register it would silently switch the shield off for it.

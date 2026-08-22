@@ -49,6 +49,20 @@ const agent = createTravelAgent(
     loadMcpTools: () => Promise.resolve({}),
     profileSource: createDemoProfileSource(),
     tripSource: createDemoTripSource(),
+    // **A source is passed so the supply tools are in the walk**, and that is
+    // the whole reason this line exists: `supplySource` is optional, so an
+    // agent built without one has no `search_stays` and this file would report
+    // that every schema is portable while never having looked at the newest
+    // one. The source answers nothing — what it returns is irrelevant here,
+    // only that the tools exist to be inspected.
+    supplySource: {
+      listDestinations: () => Promise.resolve([]),
+      searchStays: () => Promise.resolve([]),
+      searchActivities: () => Promise.resolve([]),
+      checkAvailability: () => Promise.resolve(null),
+      hold: () => Promise.resolve(null),
+      book: () => Promise.resolve(null),
+    },
   },
 );
 
@@ -99,7 +113,7 @@ describe('the agent’s tool schemas, as a function-calling API receives them', 
     // and report that nothing is wrong.
     const tools = await agent.listTools();
 
-    expect(Object.keys(tools).length).toBeGreaterThanOrEqual(6);
+    expect(Object.keys(tools).length).toBeGreaterThanOrEqual(7);
   });
 
   it('uses no non-string enum or const value anywhere in an input schema', async () => {

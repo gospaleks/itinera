@@ -16,6 +16,11 @@ import type {
   TravelProfileSource,
   TravelTripSource,
 } from '../../mcp/travel-profile/travel-profile.types';
+// Deep imports rather than the `../../mcp` barrel, matching the two above: the
+// barrel is `McpModule`'s, and pulling it in here would put the Nest module and
+// `MCPClient` into the import graph of every spec that constructs an agent.
+import type { SupplySource } from '../../mcp/travel-supply/supply-source';
+import { createTravelSupplyTools } from '../../mcp/travel-supply/travel-supply.tools';
 import {
   withTravelProfile,
   type TravelProfileLoader,
@@ -240,6 +245,23 @@ export interface TravelAgentDeps {
    * capability that quietly disappeared.
    */
   tripSource: TravelTripSource;
+  /**
+   * Where `search_stays` looks, or **`undefined` when the supply feature is
+   * off**.
+   *
+   * The one optional *source* here, and the optionality is the switch rather
+   * than a convenience. `SUPPLY_PROVIDER=off` resolves to `undefined`, the tools
+   * are never built, and the agent's set and prompt are byte-identical to what
+   * they were before plan 05 — which a spec asserts, because a switch nobody
+   * checks erodes over five stages.
+   *
+   * A null-object source was the obvious alternative and is wrong: it would
+   * still produce tools, which would still enter the set, still ship their JSON
+   * Schema to the provider on every turn, and still make `renderToolGuidance`
+   * claim a capability the deployment does not have — the exact failure mode
+   * that made the Mapbox sentence conditional (CLAUDE.md §4.6.13).
+   */
+  supplySource?: SupplySource;
   /** The native tools' transport. Empty in production. */
   toolHttp?: ToolHttpDeps;
   /**
@@ -285,6 +307,7 @@ export function createTravelAgent(
     loadMcpTools,
     profileSource,
     tripSource,
+    supplySource,
     toolHttp = {},
     shieldToolResults = true,
   } = deps;
@@ -307,6 +330,15 @@ export function createTravelAgent(
     [LIST_PAST_TRIPS_TOOL_ID]: listPastTrips,
     [SAVE_TRIP_TOOL_ID]: saveTrip,
   } = createTravelTripTools(tripSource);
+
+  // Built here for the same reason the four above are, and **absent entirely**
+  // when the feature is off. `selection: 'suspend'` is the agent binding: the
+  // run pauses with its options and waits for the traveller to choose. The MCP
+  // server gets `'return'` from stage 2, because `tools/call` has no channel on
+  // which a suspension could reach a remote client (plan 05 decision 4.4).
+  const supplyTools = supplySource
+    ? createTravelSupplyTools(supplySource, { selection: 'suspend' })
+    : {};
 
   return new Agent({
     id: TRAVEL_AGENT_ID,
@@ -332,10 +364,15 @@ export function createTravelAgent(
       // The same loader `tools` below awaits, and `McpService` memoises it — so
       // the prompt describes exactly the tools the model is about to be handed,
       // rather than a second opinion about them that could disagree.
-      const base = withToolGuidance(
-        INSTRUCTIONS,
-        Object.keys(await loadMcpTools()),
-      );
+      // The supply ids go in beside the MCP ones because the guidance is
+      // generated from *what resolved*, not from what is configured — the rule
+      // that stops the prompt promising a capability the deployment lacks. With
+      // the feature off `supplyTools` is empty and this is the phase-4 call
+      // unchanged, which is what the byte-identity spec asserts.
+      const base = withToolGuidance(INSTRUCTIONS, [
+        ...Object.keys(await loadMcpTools()),
+        ...Object.keys(supplyTools),
+      ]);
 
       const userId: string | undefined = requestContext.get(
         MASTRA_RESOURCE_ID_KEY,
@@ -424,6 +461,11 @@ export function createTravelAgent(
       // to gate `save_trip` was about UX rather than performance.
       [UPDATE_PREFERENCES_TOOL_ID]: updatePreferences,
       [SAVE_TRIP_TOOL_ID]: saveTrip,
+      // Empty when `SUPPLY_PROVIDER=off`, so the spread is a no-op and the set
+      // is byte-identical to phase 4's. Not wrapped by `wrapMcpTools` for the
+      // same reason the four above are not: these are in-process calls, and the
+      // wrapper's deadline exists for a transport that can hang.
+      ...supplyTools,
       ...wrapMcpTools(await loadMcpTools()),
     }),
     memory: new Memory({

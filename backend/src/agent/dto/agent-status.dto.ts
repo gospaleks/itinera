@@ -13,9 +13,28 @@ import type { AgentStatus } from '../agent.service';
  * the client. Same mechanism that keeps `password_hash` out of a response
  * (docs/03-backend-conventions.md §3).
  */
+/**
+ * What the deployment can do.
+ *
+ * A nested object rather than two flat booleans, because it will grow — plan 05
+ * stage 4 adds bookings behind the same switch — and a client reading
+ * `capabilities.supply` does not have to change when a third arrives.
+ *
+ * **Not optional and not defaulted.** A client that cannot tell "no supply" from
+ * "an older server that does not say" would have to guess, and both guesses are
+ * wrong somewhere: assuming present shows a screen that 404s, assuming absent
+ * hides a feature that works. Making it required means a server that does not
+ * send it fails serialisation here rather than confusing a client there.
+ */
+export const AgentCapabilitiesSchema = z.object({
+  maps: z.boolean(),
+  supply: z.boolean(),
+});
+
 export const AgentStatusResponseSchema = z.object({
   resourceId: z.uuid(),
   agents: z.array(z.string()),
+  capabilities: AgentCapabilitiesSchema,
 });
 
 export type AgentStatusResponse = z.infer<typeof AgentStatusResponseSchema>;
@@ -30,5 +49,9 @@ export function toAgentStatusResponse(
   return {
     resourceId: status.resourceId,
     agents: status.agents,
+    capabilities: {
+      maps: status.capabilities.maps,
+      supply: status.capabilities.supply,
+    },
   };
 }

@@ -1,6 +1,7 @@
 import request from 'supertest';
 import type { App } from 'supertest/types';
 
+import { loadConfiguration } from '../src/config';
 import { createTestApp, uniqueEmail, type TestApp } from './support/test-app';
 
 const PASSWORD = 'correct horse battery staple';
@@ -13,6 +14,7 @@ interface SessionBody {
 interface StatusBody {
   resourceId: string;
   agents: string[];
+  capabilities: { maps: boolean; supply: boolean };
 }
 
 describe('Agent (e2e)', () => {
@@ -91,8 +93,53 @@ describe('Agent (e2e)', () => {
     expect(body.resourceId).toBe(mine.user.id);
     expect(body.resourceId).not.toBe(theirs.user.id);
     // The response schema strips whatever it does not declare, so a spoofed
-    // field cannot be echoed back either.
-    expect(Object.keys(body).sort()).toEqual(['agents', 'resourceId']);
+    // field cannot be echoed back either. Asserted as the **exact** key set
+    // rather than as "does not contain userId", because that is what makes it a
+    // test of the serialiser instead of a test of two names somebody thought of.
+    expect(Object.keys(body).sort()).toEqual([
+      'agents',
+      'capabilities',
+      'resourceId',
+    ]);
+  });
+
+  it('reports what the deployment can do, from configuration', async () => {
+    const session = await register();
+
+    const body = (
+      await request(server)
+        .get('/api/v1/agent/status')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .expect(200)
+    ).body as StatusBody;
+
+    // Booleans, always both present. A client that could not tell "off" from
+    // "an older server that does not say" would have to guess, and both guesses
+    // are wrong somewhere — so the schema makes them required and a server that
+    // omits one fails serialisation here rather than confusing a client there.
+    expect(Object.keys(body.capabilities).sort()).toEqual(['maps', 'supply']);
+
+    // Compared against configuration rather than against a fixed `false`, and
+    // the first draft learned why the hard way: it asserted `maps: false` on
+    // the reasoning that the suite has no Mapbox server. It has no *server* —
+    // `mcpTools` is overridden to the empty loader — but `npm test` loads the
+    // same `.env` as development, so on a machine with a token configured the
+    // assertion failed. A test whose result depends on whose laptop it runs on
+    // is worse than no test.
+    //
+    // What is worth asserting is the **mapping**: the value the route reports
+    // is the value configuration holds, which is what makes this route usable
+    // as a capability probe. Deriving it from a *resolved tool set* instead is
+    // what this design rejects — on a cold process that spawns
+    // `npx @mapbox/mcp-server` and waits for a registry download
+    // (CLAUDE.md §4.6.15), so a client polling status at boot would pay minutes
+    // for a boolean.
+    const config = loadConfiguration();
+
+    expect(body.capabilities).toEqual({
+      maps: config.mcp.mapboxToken !== undefined,
+      supply: config.supply.provider !== 'off',
+    });
   });
 
   it('gives two callers two identities', async () => {

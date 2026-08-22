@@ -153,6 +153,28 @@ export const EnvSchema = z
      * because every spec in the suite runs in exactly that mode.
      */
     MAPBOX_ACCESS_TOKEN: z.string().min(1).optional(),
+
+    // ─── travel supply ──────────────────────────────────────────────
+    /**
+     * Which catalogue of stays and activities the agent may search.
+     *
+     * `off` is a real state, not a debug flag: the supply tools are then never
+     * built, so they are absent from the agent's tool set and from its prompt
+     * rather than present and stubbed. That distinction is the whole point —
+     * a stubbed tool makes the agent claim a capability it does not have
+     * (CLAUDE.md §4.6.13), and its JSON Schema is still paid for on every turn.
+     *
+     * The default is `simulated` because that is the intended deployment. It is
+     * inert until plan 05 stage 1 builds a source to bind: stage 0 constructs
+     * none, so both settings resolve to no supply tools.
+     */
+    SUPPLY_PROVIDER: z.enum(['off', 'simulated']).default('simulated'),
+    /**
+     * Seeds the deterministic catalogue, so the same query returns the same
+     * result on any machine and a thesis figure can cite the seed it was
+     * produced with. Unused until stage 1.
+     */
+    SEED: z.coerce.number().int().default(42),
   })
   .superRefine((env, ctx) => {
     // Two token types exist so that compromising one does not yield the other.

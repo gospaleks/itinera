@@ -7,6 +7,7 @@ import {
   LIST_PAST_TRIPS_TOOL_ID,
   SAVE_TRIP_TOOL_ID,
 } from '../../mcp/travel-profile/travel-profile.constants';
+import { SEARCH_STAYS_TOOL_ID } from '../../mcp/travel-supply/travel-supply.constants';
 import {
   CONVERT_CURRENCY_TOOL_ID,
   GET_WEATHER_FORECAST_TOOL_ID,
@@ -91,11 +92,42 @@ const MAP_GUIDANCE = [
   'message was reached, say so and answer with what you have.',
 ].join('\n');
 
+/**
+ * The accommodation search, when the supply feature is on.
+ *
+ * The two instructions that are not derivable from the tool's own description:
+ * that the pause is the *traveller's* decision and the model must not talk past
+ * it, and that a flagged option is worth saying out loud. A simulation with
+ * deliberate failure cases is pointless if the agent quietly drops the one
+ * option that is over budget instead of explaining it.
+ */
+const SUPPLY_GUIDANCE = [
+  `Use ${SEARCH_STAYS_TOOL_ID} when the traveller wants somewhere to stay and`,
+  'has given a place and dates. It shows them the options and waits for them to',
+  'pick one, so do not choose on their behalf, do not describe the options again',
+  'in your reply, and do not search a second time before they have answered.',
+  'When an option is flagged as sold out, over budget or short of its minimum',
+  'stay, say so plainly rather than leaving it out.',
+].join('\n');
+
 /** What the agent may truthfully claim to see live, given its tools. */
-function liveDataSentence(hasMaps: boolean): string {
-  return hasMaps
-    ? 'Weather forecasts, exchange rates and map data are the only live data you can see.'
-    : 'Weather forecasts and exchange rates are the only live data you can see.';
+function liveDataSentence(hasMaps: boolean, hasSupply: boolean): string {
+  const live = [
+    'Weather forecasts',
+    'exchange rates',
+    ...(hasMaps ? ['map data'] : []),
+  ];
+
+  const sentence = `${live.slice(0, -1).join(', ')} and ${live[live.length - 1]} are the only live data you can see.`;
+
+  // The supply catalogue is emphatically *not* live data, so it is named in its
+  // own sentence rather than added to that list. Saying "simulated" once, here,
+  // is what stops the agent presenting a generated price as a real one — the
+  // same reason `save_trip` shipping made the old "never claim to have saved a
+  // trip" line a lie that would have been repeated to users verbatim.
+  return hasSupply
+    ? `${sentence}\nPlaces to stay come from a simulated catalogue: the prices and availability are realistic but invented, and you must say so if the traveller might take them for real offers.`
+    : sentence;
 }
 
 /**
@@ -126,11 +158,19 @@ export function renderToolGuidance(mcpToolIds: readonly string[]): string {
     (id) => serverNameOf(id) === MAPBOX_SERVER_NAME,
   );
 
+  // Keyed on the tool being present, never on `SUPPLY_PROVIDER` — the prompt is
+  // generated from what resolved, and reading configuration here would let the
+  // two disagree in exactly the way `hasMaps` was corrected to prevent. The
+  // supply ids reach this function through the same list as the MCP ones,
+  // because `createTravelSupplyTools` returns `{}` when the feature is off.
+  const hasSupply = mcpToolIds.includes(SEARCH_STAYS_TOOL_ID);
+
   return [
     '## Tools',
     '',
     NATIVE_GUIDANCE,
     ...(hasMaps ? ['', MAP_GUIDANCE] : []),
+    ...(hasSupply ? ['', SUPPLY_GUIDANCE] : []),
     '',
     'All of these call live services, so prefer them over recalling figures',
     'from memory. When a forecast resolved to a different place than the user',
@@ -151,19 +191,37 @@ export function renderToolGuidance(mcpToolIds: readonly string[]): string {
     // user asking whether their plan could be kept. What remains is the half
     // that is still true — nothing is ever booked and no price or availability
     // is ever checked.
-    'Never claim to have booked anything, or to have checked prices or',
-    'availability.',
+    // **The second half of this sentence goes when the supply tools arrive**,
+    // and for the third time now: "or to have saved a trip" went in stage 5,
+    // and "or to have checked prices or availability" goes here, because
+    // `search_stays` does check both — against a simulated catalogue, which is
+    // what the honesty sentence below then has to say instead. Never claiming
+    // to have *booked* remains true until stage 4 and is true even after it,
+    // since a booking there is a row rather than a reservation anywhere.
+    ...(hasSupply
+      ? ['Never claim to have booked anything anywhere.']
+      : [
+          'Never claim to have booked anything, or to have checked prices or',
+          'availability.',
+        ]),
     'You cannot browse the web, read email, or see anything about the user',
     'beyond their saved profile, their saved trips, and this conversation.',
-    liveDataSentence(hasMaps),
+    liveDataSentence(hasMaps, hasSupply),
     'If you do not know something, say so.',
   ].join('\n');
 }
 
-/** The agent's instructions with the generated tool and honesty sections. */
+/**
+ * The agent's instructions with the generated tool and honesty sections.
+ *
+ * `toolIds` is every *discovered or optional* tool the agent resolved this turn
+ * — the namespaced MCP keys and, since plan 05, the supply tool ids. The always
+ * present ones are not in it and never were: they are constructed rather than
+ * discovered, so their presence is not a question this function has to ask.
+ */
 export function withToolGuidance(
   base: string,
-  mcpToolIds: readonly string[],
+  toolIds: readonly string[],
 ): string {
-  return `${base}\n\n${renderToolGuidance(mcpToolIds)}`;
+  return `${base}\n\n${renderToolGuidance(toolIds)}`;
 }

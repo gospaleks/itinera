@@ -217,6 +217,43 @@ export const PendingApprovalResponseSchema = z.object({
   pending: PendingApprovalSchema.nullable(),
 })
 
+/**
+ * `GET /agent/status`, and the only part of it anything reads.
+ *
+ * ## What `capabilities` is for
+ *
+ * The backend can be deployed with the travel-supply feature off
+ * (`SUPPLY_PROVIDER=off`) or with no Mapbox token, and in both cases the tools
+ * are **absent** rather than stubbed — the agent then truthfully says it cannot
+ * search stays, because it has no tool to do it with. A client that rendered a
+ * bookings screen against such a deployment would be offering a door to a room
+ * that is not there.
+ *
+ * ## Read it once
+ *
+ * It comes from configuration on the server, so it cannot change while the
+ * process is running. `staleTime: Infinity` in the hook, and no invalidation
+ * anywhere: a capability that flipped mid-session would mean the API restarted
+ * under the tab, and a reload is the honest response to that.
+ *
+ * Both booleans are **required**, deliberately. A client that could not tell
+ * "off" from "an older server that does not say" would have to guess, and both
+ * guesses are wrong somewhere.
+ */
+export const AgentCapabilitiesSchema = z.object({
+  maps: z.boolean(),
+  supply: z.boolean(),
+})
+
+export const AgentStatusSchema = z.object({
+  resourceId: z.uuid(),
+  agents: z.array(z.string()),
+  capabilities: AgentCapabilitiesSchema,
+})
+
+export type AgentCapabilities = z.infer<typeof AgentCapabilitiesSchema>
+export type AgentStatus = z.infer<typeof AgentStatusSchema>
+
 // ---------------------------------------------------------------------------
 // Form shapes
 // ---------------------------------------------------------------------------

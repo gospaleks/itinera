@@ -9,6 +9,7 @@ import {
   createUserProfileSource,
   createUserTripSource,
   type McpToolLoader,
+  type SupplySource,
   type TravelProfileSource,
   type TravelTripSource,
 } from '../mcp';
@@ -119,6 +120,17 @@ export interface MastraDependencies {
    * system prompt says so — and then reports that nothing could be saved.
    */
   tripSource: TravelTripSource;
+  /**
+   * Where `search_stays` looks, or absent when the supply feature is off.
+   *
+   * **The one optional source, and the only one whose absence is a supported
+   * deployment** rather than a mistake. The three above are required because
+   * forgetting one produces an agent that has silently lost a capability its
+   * prompt still claims; this one cannot do that, because the prompt is
+   * generated from the tools that resolved and says nothing about stays when
+   * there are none. `SUPPLY_PROVIDER=off` is exactly this field being absent.
+   */
+  supplySource?: SupplySource;
 }
 
 /**
@@ -170,6 +182,7 @@ export function createMastra(
           loadMcpTools: deps.loadMcpTools,
           profileSource: deps.profileSource,
           tripSource: deps.tripSource,
+          supplySource: deps.supplySource,
           toolHttp: overrides.toolHttp,
           shieldToolResults: overrides.shieldToolResults,
         },
@@ -210,5 +223,15 @@ export const mastraProvider: Provider = {
       // belong to the caller. The agent never reaches the repository, so there
       // is no path by which a tool could read a row without that check.
       tripSource: createUserTripSource(trips),
+      // **Nothing to bind yet, on either setting**, and that is stage 0's state
+      // rather than an oversight. Plan 05 stage 1 replaces this with
+      // `config.supply.provider === 'simulated' ? createSimulatedSupplySource(
+      // config.supply.seed) : undefined` — until then both settings resolve to
+      // no source, so `SUPPLY_PROVIDER` is validated, mapped and inert.
+      //
+      // Written as an explicit `undefined` rather than omitted, because an
+      // omitted optional field is indistinguishable from one nobody has got to
+      // and this one is waiting on a named commit.
+      supplySource: undefined,
     }),
 };

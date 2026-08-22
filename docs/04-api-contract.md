@@ -586,14 +586,18 @@ bearer token stays in the `Authorization` header and out of URLs and logs
 
 ### 6.1 `GET /agent/status` — Bearer
 
-Reports the identity the agent runtime resolved for the caller, and which
-agents are registered on it.
+Reports the identity the agent runtime resolved for the caller, which agents are
+registered on it, and what this deployment can do.
 
 ```jsonc
 // 200 OK — AgentStatusResponseSchema
 {
   "resourceId": "0199c0de-0000-7000-8000-000000000001",  // the caller's own user id
-  "agents": ["travel"]                                   // ids of the registered agents
+  "agents": ["travel"],                                  // ids of the registered agents
+  "capabilities": {
+    "maps": true,      // MAPBOX_ACCESS_TOKEN is configured
+    "supply": true     // SUPPLY_PROVIDER is not "off"
+  }
 }
 ```
 
@@ -606,6 +610,25 @@ the client — the same mechanism that keeps `password_hash` out of a response
 boundary observable: an e2e spec calls it with one user's token and another
 user's id planted in both the query and the body, and asserts the response is
 unchanged.
+
+**`capabilities` says what is switched on, not what has connected**, and that is
+a deliberate limitation rather than an approximation. Both booleans are read
+from configuration, so the route stays synchronous and cheap: deriving `maps`
+from the *resolved* MCP tool set would be more accurate and would, on a cold
+process, spawn `npx -y @mapbox/mcp-server` and wait for a registry download
+(`CLAUDE.md` §4.6.15) — so a client polling status at boot would pay minutes for
+a boolean. The cost is that a configured token whose server later fails to start
+still reports `maps: true`, which is the better error to make: the alternative
+reports `false` for a deployment that is merely slow.
+
+Both fields are **required**. A client that could not tell "the feature is off"
+from "an older server that does not say" would have to guess, and both guesses
+are wrong somewhere — assuming present shows a screen that 404s, assuming absent
+hides a feature that works. Read it once per session: it comes from
+configuration, so it cannot change while the process is running.
+
+*Added in phase 5 stage 0. Path and operation counts did not change; only this
+response schema did.*
 
 ### 6.2 `POST /agent/chat` — Bearer
 

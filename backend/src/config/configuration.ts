@@ -65,6 +65,18 @@ export interface AppConfiguration {
     /** Absent means the Mapbox server is not registered at all. */
     mapboxToken?: string;
   };
+  /**
+   * Where the agent's stays and activities come from.
+   *
+   * Its own block for the same reason `mcp` is: the consumer is
+   * `src/mcp/travel-supply/`, and a future real provider would add credentials
+   * here rather than to `agent`. `off` means the supply tools are never built —
+   * see the reasoning on `SUPPLY_PROVIDER` in `env.schema.ts`.
+   */
+  supply: {
+    provider: Env['SUPPLY_PROVIDER'];
+    seed: number;
+  };
 }
 
 /**
@@ -120,6 +132,10 @@ export function buildConfiguration(env: Env): AppConfiguration {
     },
     mcp: {
       mapboxToken: env.MAPBOX_ACCESS_TOKEN,
+    },
+    supply: {
+      provider: env.SUPPLY_PROVIDER,
+      seed: env.SEED,
     },
   };
 }

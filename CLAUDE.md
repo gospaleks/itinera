@@ -39,6 +39,7 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
 | [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Complete.** Read it for how the agent was built and why — Mastra runtime, streaming chat, memory threads, native tools, scope guardrail, tracing. Every stage records its departures from the written plan, and several correct it. |
 | [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | **Complete.** Read it before touching anything MCP. Its §5 records which API facts were verified against installed packages and which turned out to be drift; every stage records its departures, and several correct the plan rather than the code. Stage 7 is closed as further work with a cost assessment. |
+| [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md) | **Active.** Travel supply, option selection via tool suspend/resume, simulated booking. Written outside the repository and verified at stage 0, which **corrected five of its §5 API facts and three of its file paths** — read the reconciliation note at the top of §5 and stage 0's departure block before trusting anything else in it. |
 | [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md) | **Complete.** The record of *why* the frontend is built the way it is — stack decisions D1–D8, the verified wire contract, the Design blueprint. For *how* to write frontend code, read `06` below instead; it is the finalised authority and this plan defers to it. Its §5 pins were written before installing and four were wrong; every stage carries a departure block, and several correct the plan rather than the code. |
 | [`docs/05-security-model.md`](docs/05-security-model.md) | Before touching anything an untrusted party can reach — a tool result, a tool description, an MCP server definition. The threat model for the agentic surface, what actually stops each attack, and the one mitigation that is deliberately *not* a boundary. |
 | [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) | **Finalised.** Before writing any frontend code — the way `03-backend-conventions.md` is read before backend code. Folder and naming law, the `import.meta.env` boundary and its one carve-out, the data layer, the D8 form law, the layout law, the chat law, what the smoke suite covers and what it deliberately does not, and the table of where plan 04 is wrong. Its subsection numbers are cited from source comments — **never renumber one**. |
@@ -66,9 +67,10 @@ of `frontend-design` and `vercel-react-best-practices`, are in
 [`docs/07-agent-skills.md`](docs/07-agent-skills.md) §4.
 
 Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named in
-section 4 below. **There is currently no active plan** — 01, 02, 03 and 04 are
-all complete, and `05` is written when phase 5 begins, not before (§5.2). What
-phase 5 inherits is §4.9.
+section 4 below. **The active plan is
+[`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md)** — 01, 02, 03
+and 04 are all complete. What phase 5 inherited is §4.9; what its stage 0
+settled is §4.10.
 
 ---
 
@@ -119,7 +121,19 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > a session that trusts a stale checklist will redo or skip work. Tick a box in
 > the same commit that earns it.
 
-- **Phase:** 4 of 6 — *Frontend* — is **COMPLETE**, all six stages, on
+- **Phase:** 5 of 6 — *Travel supply, option selection and simulated booking* —
+  is **IN PROGRESS** on [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md).
+  **Stage 0 is complete** and it was the phase gate: a tool suspend produces a
+  resumable run on the installed bundle, proven end to end with **zero live
+  model turns**, so decision 4.2's fallback is never spent and stages 3 and 5
+  keep the shape they were planned in. It also landed the `SupplySource` seam and
+  the `SUPPLY_PROVIDER` switch, the `search_stays` suspend skeleton behind that
+  switch, and `capabilities` on `GET /agent/status`. The facts it settled are in
+  **§4.10**, and five of them **correct plan 05 §5** — the plan's departure block
+  and its `[verify at install]` lines are reconciled in the same commit. Suite is
+  **741** (528 unit + 213 e2e), `openapi.json` unchanged at 23 paths / 30
+  operations.
+- **Phase 4 of 6** — *Frontend* — is **COMPLETE**, all six stages, on
   [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md). **What phase 5
   inherits is §4.9.** **Stages 0 and 1 are
   complete**: `frontend/` is scaffolded and runnable, three agent skills are
@@ -223,10 +237,13 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   single table of where following the plan literally produces broken code. **That
   conventions document, not this plan, is now the authority** for how the
   frontend is written.
-- **Focus:** none — phase 4 closed on 2026-08-20 and phase 5 has no plan yet.
-  The backend is feature-complete for phases 1–3, and phase 4 added **no backend
-  endpoint** — the frontend consumes the existing 30 operations only. §4.7 is the
-  wire contract it was written against; §4.9 is what phase 5 inherits.
+- **Active plan:** [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md),
+  stage 0 complete, **stage 1 next** (the seeded deterministic catalogue). Read
+  its §5 *with the reconciliation note at the top of it* — stage 0 corrected five
+  of its `[verify at install]` lines and three of its file paths, and every stage
+  from 3 onward is written against the corrected version.
+- **Focus:** phase 5 stage 1. §4.9 is what the phase inherited; §4.10 is what
+  stage 0 settled.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -2733,6 +2750,142 @@ right.
    durable is the open piece of this, and it means writing into the message list
    from inside the agent run.
 
+### 4.10 Plan 05 progress
+
+| Stage | Scope | State |
+|---|---|---|
+| 0 | Suspend/resume spine verification + `SupplySource` seam + `SUPPLY_PROVIDER` switch | **complete** |
+| 1 | Seeded deterministic catalogue | *next* |
+| 2 | `travel-supply` MCP server + stdio entry point + Inspector | |
+| 3 | Option selection end-to-end on the backend | |
+| 4 | `bookings` table, holds, approval-gated booking | |
+| 5 | Frontend: option cards, resume, rehydration, bookings | |
+| 6 | Hardening, documents, ADR-0006 | |
+
+Facts stage 0 settled — the same "not re-derivable from one file" category as
+§4.2. The first five **correct plan 05 §5**, which was written outside the
+repository; its departure block and its `[verify at install]` lines are
+reconciled, so read the plan *after* this table rather than instead of it.
+
+1. **The suspend/resume spine works, and the fallback was never spent.**
+   `test/agent-suspend.e2e-spec.ts` went green on its first run, 13/13: a tool
+   suspends, the run is discoverable from `mastra_workflow_snapshot`,
+   `resumeStream` continues it, and a **second application against the same
+   database** resumes a run the first suspended. Zero live model turns. So plan
+   05 decision 4.2 (selection *is* a framework suspend) is confirmed available
+   rather than hoped for, and stages 3 and 5 keep their planned shape.
+2. **A suspend emits ONE part and never touches the tool part**, where an
+   approval emits two and does. `convertMastraChunkToAISDKv6` special-cases
+   `tool-call-approval` and returns `[tool-approval-request,
+   data-tool-call-approval]` (`@mastra/ai-sdk/dist/index.js:9194-9213`);
+   `tool-call-suspended` falls through to the single-part switch at
+   `:9022-9033`. It carries **no `transient` flag**, so it does reach
+   `message.parts` live. But nothing sets `toolInvocation.state`, so the tool
+   part stays `input-available` — **indistinguishable from a call still
+   running** — and `ai@6`'s tool-part `state` union has no `suspended` member, so
+   this is structural rather than an omission. **Consequence:** the card source
+   is not "data part *or* tool part" as the plan has it; it is **live → the data
+   part, reloaded → the snapshot**, with no third option. And cutting stage 5's
+   rehydration does not lose the cards, it leaves a card stuck at
+   `input-available` forever with `activityPhase` reporting "Gathering data…"
+   beside it — a hang, not an absence.
+3. **`args` and `suspendPayload` are mutually exclusive** on a
+   `listSuspendedRuns` entry (`agent-Dj30gJa3.js:34243-34257`): an approval entry
+   carries `args`, a suspension carries `suspendPayload`. The plan says both.
+   **This is a trap for stage 3:** `ApprovalsService.pendingCallOf` requires
+   `isArgsRecord(call.args)` to match, so the shared predicate decision 4.3 wants
+   to extract would **silently skip every suspension**. Branch on
+   `requiresApproval` before validating the payload. Two smaller facts from the
+   same read: `listSuspendedRuns` throws without a persistent store, and it
+   full-scans workflow runs and filters in memory.
+4. **Mastra #10439 is fixed, conditionally — so a suspending tool *may* declare
+   an `outputSchema`.** `skiptOutputValidation = !!(typeof output ===
+   "undefined" && suspendData)` (`tool-qGw4ZhYO.js:671-679`), so the bypass holds
+   only while the tool returns `undefined` after suspending. `search_stays`
+   declares none anyway, and that is now a **choice**: a declared schema would
+   make the return-`undefined` invariant load-bearing at a distance, where a
+   later edit fails validation instead of failing visibly. All three arms are
+   pinned in `supply.tools.spec.ts`.
+5. **Mastra #11531 is NOT fixed for ordinary tools, and `withSelfContainedResume`
+   was deliberately not built.** The continuation carries `tool-output-available`
+   with **no** preceding `tool-input-available` — asserted on the bytes. It does
+   not break this application, because `useChat` keeps the assistant message
+   across both requests (§4.8.57), so the tool part is already in client state.
+   **What stage 5 must not do is resume from an empty transcript.** The
+   continuation also carries no `start` chunk (`agent-Dj30gJa3.js:25752`), so a
+   selection resume merges into the message on screen exactly as an approval one
+   does.
+6. **`context.agent.suspend`, not top-level — and do not annotate the second
+   parameter.** `ToolExecutionContext` nests both `suspend` and `resumeData`
+   under `agent` (`dist/tools/types.d.ts:146-160, 454-478`); the runtime builds
+   them flat and the `Tool` constructor normalises before `execute` sees them
+   (`tool-qGw4ZhYO.js:614-631`). Annotating `context` as a bare
+   `ToolExecutionContext` widens both to `unknown` and the whole function fails
+   to assign, with an error that names the context rather than the annotation.
+   Leave both parameters uninferred and let `suspendSchema`/`resumeSchema` type
+   them. Related: **Mastra validates `resumeData` against `resumeSchema` before
+   `execute` runs**, so a malformed answer is an error object and the body never
+   sees it — which is what lets stage 3 treat "an option id that was never
+   offered" as a validation failure rather than something the tool must police.
+7. **Off is absence, never a null object.** `SUPPLY_PROVIDER=off` resolves to
+   `TravelAgentDeps.supplySource === undefined`, so the tools are never built.
+   The plan's `createNullSupplySource()` is **not built and must not be**: it
+   would still produce tools, which still enter the set, still ship their JSON
+   Schema on every turn, and still make the prompt claim a capability the
+   deployment lacks (§4.6.13). `travel.agent.spec.ts` → *the supply switch* is
+   the guard, and it was **proven to fail** when the switch is eroded.
+8. **The supply sentence was pulled forward into `renderToolGuidance` from stage
+   3**, because the byte-identity spec compares the generated prompt and the
+   sentence has to exist for that spec to guard anything. It gates on a
+   `search_stays` id being present, never on configuration — the same correction
+   `hasMaps` already carries (§4.6.47). And the Honesty block's "never claim to
+   have checked prices or availability" is now **conditional**, because
+   `search_stays` does check both: with supply on it becomes "never claim to have
+   booked anything anywhere" plus a sentence saying the catalogue is simulated.
+   **That is the third time a line in that block became a lie when a tool
+   shipped** (§4.6.75, and `save_trip` in stage 5), so it is now a pattern in the
+   code rather than a thing to remember.
+9. **`capabilities` on `GET /agent/status` is read from configuration**, so
+   `AgentService.getStatus` stays synchronous and injects no loader. Deriving
+   `maps` from the resolved MCP tool set would be more accurate and would, on a
+   cold process, spawn `npx -y @mapbox/mcp-server` and wait for a registry
+   download (§4.6.15) — a client polling status at boot would pay minutes for a
+   boolean. The cost is stated in `04-api-contract.md` §6.1: a configured token
+   whose server later fails still reports `true`. Both fields are required, so a
+   client cannot confuse "off" with "an older server". **The frontend now calls
+   this route** — `useAgentStatus` in `features/chat/hooks/` — and renders
+   nothing from it until stage 5.
+10. **`search_stays` is in `ToolResultShieldProcessor`'s trusted allowlist, with
+    the clause that removes it again.** It is first-party *today*: a seeded
+    simulation running in-process. The moment `SupplySource` is bound to a real
+    provider, option names and highlights become third-party text rendered into
+    cards and read by the model, and `TRAVEL_SUPPLY_TOOL_IDS` must come **out**
+    of that set. Written at the allowlist itself, because that is the line the
+    swap has to touch.
+11. **Two static boundary specs were written before the code they guard**, which
+    is the only ordering that works: `supply-boundaries.spec.ts` forbids
+    `Math.random` anywhere under `mcp/travel-supply/` and forbids anything
+    outside that directory from importing `travel-supply/simulation/`. Both were
+    proven to fail. **Each had a defect its negative control found**: the
+    `Math.random` scan first reported *its own test name*, so it now excludes
+    `__tests__`; and the import scan first matched `from '…'` only, so a
+    side-effect `import '…'` walked straight past it — it now matches the
+    specifier, covering all four spellings. A boundary check that knows one of
+    four spellings is one that will one day be green for the wrong reason.
+12. **`npm test` loads the same `.env` as development, and an assertion forgot
+    it.** A spec asserting `capabilities.maps === false` — on the reasoning that
+    the suite has no Mapbox *server* — failed on a machine with a token
+    configured. It compares against `loadConfiguration()` now. `test-app.ts`
+    already said this in prose about `mcpTools`; it is worth restating, because a
+    test whose result depends on whose laptop it runs on is worse than no test.
+13. **The suite is 528 unit + 213 e2e = 741 specs**, green on 2026-08-23.
+    `openapi.json` is unchanged at **23 paths / 30 operations** — stage 0 adds no
+    route, only a response field — and both export scripts were run. The
+    pre-existing `tsc` error count (§4.6.8) is still **12**, in the same six
+    files; it briefly reached 39 because `Tool.execute` is optional and every
+    direct call site is a narrowing error, which one helper fixed.
+    `verify:mcp-server` still passes.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -2770,7 +2923,7 @@ Documents already anticipated — create them when their phase begins, not befor
 | ~~`docs/06-frontend-conventions.md`~~ | **Created** at plan 04 stage 0, **finalised** at stage 6 | Frontend folder and naming law, the two enforced boundaries, the Base UI generation, the dev proxy, the data layer, the D8 form law, the layout law, the chat law, the testing decision, and where plan 04 is wrong. Each section was filled by the stage that settled it. Subsection numbers are cited from source comments — add, never renumber |
 | ~~`docs/plans/03-<slug>.md`~~ | **Created and complete** — [`03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | MCP servers and clients, the approval-gated write path, the `trips` table, the native-vs-MCP measurement, the security demonstration |
 | ~~`docs/plans/04-<slug>.md`~~ | **Created and complete** — [`04-frontend.md`](docs/plans/04-frontend.md) | The frontend plan, written against §4.7 |
-| `docs/plans/05-<slug>.md` | Phase 5, when it begins | Not before (§5.2) |
+| ~~`docs/plans/05-<slug>.md`~~ | **Created and active** — [`05-travel-supply.md`](docs/plans/05-travel-supply.md) | Travel supply, option selection via tool suspend/resume, simulated booking. Written outside the repository; stage 0 reconciled its §5 |
 | ~~`docs/eval/`~~ | **Created** — plan 03 stage 4 | Measured results and their protocols. `README.md` is written; everything else in it is generated by an eval script and carries a "do not hand-edit" header |
 
 Creating a document is not finished until it is **registered**: add it to §2
@@ -3033,7 +3186,8 @@ itinera/
 │     ├─ 01-bootstrap-and-auth.md
 │     ├─ 02-agent-core.md
 │     ├─ 03-mcp-integration.md
-│     └─ 04-frontend.md          # active
+│     ├─ 04-frontend.md
+│     └─ 05-travel-supply.md      # active
 ├─ backend/               # NestJS 11 API — see docs/01-architecture.md §3
 │  ├─ src/                #   config, common, database, agent, modules, scripts
 │  │  ├─ agent/           #     Mastra instance, identity contract, /api/v1/agent
@@ -3041,7 +3195,10 @@ itinera/
 │  │  │  └─ tools/        #       native tools + the only outbound HTTP in src/
 │  │  ├─ mcp/             #     MCP clients: server definitions, allowlists, McpModule
 │  │  │  ├─ eval/         #       the native-vs-MCP measurement's fixture + span reader
-│  │  │  └─ travel-profile/ #     the server this project exposes — see adr/0003
+│  │  │  ├─ travel-profile/ #     the server this project exposes — see adr/0003
+│  │  │  └─ travel-supply/  #     the second one (plan 05): the SupplySource
+│  │  │                     #       seam and search_stays. NOTHING outside it
+│  │  │                     #       may import simulation/ — a spec enforces it
 │  │  └─ modules/         #     auth/, users/, mail/, health/, trips/
 │  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file
 │  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin

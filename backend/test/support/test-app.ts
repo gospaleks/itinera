@@ -25,6 +25,7 @@ import {
   createUserTripSource,
   emptyMcpToolLoader,
   type McpToolLoader,
+  type SupplySource,
   type TravelProfileSource,
   type TravelTripSource,
 } from '../../src/mcp';
@@ -135,6 +136,22 @@ export interface TestAppOptions {
    * invisible. A fake would prove neither.
    */
   tripSource?: TravelTripSource;
+
+  /**
+   * Where `search_stays` looks — and **the switch that decides whether it
+   * exists at all**.
+   *
+   * The opposite default to `profileSource` and `tripSource`: leaving it unset
+   * means *no supply tools*, which is `SUPPLY_PROVIDER=off` and is the state
+   * every spec written before plan 05 runs in. That is what makes the byte
+   * identity claim testable — an untouched spec sees the phase-4 agent exactly.
+   *
+   * Pass one for a spec that is *about* supply. It should be a plain object
+   * satisfying `SupplySource`; the real simulated catalogue arrives in stage 1
+   * and is not what these specs want anyway, because a suspend/resume assertion
+   * needs options it chose rather than options a seed produced.
+   */
+  supplySource?: SupplySource;
 }
 
 export interface TestApp {
@@ -183,7 +200,8 @@ export async function createTestApp(
     options.toolHttp ||
     options.mcpTools ||
     options.profileSource ||
-    options.tripSource
+    options.tripSource ||
+    options.supplySource
   ) {
     // `useFactory`, not `useValue`: the instance needs `UsersService` to read the
     // caller's travel profile, and only the container can supply it. A `useValue`
@@ -204,6 +222,9 @@ export async function createTestApp(
             profileSource:
               options.profileSource ?? createUserProfileSource(users),
             tripSource: options.tripSource ?? createUserTripSource(trips),
+            // No `??` fallback, deliberately: unset means *absent*, which is
+            // the supply feature switched off. See the option's own note.
+            supplySource: options.supplySource,
           },
           {
             model: options.agentModel,

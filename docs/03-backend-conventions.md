@@ -618,6 +618,39 @@ proven to fail without the check.
 The general rule: when a predicate decides whether to *record* something rare,
 write the test for the common case first.
 
+### 10.3 A resumed stream is not self-contained
+
+A run that resumes — after a tool approval, and from phase 5 after a tool
+*suspension* — continues into a stream that carries `tool-output-available` with
+**no preceding `tool-input-available`** for the call being resumed. Mastra issue
+#11531 is closed upstream but the fix reached only the background-task replay
+path (`@mastra/core/dist/agent-Dj30gJa3.js:25105-25117`); core repairs the
+*message list* (`:25203-25214`), not the live stream, and `@mastra/ai-sdk` is a
+stateless per-chunk transformer with nothing to re-emit from. Asserted on the
+bytes in `test/agent-suspend.e2e-spec.ts`, not inferred.
+
+**This is survivable only because of where the client stands.** `useChat` keeps
+the assistant message across both HTTP requests, so the tool part is already in
+its state from the opening turn and the output resolves against it. The rule that
+follows is therefore about the *client*, and it belongs here because it is the
+server's stream shape that imposes it:
+
+- **Never resume from an empty transcript.** A client that begins a resume
+  request without the opening turn's messages has no tool part for the output to
+  attach to, and the AI SDK throws rather than inventing one.
+- If that ever becomes necessary, the answer is a `TransformStream` in the resume
+  route re-emitting the input part ahead of the output — the same shape as
+  `withFixedRefusal` in `src/agent/guardrails/tripwire-stream.ts`. It was
+  deliberately **not** built, because a transform that exists for a case nobody
+  has is a transform nobody maintains.
+
+The same read settled two neighbouring facts worth having here. `resumeStream`
+suppresses the `start` chunk (`:25752`), which is what makes a continuation merge
+into the message already on screen. And it validates its target *before*
+streaming — an unknown `runId` or a `toolCallId` that is not suspended throws
+ahead of `prepareAgentStream`, therefore ahead of `writeHead`, so unlike a
+mid-stream tool failure those **can** become a proper error envelope.
+
 ---
 
 ## 11. Comments and documentation

@@ -4,6 +4,7 @@ import type { Processor } from '@mastra/core/processors';
 // convention `agent/tools/mcp-tools.ts` sets: both barrels pull in factories and
 // transports this file has no use for, and it needs four string constants.
 import { TRAVEL_PROFILE_TOOL_IDS } from '../../mcp/travel-profile/travel-profile.constants';
+import { TRAVEL_SUPPLY_TOOL_IDS } from '../../mcp/travel-supply/travel-supply.constants';
 import { CONVERT_CURRENCY_TOOL_ID } from '../tools/convert-currency.tool';
 import { GET_WEATHER_FORECAST_TOOL_ID } from '../tools/get-weather-forecast.tool';
 
@@ -96,6 +97,14 @@ export const SHIELD_NOTICE =
  */
 const TRUSTED_TOOL_IDS: ReadonlySet<string> = new Set<string>([
   ...TRAVEL_PROFILE_TOOL_IDS,
+  // Trusted **while the catalogue is this project's own**, and that clause is
+  // the whole entry. Today `search_stays` returns options generated in-process
+  // by a seeded simulation, which is first-party data by any reading. The day
+  // `SupplySource` is bound to a real provider, option names and highlights
+  // become third-party text that is rendered into cards and read by the model —
+  // and these ids must come **out** of this set. Recorded here as well as in
+  // `05-security-model.md` because this is the line the swap has to touch.
+  ...TRAVEL_SUPPLY_TOOL_IDS,
   GET_WEATHER_FORECAST_TOOL_ID,
   CONVERT_CURRENCY_TOOL_ID,
 ]);

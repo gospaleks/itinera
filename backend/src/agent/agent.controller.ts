@@ -35,11 +35,14 @@ export class AgentController {
   @ApiOperation({
     summary: 'The agent runtime as the authenticated caller sees it',
     description:
-      'Reports the identity the agent acts under and the agents registered on ' +
-      'the runtime. `resourceId` is derived from the verified access token and ' +
-      'from nowhere else: a resourceId or userId sent in the query or the body ' +
-      'is ignored, not merged (CLAUDE.md hard rule 4). `agents` is empty until ' +
-      'the travel agent is registered.',
+      'Reports the identity the agent acts under, the agents registered on the ' +
+      'runtime, and what this deployment can do. `resourceId` is derived from ' +
+      'the verified access token and from nowhere else: a resourceId or userId ' +
+      'sent in the query or the body is ignored, not merged (CLAUDE.md hard ' +
+      'rule 4). `capabilities` is read from configuration, so it says what is ' +
+      'switched on rather than what has connected — a configured Mapbox token ' +
+      'reports `maps: true` even if the server later fails to start. Poll it ' +
+      'once at boot; it does not change while the process is running.',
   })
   @ApiOkResponse({ type: AgentStatusResponseDto })
   status(@CurrentUser() user: RequestUser): AgentStatusResponse {

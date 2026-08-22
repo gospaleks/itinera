@@ -39,3 +39,5 @@ export {
 // The server this project owns. `createTravelProfileServer` is deliberately not
 // among these — see the note in `travel-profile/index.ts`.
 export * from './travel-profile';
+// The second one, from plan 05. Same exclusion will apply to its server.
+export * from './travel-supply';
