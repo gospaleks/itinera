@@ -85,6 +85,35 @@ describe('the travel-supply boundaries', () => {
   });
 
   /**
+   * Nothing under `simulation/` may read the wall clock.
+   *
+   * The twin of the rule above, and it protects the same claim from the other
+   * side. A `new Date()` or a `Date.now()` inside the catalogue makes its
+   * answers depend on *when* they were asked, which breaks reproducibility just
+   * as thoroughly as an unseeded draw and is even harder to see: the specs still
+   * pass, until one of them straddles midnight.
+   *
+   * The current time reaches the simulation as `SupplyContext.now`, injected by
+   * the caller and quantised to whole UTC days by `calendar.ts`. That injection
+   * is also what lets `pricing.spec.ts` hold a check-in still and move *only*
+   * the clock, which is the single-variable experiment the lead-time claim needs.
+   *
+   * `new Date(iso)` and `new Date(Date.UTC(...))` are how `calendar.ts`
+   * legitimately builds dates, so the pattern matches an **empty** argument list
+   * only.
+   */
+  it('reads no wall clock anywhere in the simulation', () => {
+    const offenders = supplyFiles()
+      .filter(({ path }) => path.includes(`${sep}simulation${sep}`))
+      .filter(({ source }) =>
+        /\bnew\s+Date\s*\(\s*\)|\bDate\s*\.\s*now\s*\(/.test(source),
+      )
+      .map(({ path }) => path);
+
+    expect(offenders).toEqual([]);
+  });
+
+  /**
    * Nothing outside `mcp/travel-supply/` may import the simulation.
    *
    * The repository owner's constraint is that the simulated catalogue is the

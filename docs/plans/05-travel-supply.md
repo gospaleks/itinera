@@ -203,11 +203,116 @@ Each stage lists goal, tasks, files, the **cut-first** item, what it settles for
 
 **Settles for later stages.** The option shape (`StayOption`, `ActivityOption` Zod schemas in `supply.schemas.ts`, shared by tools, MCP resources, the bookings table's snapshot column and the frontend) and the seed contract.
 
+> **Departures from this stage as written, recorded 2026-08-23.**
+>
+> **1. The provider is still not bound, and that is stage 3's job now.** As
+> written, `mastra.provider.ts:235`'s own comment says stage 1 replaces its
+> `supplySource: undefined` with a ternary on `config.supply.provider`. It does
+> not. `travel.agent.ts` builds the tools with `selection: 'suspend'` the moment
+> a source exists, and `SUPPLY_PROVIDER` defaults to `simulated` — so binding one
+> now would ship, on every developer's machine, an agent whose `search_stays`
+> pauses a real chat turn with nothing able to answer it: the resume route is
+> stage 3 and the cards are stage 5. That is §4.10.2's hang, which is worse than
+> the feature being absent. The marker was retargeted rather than left to rot
+> (conventions §11.1). **Consequence:** `config.supply.seed` still has no
+> production reader at the end of stage 1, and that is intended.
+>
+> **2. The capacity calendar is cut** — this stage's own named cut-first item.
+> `sold_out` is a seeded roll per (option, dates), reproducible but not a
+> consequence of earlier holds. Holds arrive in stage 4, so a per-day inventory
+> would have had no writer. The sentence for the thesis: *availability is
+> simulated per query rather than tracked as inventory; the catalogue models
+> demand, not occupancy.*
+>
+> **3. `verify:supply-skeleton` is not built, and its job was done another way.**
+> A script that geocodes ten fixed coordinates can only ever pass after the first
+> run, and a check that cannot fail is a check nobody runs. What it would
+> genuinely have caught is a transposed or mistyped coordinate at curation time —
+> so `destinations.spec.ts` asserts that every district sits within 15 km of its
+> city centre, offline and inside `npm test`. **Proven to fail** by transposing
+> Niška Banja's lat/lon.
+>
+> **4. Activities were built here rather than deferred**, because stage 0 had
+> typed `SupplySource.searchActivities` as `Promise<StayOption[]>` with an inline
+> query object — a placeholder. Carrying that into stage 2, which advertises the
+> method over MCP, would have published a wrong shape. Corrected to
+> `SearchActivitiesInput → Promise<ActivityOption[]>`.
+>
+> **5. `createSimulatedSupplySource` takes no clock**, though this plan (§4.1 and
+> task 3) and stage 0's own doc comment inside `supply-source.ts` all promised
+> `(seed, clock)`. `SupplyContext.now` already carries the clock *per call* and
+> `travel-supply.tools.ts` already builds it — a constructor clock would be a
+> second source of truth that the context's overrules anyway. It takes an
+> **object** (`{ seed, maxStayOptions? }`), so stage 4 can inject a
+> `BookingStore` without renaming call sites. The stale comment was corrected.
+>
+> **6. `hold` and `book` return `null` and no memory store was built** — against
+> this stage's task 3, and **in agreement with stage 4's own file list**, which
+> creates `booking-store.ts` and `memory-booking-store.ts`. Nothing calls either
+> method: `TRAVEL_SUPPLY_TOOL_IDS` holds one id. An interface with no second
+> binding is speculative structure. A spec pins that both resolve to `null` and
+> neither throws.
+>
+> **7. Task 3's `searchStays({ destinationId, …, type? })` signature is stale
+> twice over.** Stage 0 shipped `destination` as a **free-text place name** —
+> which is *why* name resolution is a stage-1 task at all — and `kind`, not
+> `type`. `SearchStaysInput` wins.
+>
+> **8. Nine simulation files, not four.** `prng`, `calendar`, `geo`, `pricing` +
+> its constants, `catalogue` + its constants, `quote`, `activities` + its
+> constants. Each earns it by being pure and separately testable: `pricing.ts`
+> draws no random number, `catalogue.ts` reads no date, `quote.ts` is the only
+> place the two meet. That separation is what makes each fail-first mutation
+> redden *one* spec by name instead of half the suite.
+>
+> **9. The catalogue quotes in EUR and ignores `SupplyContext.currency`**, a
+> question this plan never settles. The bands are euro-denominated, so stamping a
+> requested code onto them would put a figure on a card wrong by two orders of
+> magnitude, and converting is `convert_currency`'s job against a real central
+> bank. A spec pins that a context asking for RSD still returns `EUR`.
+>
+> **10. A consequence stage 3 must handle, created here.** `checkAvailability`
+> returns a **sold-out option** rather than `null` — `null` means "this id names
+> nothing", and the tool has to be able to say what happened to the option the
+> traveller actually picked. But `travel-supply.tools.ts:299` currently treats
+> only `null` as gone, so a resume on a sold-out choice would report `ok: true`.
+> Stage 3 must add `option.availability !== 'available'` to that branch.
+>
+> **11. Three defects were found by specs rather than by reading, and one was a
+> real bug in shipped code.**
+> - **The normaliser silently ate Greek.** Its kept-alphabet allowlist was
+>   `[a-z0-9]` plus Cyrillic, so Athens's `Αθήνα` alias reduced to the **empty
+>   string**, claimed the empty key, and `resolveDestination('')` answered
+>   *Athens* — every unrecognised query would have resolved to one arbitrary
+>   city. Greek is now in the set and an empty key is refused outright. The
+>   refusal is currently unreachable and is kept anyway, the same shape as
+>   `parseStoredItinerary`'s null branch (§4.6.58): the next alias in an unlisted
+>   script reopens it.
+> - **A max-radius check cannot catch the `cos(lat)` bug.** Dropping the
+>   longitude divisor makes offsets *smaller*, not larger, so the maximum moved
+>   797 m → 790 m and the obvious assertion stayed green while every district was
+>   squashed into an ellipse. Measured: the east/north extent ratio is 1.00–1.03
+>   correct, and 0.73 at Niš / 0.80 at Athens / **0.69 at Vienna** without it —
+>   worse the further north, which is the signature. The spec now asserts the
+>   *shape*, plus a second one that the radius is actually reached.
+> - **Two specs measured the wrong quantity and failed honestly.** The
+>   rating/price correlation was first pooled across cities and kinds, where the
+>   tilt (which is applied within a kind's band in one city) does not exist;
+>   regrouped, it is 3.875 vs 4.098 over 1 054 pairs. And the "one flagged
+>   option" claim first used a Rome budget of €60, which nothing in Rome meets —
+>   that is the *fill* path, not the reserved-slot path. At €150 it is three
+>   available and one at €272, which is the demo the rule exists for. Both cases
+>   are now specs.
+>
+> **12. `npm run lint` was already red on `main`**, from a stage-0 leftover:
+> `poisoned-supply.spec.ts` had an `async` test with no `await`. Fixed here
+> because a gate that is already failing cannot show what this stage broke.
+
 **DoD.**
-- [ ] Determinism, dynamics and failure-case specs green (**unit, no network**).
-- [ ] `StayOption` / `ActivityOption` schemas exported and used by the source; a `toCard()` projection exists for the suspend payload (the part of an option a card needs, see §5 Gemini note).
-- [ ] Attribution for GeoNames in the data file and in `02-tech-stack.md` §5.
-- [ ] Optional `npm run verify:supply-skeleton` checks curated centres against Open-Meteo geocoding within 5 km and prints the diff (**live, 0 model turns, ~10 HTTP calls**).
+- [x] Determinism, dynamics and failure-case specs green (**unit, no network**) — **111 new unit specs**, every mechanical claim proven to fail first.
+- [x] `StayOption` / `ActivityOption` schemas exported and used by the source; `toStayCard` / `toActivityCard` projections exist for the suspend payload, written field by field so widening what is persisted is a visible act.
+- [x] Attribution for GeoNames in the data file and in `02-tech-stack.md` — in a new **§3.10**, not §5, which is a trap table (departure 8 of stage 6's task list; recorded here).
+- [x] ~~Optional `npm run verify:supply-skeleton`~~ — **not built**, replaced by the offline 15 km invariant. Departure 3.
 
 ### Stage 2 — `travel-supply` MCP server + stdio entry point + Inspector
 

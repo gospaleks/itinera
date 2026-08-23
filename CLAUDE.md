@@ -123,6 +123,20 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 5 of 6 — *Travel supply, option selection and simulated booking* —
   is **IN PROGRESS** on [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md).
+  **Stage 1 is complete**: the seeded deterministic catalogue — ten curated
+  GeoNames destinations, `splitmix32` over named streams, the four
+  revenue-management price levers, stays and activities, and
+  `createSimulatedSupplySource` as the one door into `simulation/`. It is
+  **built but not wired**: `mastra.provider.ts` still passes
+  `supplySource: undefined`, because binding it before the resume route exists
+  would pause real chat turns with nothing able to answer them — so the switch
+  now flips in **stage 3**, and the stale marker was retargeted. Its facts are in
+  **§4.10.14–25**; the three worth knowing before touching anything are that the
+  option id is the only channel a destination survives a round trip through
+  (§4.10.15), that `over_budget` is a property of the *question* rather than of
+  the option (§4.10.16), and that a price cannot move within a UTC day
+  (§4.10.17). Suite is **852** (639 unit + 213 e2e), `openapi.json` unchanged at
+  23 paths / 30 operations.
   **Stage 0 is complete** and it was the phase gate: a tool suspend produces a
   resumable run on the installed bundle, proven end to end with **zero live
   model turns**, so decision 4.2's fallback is never spent and stages 3 and 5
@@ -238,12 +252,15 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   conventions document, not this plan, is now the authority** for how the
   frontend is written.
 - **Active plan:** [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md),
-  stage 0 complete, **stage 1 next** (the seeded deterministic catalogue). Read
-  its §5 *with the reconciliation note at the top of it* — stage 0 corrected five
-  of its `[verify at install]` lines and three of its file paths, and every stage
-  from 3 onward is written against the corrected version.
-- **Focus:** phase 5 stage 1. §4.9 is what the phase inherited; §4.10 is what
-  stage 0 settled.
+  stages 0 and 1 complete, **stage 2 next** (the `travel-supply` MCP server, its
+  stdio entry point and the Inspector artifact). Read its §5 *with the
+  reconciliation note at the top of it* — stage 0 corrected five of its
+  `[verify at install]` lines and three of its file paths — and read **stage 1's
+  departure block** before its stage-1 text, which is stale in four places
+  (the `(seed, clock)` signature, `destinationId`/`type` on the search input, the
+  memory booking store, and "§5" as the home of the GeoNames attribution).
+- **Focus:** phase 5 stage 2. §4.9 is what the phase inherited; §4.10 is what
+  stages 0 and 1 settled.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -2755,8 +2772,8 @@ right.
 | Stage | Scope | State |
 |---|---|---|
 | 0 | Suspend/resume spine verification + `SupplySource` seam + `SUPPLY_PROVIDER` switch | **complete** |
-| 1 | Seeded deterministic catalogue | *next* |
-| 2 | `travel-supply` MCP server + stdio entry point + Inspector | |
+| 1 | Seeded deterministic catalogue | **complete** |
+| 2 | `travel-supply` MCP server + stdio entry point + Inspector | *next* |
 | 3 | Option selection end-to-end on the backend | |
 | 4 | `bookings` table, holds, approval-gated booking | |
 | 5 | Frontend: option cards, resume, rehydration, bookings | |
@@ -2885,6 +2902,100 @@ reconciled, so read the plan *after* this table rather than instead of it.
     files; it briefly reached 39 because `Tool.execute` is optional and every
     direct call site is a narrowing error, which one helper fixed.
     `verify:mcp-server` still passes.
+
+Facts stage 1 settled:
+
+14. **The provider is *still* not bound, and that is now a decision.**
+    `mastra.provider.ts` passes `supplySource: undefined` on both settings, and
+    its forward marker was retargeted from stage 1 to **stage 3**. The reason is
+    mechanical: `travel.agent.ts` builds the tools with `selection: 'suspend'`
+    the moment a source exists, and `SUPPLY_PROVIDER` defaults to `simulated` —
+    so binding one before `POST /agent/chat/resume` exists ships an agent that
+    pauses a real chat turn with nothing able to answer it, on every developer's
+    machine. Stage 2 reaches the source *directly* over stdio, where returning is
+    the only option anyway, so nothing before stage 3 needs the wiring.
+    **Consequence: `config.supply.seed` still has no production reader** — read
+    only by specs. Do not "fix" that.
+15. **The option id is the only channel through which a destination survives a
+    round trip**, and the format is therefore load-bearing:
+    `stay_<destinationId>_<nn>` (`act_` for activities), parsed by splitting on
+    underscores. `checkAvailability` receives `{ optionId, checkIn, nights }` and
+    nothing else, so an id that cannot be parsed back is an option the traveller
+    can pick and the server can never find again. **A destination id may not
+    contain `_`**, which its Zod pattern enforces and a spec proves by adding one.
+    Nothing else goes in the id: it is persisted in the suspend payload, in
+    `mastra_workflow_snapshot`, and from stage 4 in `bookings.option_id`.
+16. **`over_budget` is a property of the question, not of the option**, and this
+    is what makes resume possible at all. `quote.ts` produces only
+    `available | minimum_stay | sold_out`; the budget overlay is applied by
+    `searchStays` afterwards. `AvailabilityQuery` carries no budget, so
+    `checkAvailability` returns the intrinsic value **at the identical price** —
+    folding the budget into the quote would leave a re-check unable to reproduce
+    a search result. A spec asserts the asymmetry in both directions.
+17. **A price cannot move while the traveller is choosing, and that is
+    engineered rather than lucky.** The only clock-dependent term in the model is
+    the lead-time band, and `simulation/calendar.ts` quantises it to **whole UTC
+    midnights** — so a search at 09:00 and a re-check at 09:40 quote the same
+    number, while one a week later legitimately differs. That quantisation is
+    what turns stage 3's re-check on resume into a confirmation rather than a
+    lottery. Nothing under `simulation/` may read the wall clock; a static scan
+    in `supply-boundaries.spec.ts` enforces it, beside the `Math.random` one.
+18. **The stream-derivation contract is the determinism story, and two of its
+    keys are decisions.** Inventory is keyed **per property**
+    (`[seed,'stay',destinationId,index]`), not per destination — a
+    per-destination stream makes every property's values depend on how many draws
+    the ones before it happened to make, so adding a name template shifts the
+    whole catalogue silently, and an id-only lookup becomes impossible. The quote
+    key is **exactly the `AvailabilityQuery`**, so a search and a re-check cannot
+    construct different streams. Parts are joined with **NUL**: under `':'`,
+    `['a:b','c']` and `['a','b:c']` hash to the same seed (measured, both
+    `2968388856`), and two different queries would share a price stream.
+19. **The catalogue quotes in EUR and ignores `SupplyContext.currency`.** The
+    bands are euro-denominated; stamping a requested code onto them would put a
+    figure on a card wrong by two orders of magnitude, and converting is
+    `convert_currency`'s job against a real central bank. A spec pins that a
+    context asking for RSD still returns `EUR`. A real provider binding would
+    honour the field.
+20. **The imperfect option is a ranking rule, not a roll — and it has two
+    regimes.** With a budget and **three or more** clean options, the last slot is
+    reserved for the best flagged one, so a tight budget reliably produces the
+    card the agent has to explain. With too few clean options the list is
+    *filled* from the flagged buckets instead, because four cards with an
+    explanation beat two cards and silence. Both regimes are specs; the first
+    draft tested only one and used a Rome budget (€60) that exercises the other.
+21. **`hold` and `book` return `null` and there is no memory store**, against
+    this plan's stage-1 text and in agreement with stage 4's own file list.
+    Nothing calls either — `TRAVEL_SUPPLY_TOOL_IDS` holds one id — and an
+    interface with no second binding is speculative structure. A spec pins that
+    neither throws.
+22. **`createSimulatedSupplySource({ seed })` takes no clock**, though plan 05
+    and stage 0's own doc comment both promised `(seed, clock)`.
+    `SupplyContext.now` carries it per call. An object parameter, so stage 4 can
+    inject a `BookingStore` without renaming call sites.
+23. **Two spec-design lessons, both from specs that failed for the right
+    reason.** A max-radius assertion **cannot** catch the missing `cos(lat)`
+    divisor: the bug makes offsets *smaller*, so the maximum moved 797 m → 790 m
+    while every district was squashed into an ellipse — the detectable quantity
+    is the east/north extent *ratio* (1.00–1.03 correct, **0.69 at Vienna**
+    without it, worse the further north). And a correlation must be measured in
+    the group it was applied to: rating-versus-price pooled across cities and
+    kinds shows nothing, because the tilt is applied within one kind's band in
+    one city; regrouped it is 3.875 vs 4.098 over 1 054 pairs.
+24. **The normaliser's kept-alphabet allowlist ate Greek, and the failure was
+    total rather than partial.** `Αθήνα` reduced to the empty string, claimed the
+    empty key, and every unrecognised query then resolved to *Athens*. Found by
+    the spec asserting an uncovered name resolves to nothing. Greek is in the set
+    now and an empty key is refused outright — a guard that is currently
+    unreachable and kept anyway, the same shape as `parseStoredItinerary`'s null
+    branch (§4.6.58). Resolution is otherwise **exact after normalisation, with
+    no fuzzy matching**: `Nišville` must not become Niš.
+25. **The suite is 639 unit + 213 e2e = 852 specs**, green on 2026-08-23 — 111
+    new unit specs. `openapi.json` is unchanged at **23 paths / 30 operations**;
+    stage 1 adds no route, so neither export script was run. The pre-existing
+    `tsc` error count (§4.6.8) is still **12**. **`npm run lint` was already red
+    on `main`** from a stage-0 leftover (`poisoned-supply.spec.ts`, an `async`
+    test with no `await`) and was fixed here — a gate that is already failing
+    cannot show what a stage broke.
 
 ---
 

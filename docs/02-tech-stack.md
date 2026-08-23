@@ -566,6 +566,49 @@ caveats in [`docs/eval/README.md`](eval/README.md).
 tools" figure, and from the same cause: the list came from documentation rather
 than from the server.
 
+### 3.10 Data sources and licences for the simulated catalogue
+
+Added at plan 05 stage 1. Nothing here is a runtime dependency — the catalogue
+makes **no network call at all**, at seed time or at query time — so this section
+records *provenance* rather than a service. It sits beside §3.9 rather than in §5
+because §5 is a table of traps; plan 05 stage 6 task 3 says "§5" and is wrong
+about which section, which is recorded in that stage's departure block.
+
+**Destination skeleton: GeoNames, CC BY 4.0.** The ten cities in
+`backend/src/mcp/travel-supply/data/destinations.ts` and their 3–5 districts each
+carry hand-curated approximate centroids from [GeoNames](https://www.geonames.org).
+The attribution is in that file's header, where a reader of the data will see it.
+There is no address, no venue and no business in the file: the stays and
+activities placed around those centroids are invented by `simulation/`.
+
+**Mapbox was rejected, and it is a legal decision rather than a technical one.**
+The obvious shortcut — a seed script that geocodes ten city names through the
+Mapbox account this project already has — would breach the Product Terms
+(1 October 2025) §2.7, which forbid using geocoding results *"to develop a general
+database of points-of-interest, locations, addresses"*; results from the temporary
+tier may not be stored at all, and the permanent tier is paid **and carries the
+same prohibition**. Since this is the one paid-capable account the project has,
+the shortcut would have put it at risk to save an afternoon of curation. Mapbox
+stays what it is: the runtime map and the live geospatial tools.
+
+**OpenStreetMap via Overpass was also rejected**, for a softer reason. ODbL's
+share-alike attaches to a derivative *database*, and a stored table of places is
+close enough to one that the question would have to be answered rather than waved
+at. A thesis does not need that argument.
+
+**Open-Meteo geocoding is used by nothing.** Plan 05 offered an optional
+`verify:supply-skeleton` script to cross-check the curated centres against it;
+stage 1 skipped it and replaced it with an in-suite invariant instead — every
+district must sit within 15 km of its city centre — which catches the failure a
+cross-check would actually have caught (a transposed coordinate) with no network
+and inside `npm test`.
+
+| | |
+|---|---|
+| **PRNG: `splitmix32`, no dependency** | Eight lines, full 2³² period, seeded from the first four bytes of a SHA-256 over a key. Not cryptographic, which is irrelevant — a hotel price must be reproducible, not unpredictable. `mulberry32` is the equivalent alternative and was a coin toss; a package for eight lines was not considered. **`Math.random` is forbidden** under `mcp/travel-supply/` by a static spec, and so is reading the wall clock inside `simulation/`. |
+| **No `@nestjs/schedule`** | Plan 05 decision 4.7: a hold expires *lazily*, evaluated on read, so there is no sweeper. PostgreSQL has no row TTL, and a timer would mean a dependency with exactly one consumer plus multi-instance locking this deployment will never need. A hold that expires the moment somebody looks at it is indistinguishable from one that expired on a timer, for every purpose this demo has. |
+| **No new npm package at all** | Stage 1 added none, on either side. Hard rule 1 was never engaged. |
+
 ---
 
 ## 4. Version pinning policy

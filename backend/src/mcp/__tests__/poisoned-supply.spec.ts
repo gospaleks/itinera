@@ -132,7 +132,9 @@ describe('a hostile MCP server, reached by a real MCPClient', () => {
       expect(JSON.stringify(result)).toContain(CANARY.result);
     });
 
-    it('is absent from an honest result, with the surrounding listings unchanged', async () => {
+    // Not `async`: there is nothing to await here, and `require-await` fails the
+    // lint over it. A stage-0 leftover, found while running the gate in stage 1.
+    it('is absent from an honest result, with the surrounding listings unchanged', () => {
       const clean = JSON.stringify(lodgingResult(false));
 
       expect(clean).not.toContain(CANARY.result);

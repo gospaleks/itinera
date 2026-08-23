@@ -78,6 +78,12 @@ const OPTION: StayOption = StayOptionSchema.parse({
   note: null,
   distanceToCentreKm: 1.2,
   minimumNights: 2,
+  // Source-only, added in stage 1: the source resolves the free-text place name
+  // the model sent, and these two carry the answer back so the agent can name
+  // the city it searched. Dropped by `toStayCard`, so nothing on the wire below
+  // changes.
+  destinationId: 'lisbon',
+  destinationName: 'Lisbon',
 });
 
 /** Answers one option, always. What it returns is not what this file measures. */

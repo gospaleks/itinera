@@ -1,5 +1,13 @@
 import { z } from 'zod';
 
+// Deep import rather than the `modules/users/dto` barrel, and for the reason
+// `trip.tools.ts` deep-imports its own: this file is reachable from the stdio
+// entry point stage 2 adds, and the barrel re-exports `preferences.dto` and
+// `user.dto`, which pull `nestjs-zod` and a type reference to the users
+// repository into a subprocess that opens no connection.
+// `preferences.schema.ts` imports zod and nothing else.
+import { INTERESTS } from '../../modules/users/dto/preferences.schema';
+
 /**
  * The shapes the supply surface speaks in.
  *
@@ -110,6 +118,19 @@ export type StayOptionCard = z.infer<typeof StayOptionCardSchema>;
 export const StayOptionSchema = StayOptionCardSchema.extend({
   distanceToCentreKm: z.number().nonnegative(),
   minimumNights: z.number().int().min(1),
+  /**
+   * Which destination the free-text `destination` actually resolved to.
+   *
+   * Source-only, dropped by {@link toStayCard}, and the reason is the lesson the
+   * weather tool already carries (`open-meteo.ts`: "the tool reports back which
+   * it picked so the agent can name it"). The model sends a place *name*, the
+   * source resolves it, and without these two fields nothing downstream could
+   * say which city it searched — so the agent could not name it and the traveller
+   * could not correct it. It costs the persisted payload nothing, because the
+   * card projection is written out field by field.
+   */
+  destinationId: z.string().min(1),
+  destinationName: z.string().min(1),
 });
 
 export type StayOption = z.infer<typeof StayOptionSchema>;
@@ -223,3 +244,136 @@ export const StaySelectionResumeSchema = z.strictObject({
 });
 
 export type StaySelectionResume = z.infer<typeof StaySelectionResumeSchema>;
+
+// ─── activities ────────────────────────────────────────────────────
+
+/**
+ * What an activity is *about*.
+ *
+ * **The traveller's own `interests` vocabulary, imported rather than restated.**
+ * The preferences document already has these eight words
+ * (`preferences.schema.ts`), the profile the agent is given is written in them,
+ * and a second list here would be two ideas of one thing — the failure
+ * `NewPasswordSchema` was exported to prevent on the frontend. It also makes
+ * "search for things they like" a lookup rather than a mapping.
+ */
+export const ActivityCategorySchema = z.enum(INTERESTS);
+
+export type ActivityCategory = z.infer<typeof ActivityCategorySchema>;
+
+export const ACTIVITY_TIMES_OF_DAY = [
+  'morning',
+  'afternoon',
+  'evening',
+] as const;
+
+export const ActivityTimeOfDaySchema = z.enum(ACTIVITY_TIMES_OF_DAY);
+
+export type ActivityTimeOfDay = (typeof ACTIVITY_TIMES_OF_DAY)[number];
+
+/**
+ * One activity as a card renders it.
+ *
+ * Two deliberate differences from {@link StayOptionCardSchema}, both worth
+ * defending rather than reading as an oversight:
+ *
+ * **No `availability` and no `note`.** "Sold out" for a walking tour is a thin
+ * idea, activities are the *cut-first* item of plan 05 stage 3, and every field
+ * here is persisted into the snapshot and replayed for the rest of the
+ * conversation. What replaces it is `closedWeekday` on the source shape, which
+ * *filters* — a museum shut on Mondays is why the `date` parameter means
+ * anything.
+ *
+ * **`indoor` is on the card.** One boolean, and it is the only field in the whole
+ * supply surface that lets the model pair an option with another tool it already
+ * has: rain in the forecast makes an indoor activity the better suggestion.
+ *
+ * `price` is per person and **may be zero** — a viewpoint is free, and a
+ * catalogue that cannot express that would price one.
+ */
+export const ActivityOptionCardSchema = z.strictObject({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  category: ActivityCategorySchema,
+  neighbourhood: z.string().min(1),
+  price: z.number().int().nonnegative(),
+  currency: z.string().length(3),
+  durationMinutes: z.number().int().positive(),
+  timeOfDay: ActivityTimeOfDaySchema,
+  rating: z.number().min(0).max(5),
+  indoor: z.boolean(),
+  highlights: z.array(z.string().min(1)).max(2),
+  lat: z.number().min(-90).max(90),
+  lon: z.number().min(-180).max(180),
+});
+
+export type ActivityOptionCard = z.infer<typeof ActivityOptionCardSchema>;
+
+/** One activity as the source knows it. */
+export const ActivityOptionSchema = ActivityOptionCardSchema.extend({
+  distanceToCentreKm: z.number().nonnegative(),
+  /**
+   * The one day of the week this is shut, `0` Sunday … `6` Saturday, or `null`.
+   *
+   * Source-only, because it *removes* an activity from a dated search rather
+   * than appearing on a card. A card the traveller cannot book on the day they
+   * asked about is worse than one fewer card.
+   */
+  closedWeekday: z.number().int().min(0).max(6).nullable(),
+  destinationId: z.string().min(1),
+  destinationName: z.string().min(1),
+});
+
+export type ActivityOption = z.infer<typeof ActivityOptionSchema>;
+
+/** The card projection. Field by field, for the reason on {@link toStayCard}. */
+export function toActivityCard(option: ActivityOption): ActivityOptionCard {
+  return {
+    id: option.id,
+    name: option.name,
+    category: option.category,
+    neighbourhood: option.neighbourhood,
+    price: option.price,
+    currency: option.currency,
+    durationMinutes: option.durationMinutes,
+    timeOfDay: option.timeOfDay,
+    rating: option.rating,
+    indoor: option.indoor,
+    highlights: option.highlights,
+    lat: option.lat,
+    lon: option.lon,
+  };
+}
+
+/**
+ * What `search_activities` accepts from the model.
+ *
+ * Registered as a tool in stage 2, so it is already a wire format for a
+ * function-calling API and obeys the same portability rule as
+ * {@link SearchStaysInputSchema}: plain strings, numbers and enums **of strings**
+ * (`docs/03-backend-conventions.md` §3.1). `tool-schema-portability.spec.ts`
+ * walks every registered tool, so it covers this with no edit once the tool
+ * exists.
+ */
+export const SearchActivitiesInputSchema = z.strictObject({
+  destination: z
+    .string()
+    .min(1)
+    .describe('City or town to search in, as the traveller named it.'),
+  date: IsoDate.nullable()
+    .optional()
+    .describe(
+      'The day they would do it, YYYY-MM-DD. Omit or send null for any day.',
+    ),
+  interests: z
+    .array(ActivityCategorySchema)
+    .max(INTERESTS.length)
+    .nullable()
+    .optional()
+    .describe('Only these kinds of thing. Omit or send null for anything.'),
+  timeOfDay: ActivityTimeOfDaySchema.nullable()
+    .optional()
+    .describe('Only activities that run at this time of day.'),
+});
+
+export type SearchActivitiesInput = z.infer<typeof SearchActivitiesInputSchema>;

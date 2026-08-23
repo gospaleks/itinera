@@ -54,6 +54,12 @@ const option = (overrides: Partial<StayOption> = {}): StayOption =>
     note: null,
     distanceToCentreKm: 1.2,
     minimumNights: 2,
+    // Source-only, added in stage 1: the free-text `destination` a model sends
+    // is resolved by the source, and these two are how the resolved place
+    // travels back. Dropped by `toStayCard`, so nothing here changes what the
+    // card assertions below expect.
+    destinationId: 'lisbon',
+    destinationName: 'Lisbon',
     ...overrides,
   });
 

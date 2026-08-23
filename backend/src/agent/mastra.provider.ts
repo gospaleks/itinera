@@ -223,11 +223,24 @@ export const mastraProvider: Provider = {
       // belong to the caller. The agent never reaches the repository, so there
       // is no path by which a tool could read a row without that check.
       tripSource: createUserTripSource(trips),
-      // **Nothing to bind yet, on either setting**, and that is stage 0's state
-      // rather than an oversight. Plan 05 stage 1 replaces this with
-      // `config.supply.provider === 'simulated' ? createSimulatedSupplySource(
-      // config.supply.seed) : undefined` — until then both settings resolve to
-      // no source, so `SUPPLY_PROVIDER` is validated, mapped and inert.
+      // **Still nothing bound, on either setting — and that is now a decision
+      // rather than a gap.** Stage 1 built the source
+      // (`createSimulatedSupplySource({ seed })`, reachable through the
+      // `mcp/travel-supply` barrel) and deliberately did *not* wire it here.
+      // **Plan 05 stage 3 does**, with
+      // `config.supply.provider === 'simulated'
+      //    ? createSimulatedSupplySource({ seed: config.supply.seed })
+      //    : undefined`.
+      //
+      // The reason is that `travel.agent.ts` binds the tools with
+      // `selection: 'suspend'` the moment a source exists, so binding one now
+      // ships an agent whose `search_stays` pauses a real chat turn with nothing
+      // able to answer it: `POST /agent/chat/resume` is stage 3, and the option
+      // cards are stage 5. `SUPPLY_PROVIDER` defaults to `simulated`, so that
+      // would be the state on every developer's machine — a suspended run and a
+      // stalled reply, which is worse than the feature being absent. Stage 2
+      // reaches the source directly over stdio, where returning is the only
+      // option anyway (decision 4.4), so nothing before stage 3 needs this line.
       //
       // Written as an explicit `undefined` rather than omitted, because an
       // omitted optional field is indistinguishable from one nobody has got to

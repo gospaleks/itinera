@@ -1,4 +1,9 @@
-import type { SearchStaysInput, StayOption } from './supply.schemas';
+import type {
+  ActivityOption,
+  SearchActivitiesInput,
+  SearchStaysInput,
+  StayOption,
+} from './supply.schemas';
 
 /**
  * Where the agent's stays and activities come from.
@@ -10,12 +15,18 @@ import type { SearchStaysInput, StayOption } from './supply.schemas';
  * `src/mcp/travel-supply/` may import the simulation**. A static spec enforces
  * that boundary the way `process-env-boundary.spec.ts` enforces the config one.
  *
- * Two bindings are planned. `createSimulatedSupplySource(seed, clock)` is stage
+ * Two bindings are planned. `createSimulatedSupplySource({ seed })` is stage
  * 1's, and — unlike `travel-profile` — the agent and the stdio entry point may
  * share it, because a catalogue holds no per-user data. ADR-0003's demo/real
  * split applies to `bookings`, which is per-user, and stage 4 puts that behind
  * its own `BookingStore`. The second binding is a real provider, and it does not
  * exist.
+ *
+ * **It takes no clock**, though this comment promised one until stage 1 built it.
+ * `SupplyContext.now` below already carries the current time *per call*, and
+ * `travel-supply.tools.ts` already builds it from its own `clock` option — so a
+ * constructor clock would be a second source of truth that the context's would
+ * overrule anyway, while reading as though it were authoritative.
  *
  * **Off is absence, not a null object.** `SUPPLY_PROVIDER=off` means
  * `TravelAgentDeps.supplySource` is `undefined`, so the tools are never built.
@@ -135,17 +146,21 @@ export interface SupplySource {
   ): Promise<StayOption[]>;
 
   /**
-   * Activities matching a search.
+   * Activities matching a search, best first.
    *
-   * Declared now and unconsumed until stage 3. Declaring the whole interface up
-   * front is what makes "the supply is one seam" checkable — a second seam added
-   * later for activities would quietly reintroduce the coupling this exists to
-   * prevent.
+   * Answered by the catalogue since stage 1; no tool consumes it until stage 2.
+   * Declaring the whole interface up front is what makes "the supply is one
+   * seam" checkable — a second seam added later for activities would quietly
+   * reintroduce the coupling this exists to prevent.
+   *
+   * Stage 0 typed this `Promise<StayOption[]>` with an inline query object, a
+   * placeholder from before either shape existed. Corrected in stage 1 rather
+   * than carried into stage 2, where the MCP server advertises it.
    */
   searchActivities(
     context: SupplyContext,
-    query: { destination: string; date?: string; interests?: string[] },
-  ): Promise<StayOption[]>;
+    query: SearchActivitiesInput,
+  ): Promise<ActivityOption[]>;
 
   /**
    * One option re-priced and re-checked, or `null` if it no longer exists.
