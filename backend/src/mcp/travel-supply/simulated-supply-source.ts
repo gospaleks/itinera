@@ -4,11 +4,13 @@ import {
   toSupplyDestination,
   type DestinationRecord,
 } from './data/destinations';
+import type { BookingStore } from './booking-store';
 import type {
   AvailabilityQuery,
   SupplyContext,
   SupplyDestination,
   SupplyReservation,
+  SupplyReservationRequest,
   SupplySource,
 } from './supply-source';
 import type {
@@ -18,7 +20,7 @@ import type {
   StayAvailability,
   StayOption,
 } from './supply.schemas';
-import { MAX_STAY_OPTIONS } from './travel-supply.constants';
+import { HOLD_TTL_MINUTES, MAX_STAY_OPTIONS } from './travel-supply.constants';
 import { activitiesFor, type CatalogueActivity } from './simulation/activities';
 import {
   parseStayOptionId,
@@ -89,6 +91,19 @@ export interface SimulatedSupplyOptions {
 
   /** Only a spec asks for more than {@link MAX_STAY_OPTIONS}. */
   maxStayOptions?: number;
+
+  /**
+   * Where holds and bookings go. **Absent means the source cannot make one.**
+   *
+   * The slot this object parameter was introduced for, filled in stage 2 rather
+   * than stage 4 because the memory binding is what gives the stdio server a
+   * real `create_booking` to demonstrate. Optional, and optional in the same
+   * sense `SUPPLY_PROVIDER=off` is absence rather than a null object: with no
+   * store, `hold` and `book` answer `null` — which is the interface's word for
+   * "this caller cannot be served" — and the tools turn that into a sentence.
+   * A store that accepted writes and dropped them would be worse than none.
+   */
+  bookingStore?: BookingStore;
 }
 
 /** Ranking weights. Lower total is better; they sum to 1 for readability. */
@@ -244,7 +259,7 @@ function toActivityOption(
 export function createSimulatedSupplySource(
   options: SimulatedSupplyOptions,
 ): SupplySource {
-  const { seed, maxStayOptions = MAX_STAY_OPTIONS } = options;
+  const { seed, maxStayOptions = MAX_STAY_OPTIONS, bookingStore } = options;
 
   /** Prices every stay in a destination for one query. Shared by both readers. */
   function priceAll(
@@ -413,76 +428,157 @@ export function createSimulatedSupplySource(
       context: SupplyContext,
       query: AvailabilityQuery,
     ): Promise<StayOption | null> {
-      const parsed = parseStayOptionId(query.optionId);
-      const destination =
-        parsed === null
-          ? null
-          : (DESTINATIONS.find(
-              (record) => record.id === parsed.destinationId,
-            ) ?? null);
-      const arrival = parseIsoDate(query.checkIn);
+      return Promise.resolve(quoteOption(query, context.now));
+    },
 
-      if (parsed === null || destination === null || arrival === null) {
-        return Promise.resolve(null);
+    async hold(
+      userId: string | undefined,
+      context: SupplyContext,
+      request: SupplyReservationRequest,
+    ): Promise<SupplyReservation | null> {
+      const reservation = reservationFor(request, context.now, 'held');
+
+      if (bookingStore === undefined || reservation === null) {
+        return null;
       }
 
-      const stays = staysFor(destination, seed);
-      const stay = stays[parsed.index];
+      return bookingStore.create(userId, reservation);
+    },
 
-      // `null` means **this id names nothing**, and that distinction is the
-      // contract: a sold-out option is *returned*, carrying
-      // `availability: 'sold_out'`, so the tool can say what happened to the
-      // thing the traveller picked rather than reporting that it never existed.
-      if (!stay) {
-        return Promise.resolve(null);
+    async book(
+      userId: string | undefined,
+      context: SupplyContext,
+      request: SupplyReservationRequest,
+    ): Promise<SupplyReservation | null> {
+      if (bookingStore === undefined) {
+        return null;
       }
 
-      const quote = quoteStay({
-        stay,
-        peakMonths: destination.peakMonths,
-        checkIn: query.checkIn,
-        nights: query.nights,
-        now: context.now,
-        seed,
-      });
-
-      return Promise.resolve(
-        toStayOption(
-          destination,
-          {
-            stay,
-            pricePerNight: quote.price.pricePerNight,
-            total: quote.price.total,
-            intrinsic: quote.availability,
-          },
-          quote.availability,
-          null,
-        ),
+      // A live hold is confirmed rather than re-booked, which is the whole
+      // reason `hold_option` exists: the traveller was quoted a price and it is
+      // that price they get, even if the lead-time band has since moved. A hold
+      // that has *lapsed* answers `null` here, and the tool turns that into
+      // `hold_expired` rather than silently booking at today's number.
+      const held = await bookingStore.findActiveHold(
+        userId,
+        request.optionId,
+        context.now,
       );
-    },
 
-    /**
-     * Stage 4's, not stage 1's.
-     *
-     * `null` is the interface's answer for a caller that cannot be identified,
-     * and until there is a `BookingStore` behind it that is every caller. No
-     * memory store is built here, against plan 05's stage-1 text and in agreement
-     * with stage 4's own file list: nothing calls either method —
-     * `TRAVEL_SUPPLY_TOOL_IDS` holds one id — and an interface with no second
-     * binding is the speculative structure this repository does not build.
-     *
-     * What matters now is only that neither throws.
-     */
-    // Declared with **no parameters at all**, which satisfies the interface —
-    // TypeScript accepts a function that ignores arguments where a longer
-    // signature is expected. It also says the thing plainly: nothing here reads
-    // a user, a clock or a request, because nothing here does anything yet.
-    hold(): Promise<SupplyReservation | null> {
-      return Promise.resolve(null);
-    },
+      if (held !== null) {
+        return bookingStore.confirm(userId, held.id, context.now);
+      }
 
-    book(): Promise<SupplyReservation | null> {
-      return Promise.resolve(null);
+      const reservation = reservationFor(request, context.now, 'confirmed');
+
+      return reservation === null
+        ? null
+        : bookingStore.create(userId, reservation);
     },
   };
+
+  /**
+   * One option re-quoted for one set of dates, or `null` if the id names
+   * nothing.
+   *
+   * Extracted in stage 2 because `checkAvailability`, `hold` and `book` all need
+   * exactly this and must all get exactly the *same* answer — a hold taken at a
+   * price a re-check does not reproduce is the one bug this whole quantised
+   * clock exists to prevent.
+   *
+   * `null` means **this id names nothing**, and that distinction is the
+   * contract: a sold-out option is *returned*, carrying
+   * `availability: 'sold_out'`, so a caller can say what happened to the thing
+   * the traveller picked rather than reporting that it never existed.
+   */
+  function quoteOption(query: AvailabilityQuery, now: Date): StayOption | null {
+    const parsed = parseStayOptionId(query.optionId);
+    const destination =
+      parsed === null
+        ? null
+        : (DESTINATIONS.find((record) => record.id === parsed.destinationId) ??
+          null);
+
+    if (parsed === null || destination === null) {
+      return null;
+    }
+
+    if (parseIsoDate(query.checkIn) === null) {
+      return null;
+    }
+
+    const stay = staysFor(destination, seed)[parsed.index];
+
+    if (!stay) {
+      return null;
+    }
+
+    const quote = quoteStay({
+      stay,
+      peakMonths: destination.peakMonths,
+      checkIn: query.checkIn,
+      nights: query.nights,
+      now,
+      seed,
+    });
+
+    return toStayOption(
+      destination,
+      {
+        stay,
+        pricePerNight: quote.price.pricePerNight,
+        total: quote.price.total,
+        intrinsic: quote.availability,
+      },
+      quote.availability,
+      null,
+    );
+  }
+
+  /**
+   * The reservation a request would produce, or `null` if it cannot be made.
+   *
+   * **Only an `available` option may be held or booked**, and that check lives
+   * here rather than in the tools so that both of them, and any later caller,
+   * cannot forget it. A sold-out option is a real answer from `quoteOption` —
+   * see above — so without this a traveller could book a room the catalogue has
+   * just said is gone, and the row would look perfectly valid afterwards.
+   *
+   * It carries no id: the id belongs to the store, which is the thing that knows
+   * whether this is a row in memory or a row in PostgreSQL.
+   */
+  function reservationFor(
+    request: SupplyReservationRequest,
+    now: Date,
+    status: 'held' | 'confirmed',
+  ): Omit<SupplyReservation, 'id'> | null {
+    const option = quoteOption(
+      {
+        optionId: request.optionId,
+        checkIn: request.checkIn,
+        nights: request.nights,
+      },
+      now,
+    );
+
+    if (option === null || option.availability !== 'available') {
+      return null;
+    }
+
+    return {
+      status,
+      option,
+      checkIn: request.checkIn,
+      nights: request.nights,
+      guests: request.guests,
+      total: option.total,
+      currency: option.currency,
+      // A confirmed booking does not lapse, so it carries no expiry at all —
+      // the interface says so and stage 4's column is nullable for this reason.
+      expiresAt:
+        status === 'held'
+          ? new Date(now.getTime() + HOLD_TTL_MINUTES * 60_000).toISOString()
+          : null,
+    };
+  }
 }

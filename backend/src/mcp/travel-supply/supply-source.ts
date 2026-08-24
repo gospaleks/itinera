@@ -108,7 +108,18 @@ export interface SupplyReservationRequest {
 /** A hold or a booking as the source reports it back. */
 export interface SupplyReservation {
   id: string;
-  status: 'held' | 'confirmed';
+  /**
+   * `expired` joined the pair in stage 2, because the lazy expiry needs
+   * somewhere to put its answer.
+   *
+   * A hold that has lapsed is **reported as lapsed**, never omitted: a booking
+   * that silently disappears from a traveller's list is worse than one that says
+   * what happened to it, and the agent has to be able to explain it. Stage 4's
+   * `bookings.status` enum adds `cancelled` alongside these three, when
+   * `DELETE /bookings/{id}` gives it a writer — an enum member with no writer is
+   * the speculative structure this repository does not build.
+   */
+  status: 'held' | 'confirmed' | 'expired';
   option: StayOption;
   checkIn: string;
   nights: number;

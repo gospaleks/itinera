@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
+import { MCP_INSPECTOR_PACKAGE } from '../mcp/mcp.constants';
 import {
   GET_TRAVELER_PROFILE_TOOL_ID,
   LIST_PAST_TRIPS_TOOL_ID,
-  MCP_INSPECTOR_PACKAGE,
   PREFERENCES_SCHEMA_RESOURCE_URI,
   PROFILE_RESOURCE_URI,
   SAVE_TRIP_TOOL_ID,

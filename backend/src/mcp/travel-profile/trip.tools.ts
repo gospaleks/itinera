@@ -13,8 +13,8 @@ import type { CreateTripRequest } from '../../modules/trips/dto/create-trip.dto'
 import type { Itinerary } from '../../modules/trips/dto/itinerary.schema';
 import { ItinerarySchema } from '../../modules/trips/dto/itinerary.schema';
 import type { TripSummary } from '../../modules/trips/dto/trip.dto';
-import { confirmWrite } from './elicitation';
-import { callerFrom } from './tool-context';
+import { confirmWrite } from '../elicitation';
+import { callerFrom } from '../tool-context';
 import {
   LIST_PAST_TRIPS_TOOL_ID,
   SAVE_TRIP_TOOL_ID,

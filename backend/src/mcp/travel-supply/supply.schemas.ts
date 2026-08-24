@@ -245,6 +245,100 @@ export const StaySelectionResumeSchema = z.strictObject({
 
 export type StaySelectionResume = z.infer<typeof StaySelectionResumeSchema>;
 
+/**
+ * What `check_availability` accepts from the model.
+ *
+ * The three fields that identify a quote and nothing else. **`optionId` is the
+ * only channel through which a destination survives a round trip** — it is
+ * parsed back into `stay_<destinationId>_<nn>` — so there is no `destination`
+ * here to disagree with it, and an id the source cannot parse is an option that
+ * simply cannot be found again rather than one found in the wrong city.
+ */
+export const CheckAvailabilityInputSchema = z.strictObject({
+  optionId: z
+    .string()
+    .min(1)
+    .describe('The id of an option from an earlier search.'),
+  checkIn: IsoDate.describe('First night, YYYY-MM-DD.'),
+  nights: z.number().int().min(1).max(30).describe('How many nights, 1 to 30.'),
+});
+
+export type CheckAvailabilityInput = z.infer<
+  typeof CheckAvailabilityInputSchema
+>;
+
+/**
+ * What `hold_option` and `create_booking` accept from the model.
+ *
+ * One schema for both, because they reserve the same thing and differ only in
+ * how long the reservation lasts. Sharing it also makes it impossible for the
+ * two to drift into accepting different fields, which is the failure
+ * `CreateTripRequestSchema` being shared by `POST /trips` and `save_trip`
+ * already prevents on the trips side (§4.6.64).
+ *
+ * **No `tripId`, though `SupplyReservationRequest` carries one.** Linking a
+ * booking to a trip is only meaningful with the ownership check that goes with
+ * it — `TripsService.requireOwned`, which the stdio process has no import path
+ * to and which nothing calls until stage 4. An input the server accepts and
+ * ignores is worse than an absent one: it reads as a working feature.
+ *
+ * **And no `userId`**, structurally — `strictObject` makes naming another
+ * traveller a validation failure rather than a filtered field. Hard rule 4 in
+ * the schema.
+ */
+export const ReserveOptionInputSchema = z.strictObject({
+  optionId: z
+    .string()
+    .min(1)
+    .describe('The id of the option the traveller chose.'),
+  checkIn: IsoDate.describe('First night, YYYY-MM-DD.'),
+  nights: z.number().int().min(1).max(30).describe('How many nights, 1 to 30.'),
+  guests: z
+    .number()
+    .int()
+    .min(1)
+    .max(8)
+    .describe('How many people are staying, 1 to 8.'),
+});
+
+export type ReserveOptionInput = z.infer<typeof ReserveOptionInputSchema>;
+
+/**
+ * A hold or a booking, as a tool reports it and as the
+ * `supply://bookings/{id}` resource serves it.
+ *
+ * Carries the **card** projection of the option rather than the whole
+ * `StayOption`, for the reason {@link StayOptionCardSchema} exists: this
+ * document is read by the model on every later turn and, from stage 4, stored in
+ * `bookings.option_snapshot`. `distanceToCentreKm` and `minimumNights` are
+ * ranking inputs that a confirmed booking has no further use for.
+ *
+ * The snapshot is the point rather than a side effect: the catalogue can be
+ * re-rolled under a different `SEED`, or replaced by a real provider outright,
+ * and a booking still says what was booked (plan 05 decision 4.1).
+ */
+export const BookingSchema = z.strictObject({
+  id: z.string().min(1),
+  /**
+   * `expired` is reported, never hidden.
+   *
+   * A hold that lapsed is a thing the agent has to be able to explain, and a
+   * booking that silently disappears from a list is worse than one that says
+   * what became of it.
+   */
+  status: z.enum(['held', 'confirmed', 'expired']),
+  option: StayOptionCardSchema,
+  checkIn: IsoDate,
+  nights: z.number().int().min(1),
+  guests: z.number().int().min(1),
+  total: z.number().int().nonnegative(),
+  currency: z.string().length(3),
+  /** ISO 8601. When a hold lapses, or `null` for a confirmed booking. */
+  expiresAt: z.string().nullable(),
+});
+
+export type Booking = z.infer<typeof BookingSchema>;
+
 // ─── activities ────────────────────────────────────────────────────
 
 /**

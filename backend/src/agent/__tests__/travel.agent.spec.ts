@@ -17,7 +17,9 @@ import {
   createDemoTripSource,
 } from '../../mcp/travel-profile';
 import {
+  CREATE_BOOKING_TOOL_ID,
   SEARCH_STAYS_TOOL_ID,
+  TRAVEL_SUPPLY_TOOL_IDS,
   type SupplySource,
 } from '../../mcp/travel-supply';
 import { emptyPreferences, type TravelPreferences } from '../../modules/users';
@@ -476,11 +478,16 @@ describe('travel agent', () => {
       );
     });
 
-    it('adds exactly one tool when it is on', async () => {
+    it('adds exactly the supply tools when it is on', async () => {
       const keys = Object.keys(await on().listTools());
 
-      expect(keys).toContain(SEARCH_STAYS_TOOL_ID);
-      expect(keys).toHaveLength(7);
+      // Against the tuple rather than a count, since stage 2 made it five: a
+      // bare `toHaveLength(11)` fails on a sixth tool without saying which one
+      // arrived, and passes if one is swapped for another. `TRAVEL_SUPPLY_TOOL_IDS`
+      // is the same list the shield's allowlist and the verifier reconcile
+      // against, so all three move together or none does.
+      expect(keys).toEqual(expect.arrayContaining([...TRAVEL_SUPPLY_TOOL_IDS]));
+      expect(keys).toHaveLength(6 + TRAVEL_SUPPLY_TOOL_IDS.length);
     });
 
     it('describes the capability and its simulated nature when it is on', async () => {
@@ -498,13 +505,43 @@ describe('travel agent', () => {
       expect(prompt).not.toContain('or to have checked prices or');
     });
 
-    it('does not gate the search, so choosing is not confirming', async () => {
+    it('says a booking reserves nothing, once booking is possible', async () => {
+      const prompt = await on().getInstructions({
+        requestContext: new RequestContext(),
+      });
+
+      // **The fourth time a line in the Honesty block became a lie when a tool
+      // shipped**, and the one that needed the most care. "Never claim to have
+      // booked anything anywhere" was true while `create_booking` did not
+      // exist; with it in the set, an agent obeying that sentence cannot tell a
+      // traveller their booking was made. Both halves have to hold at once, so
+      // this asserts the replacement is present *and* the old absolute is gone
+      // — an assertion on only the first would pass with both in the prompt,
+      // which is the contradictory state that is easiest to ship.
+      expect(prompt).toContain(CREATE_BOOKING_TOOL_ID);
+      expect(prompt).toMatch(/reserves nothing with any hotel/i);
+      expect(prompt).not.toContain(
+        'Never claim to have booked anything anywhere',
+      );
+    });
+
+    it('does not gate the searches, so choosing is not confirming', async () => {
       // `search_stays` suspends, which is a different primitive from
       // `requireApproval` and must not be confused with it: selection shapes
       // what the agent does next, approval gates whether a change is committed.
       // A gated search would ask the user to approve *looking*.
+      //
+      // `create_booking` joined the gated set in stage 2 and belongs there — it
+      // commits. What this spec is really pinning is the *boundary*: reading
+      // the catalogue, in any of its three read tools, is never gated, and
+      // `hold_option` is not either, because a hold changes nothing the
+      // traveller cannot walk away from.
       expect(gatedIds(await on().listTools()).sort()).toEqual(
-        [UPDATE_PREFERENCES_TOOL_ID, SAVE_TRIP_TOOL_ID].sort(),
+        [
+          UPDATE_PREFERENCES_TOOL_ID,
+          SAVE_TRIP_TOOL_ID,
+          CREATE_BOOKING_TOOL_ID,
+        ].sort(),
       );
     });
   });

@@ -111,9 +111,17 @@ describe('the agent’s tool schemas, as a function-calling API receives them', 
     // A guard on the guard. If `listTools` ever returned nothing — a refactor,
     // a renamed field — every assertion below would pass over an empty list
     // and report that nothing is wrong.
+    //
+    // **Raised from 7 to 11 in plan 05 stage 2**, when the supply surface went
+    // from one tool to five. It is a floor rather than an exact count, so it
+    // does not have to be edited for every new tool — but it does have to be
+    // raised when a *whole surface* lands, or the guard stops describing the
+    // suite it guards: at 7 it would have gone on passing with the four new
+    // schemas silently unchecked, which is precisely the state that let a
+    // `z.literal(1)` reach Gemini and break every turn for a stage (§4.6.69).
     const tools = await agent.listTools();
 
-    expect(Object.keys(tools).length).toBeGreaterThanOrEqual(7);
+    expect(Object.keys(tools).length).toBeGreaterThanOrEqual(11);
   });
 
   it('uses no non-string enum or const value anywhere in an input schema', async () => {

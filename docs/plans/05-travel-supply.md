@@ -130,8 +130,9 @@ Checked against current Mastra / AI SDK / MCP documentation and GitHub issues, n
 **`@mastra/mcp@1.15.0`, second `MCPServer`:**
 - Multiple servers per process are ordinary (`Mastra({ mcpServers: { a, b } })` is only a registry, §4.6.22 — not used here either). Each server is its own stdio entry point: `src/scripts/travel-supply-stdio.ts`, with the same `console.*` redirection and the same `setId()` workaround as the profile server.
 - MCP spec 2025-11-25: tool names are unique **per server**; a `search_stays` on `travel-supply` cannot collide with anything on `travel-profile`. Names: ASCII letters/digits/`_`/`-`/`.`, 1–128 chars.
-- Tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) are in the 2025-03-26 revision onward and `createTool` exposes them under `mcp.annotations`; `MCPServer` forwards them. **[verify at install]** on the `tools/list` output of `verify:supply-server`. Plan: searches `readOnlyHint: true, openWorldHint: false`; `hold_option` `idempotentHint: false`; `create_booking` `destructiveHint: true` (the spec's "destructive" covers irreversible commits, which a booking is).
-- `suspendSchema` on an MCP-listed tool: no document states what `tools/call` does with `suspend()`; the inference from the `requireApproval` finding is that nothing can pause. **Decision 4.4 removes the question**: the MCP copy never suspends. `verify:supply-server` asserts the call returns.
+- Tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) are in the 2025-03-26 revision onward and `createTool` exposes them under `mcp.annotations`; `MCPServer` forwards them. ~~**[verify at install]**~~ **Confirmed at stage 2, twice.** `tools/list` copies `tool.mcp.annotations` onto the advertised spec (`@mastra/mcp/dist/index.js:35139-35140`) — read from the bundle, then asserted on the wire by both `travel-supply.server.spec.ts` and `verify:supply-server` (5/5 tools). The planned values shipped unchanged: searches `readOnlyHint: true, openWorldHint: false`; `hold_option` `idempotentHint: false`; `create_booking` `destructiveHint: true`.
+- `suspendSchema` on an MCP-listed tool: no document states what `tools/call` does with `suspend()`; the inference from the `requireApproval` finding is that nothing can pause. **Decision 4.4 removes the question**: the MCP copy never suspends. `verify:supply-server` asserts the call returns. **Settled further at stage 2:** `tools/list` reads only `parameters`, `outputSchema` and `mcp.annotations` (`:35131-35141`) and **ignores `suspendSchema` entirely**, so advertising a suspending tool is safe and its `inputSchema` is unaffected.
+- **`structuredContent` is produced only for a tool that declares an `outputSchema`** (`:35267-35297`); without one the result is `JSON.stringify(result)` in a text block. Not in this section before stage 2, and it is the one bundle fact that changes how a verifier must be written: `verify-mcp-server.ts` reads `structuredContent` for `get_traveler_profile`, so a supply verifier written by copying it would report every *search* as having answered nothing. The rule it produced — **a tool that may suspend declares no `outputSchema`** — is in `travel-supply.tools.ts`.
 
 **Gemini function declarations:** `inputSchema` is sent to the model on every turn; `suspendSchema` and `resumeSchema` are not (the latter only feeds `autoResumeSuspendedTools`). So portability (§4.6.69) applies to `inputSchema` only, and the four new input schemas are covered by the existing `tool-schema-portability.spec.ts` automatically — but the suspend payload is *not* free: it is persisted in the snapshot and, if the data part is not transient, in the transcript. Keep options to what a card needs (id, name, neighbourhood, price per night, total, rating, three highlights, lat/lon) — **no** descriptions longer than a sentence.
 
@@ -331,12 +332,122 @@ Each stage lists goal, tasks, files, the **cut-first** item, what it settles for
 
 **Settles for later stages.** The tool ids and input schemas stage 3 binds in-process; the Inspector artifact for the thesis.
 
+> **Departures from this stage as written, recorded 2026-08-24.**
+>
+> **1. All five tools shipped, and the memory booking store came forward from
+> stage 4.** This stage's own goal sentence asks for the server "with a memory
+> booking store — the demo path", while stage 1 departure 6 had left
+> `SupplySource.hold`/`book` returning `null` with no store, in agreement with
+> stage 4's file list. The conflict was resolved in favour of this stage,
+> deliberately: its DoD requires `create_booking` going through **ungated** over
+> MCP with `requireApproval: true` declared, and that is the §4.6.39 pair of
+> evidence reproduced on a second server — the single most load-bearing thing
+> stage 2 can contribute to the thesis. `booking-store.ts` and
+> `memory-booking-store.ts` are pure in-memory, need no migration, and are
+> injected through the `SimulatedSupplyOptions` slot stage 1 had already written
+> the comment for. **Stage 4 is correspondingly smaller**: it adds
+> `createUserBookingStore`, the table and the REST, not the interface.
+>
+> **2. `tool-context.ts` and `elicitation.ts` were promoted to `src/mcp/`**, with
+> `ELICITATION_TIMEOUT_MS` and `MCP_INSPECTOR_PACKAGE` moving to
+> `mcp.constants.ts` beside them. Neither helper was ever about the profile —
+> `callerFrom` reads the Mastra reserved key, `confirmWrite` reads `context.mcp`
+> — and a second copy under `travel-supply/` would have been two ideas of one
+> three-path rule. `confirmWrite` gained an optional fourth parameter for the
+> checkbox label, defaulted to what the profile tools already sent, so no form
+> anybody has seen changed. `verify:mcp-server` passing unchanged afterwards is
+> the regression evidence.
+>
+> **3. The cut-first item was not cut.** `supply://bookings/{id}` is built, as a
+> template **plus** enumerated concrete URIs — which only makes sense because of
+> departure 1. It is what makes the second server's resource surface *dynamic*
+> rather than a static file, and it is the second independent confirmation that
+> §4.6.56's finding is a property of `@mastra/mcp` rather than of trips.
+>
+> **4. A second static resource was added that this plan does not list:
+> `supply://catalogue/schema`.** Generated from the Zod schemas, it serves the
+> JSON Schema of a stay, an activity and a booking plus the four closed
+> vocabularies. It was added because the DoD asks for ≥ 2 resources and a fresh
+> Inspector subprocess always holds **zero** bookings (§4.6.67) — but it earns
+> its place on merit rather than to satisfy a count: a search result shows *a*
+> value of `availability`, and only this says there are exactly four, which is
+> what tells a client how many cases it must render. Twin of
+> `traveler://preferences/schema`.
+>
+> **5. `tripId` was left out of the reserving tools' input schema**, though
+> `SupplyReservationRequest` carries one. Linking a booking to a trip is only
+> meaningful with the ownership check that goes with it —
+> `TripsService.requireOwned`, which the stdio process has no import path to and
+> which nothing calls until stage 4. An input the server accepts and ignores
+> reads as a working feature. Stage 4 adds it with the check.
+>
+> **6. `SupplyReservation.status` gained `expired`.** The lazy expiry needs
+> somewhere to put its answer, and a lapsed hold is *reported* rather than
+> omitted: a booking that vanishes from a traveller's list is worse than one that
+> says what became of it. `cancelled` was **not** added — it has no writer until
+> stage 4's `DELETE /bookings/{id}`.
+>
+> **7. Two API facts were settled from the bundle before any code was written,
+> and one of them shapes the verifier.**
+> - **`MCPServer` does forward tool annotations** (`dist/index.js:35139-35140`),
+>   discharging §5's `[verify at install]`; asserted on the wire in both the
+>   in-memory spec and `verify:supply-server`.
+> - **`structuredContent` exists only for a tool that declares an
+>   `outputSchema`** (`:35267-35297`); without one, `content[0].text` is
+>   `JSON.stringify(result)`. This is not cosmetic: `verify-mcp-server.ts` reads
+>   `structuredContent` for `get_traveler_profile`, and a verifier written by
+>   copying it would have reported every *search* as having answered nothing.
+>   The rule that follows is now in the code: **a tool that may suspend declares
+>   no `outputSchema`** — so the two searches declare none (activities may
+>   suspend at stage 3) and the other three do.
+> - Also confirmed: **`tools/list` ignores `suspendSchema` entirely**, so
+>   advertising a suspending tool over MCP is safe and its `inputSchema` is
+>   unaffected.
+>
+> **8. The stdio closure spec moved and was generalised**, from
+> `travel-profile/__tests__/stdio-entrypoint.spec.ts` to
+> `mcp/__tests__/stdio-entrypoints.spec.ts`. It is a `describe.each` over two
+> entry points now; everything but the per-server expectations was already a pure
+> function of the entry path. Leaving it under one server's directory would have
+> made that server's tests the authority on the other's. It also pins
+> `user-booking-store.ts` — a file stage 4 will create — as **forbidden** in the
+> supply closure, so the day it lands, this is what stops it being wired into a
+> subprocess that has no user and opens no connection.
+>
+> **9. The `config/` rule forced the demo seed to be a constant.** That closure
+> check forbids anything under `config/`, and `process-env-boundary.spec.ts`
+> forbids the raw environment outside it — so `DEMO_SUPPLY_SEED` is written down
+> rather than looked up, the same shape as `DEMO_PROFILE`. It matches `SEED`'s
+> default, so the catalogue browsed in the Inspector is the one a developer sees
+> in chat.
+>
+> **10. The Honesty block became a lie for the fourth time, and it was fixed in
+> the same commit as the tools.** "Never claim to have booked anything anywhere"
+> survived stage 0 on the reasoning that a booking would be a row rather than a
+> reservation — but an agent told never to claim it has booked anything cannot
+> tell a traveller their booking was made. The replacement holds both halves: the
+> record is real, and it reserves nothing with anybody. `SUPPLY_GUIDANCE` also
+> grew to describe the four new tools and the order they go in, which no single
+> tool description can state because it is a relationship between three of them.
+> The `SUPPLY_PROVIDER=off` byte-identity spec is untouched and still green.
+>
+> **11. A real defect was found by a spec rather than by reading, and it is a
+> JavaScript trap rather than a Mastra one.** `availabilityFailure`,
+> `activityFailure` and `reservationFailure` were first written as `const` arrow
+> functions **below** the factory's `return` statement — where the neighbouring
+> helpers are `function` declarations, which hoist. A `const` there is never
+> initialised at all, so every failure path threw `Cannot access
+> 'reservationFailure' before initialization`. The never-throw wrapper then
+> turned that into an `isError` result, so it was invisible on the happy path:
+> the two specs that caught it are the ones exercising a *failure*. Both are the
+> kind of test that is easy to leave out.
+
 **DoD.**
-- [ ] `verify:supply-server` passes: 5 tools with annotations, ≥ 2 resources, 1 template, 1 prompt, `search_stays` returns, `create_booking` ungated over MCP (**live subprocess, 0 model turns**).
-- [ ] In-memory SDK client spec green (**unit**).
-- [ ] `stdio-entrypoint.spec.ts` covers both entry points; the supply script's closure contains no `*.service.ts` / `*.repository.ts` / Drizzle / `pg` (**static**).
-- [ ] `tool-schema-portability.spec.ts` covers the five new input schemas with no edit (it walks every tool) (**unit**).
-- [ ] `npm run mcp:travel-supply` documented in `CLAUDE.md` §7.
+- [x] `verify:supply-server` passes: 5 tools with annotations, **2** resources, 1 template, 1 prompt, `search_stays` returns, `create_booking` ungated over MCP (**live subprocess, 0 model turns**) — every check green on 2026-08-24.
+- [x] In-memory SDK client spec green (**unit**) — `travel-supply.server.spec.ts`, 23 specs, including the dynamic booking enumeration the CLI structurally cannot show.
+- [x] `stdio-entrypoints.spec.ts` covers both entry points; the supply script's closure contains no `*.service.ts` / `*.repository.ts` / Drizzle / `pg` / `config/` (**static**) — **proven to fail** by importing `config/configuration` into the demo binding.
+- [x] `tool-schema-portability.spec.ts` covers the five new input schemas with no edit (it walks every tool) (**unit**) — its floor was raised 7 → 11, because at 7 the guard would have gone on passing with four schemas silently unchecked.
+- [x] `npm run mcp:travel-supply` and `npm run verify:supply-server` documented in `CLAUDE.md` §7.
 
 ### Stage 3 — Option selection end-to-end on the backend
 

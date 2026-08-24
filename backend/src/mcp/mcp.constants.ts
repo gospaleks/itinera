@@ -278,3 +278,58 @@ export function callBudgetFor(serverName: string): number {
  * a degraded feature into a degraded product.
  */
 export const MCP_RETRY_COOLDOWN_MS = 60_000;
+
+// ─── the servers this project exposes ──────────────────────────────
+//
+// Everything above is about MCP servers this project *consumes*. The two
+// constants below belong to the ones it *serves* — `travel-profile` and, since
+// plan 05 stage 2, `travel-supply`. They lived in
+// `travel-profile/travel-profile.constants.ts` until there was a second server,
+// at which point staying there would have made one server's constants file the
+// authority on the other's verifier.
+
+/**
+ * The verifier `npm run verify:mcp-server` and `npm run verify:supply-server`
+ * drive their servers with — **pinned, for the same reason `MAPBOX_PACKAGE` is.**
+ *
+ * It is fetched from the registry by an argument string, so neither
+ * `package.json` nor `supply-chain.spec.ts` can protect it and a bare
+ * `@modelcontextprotocol/inspector` would run whatever was published this
+ * morning.
+ *
+ * **The `v1-latest` line, not `latest`, and that is the whole point of the
+ * choice.** `1.0.1` depends on `@modelcontextprotocol/sdk@^1.25.2` — the same
+ * SDK major and therefore the same spec revision, `2025-11-25`, that hard rule 5
+ * pins this project to. A verifier on the revision it is verifying is a cleaner
+ * compliance claim than one that negotiates down from `2026-07-28`.
+ *
+ * It must **never** become a devDependency: `@modelcontextprotocol/inspector@2.x`
+ * depends on all five v2 SDK packages directly, so installing it would fail
+ * `mcp-sdk-boundary.spec.ts`. Run through `npx`, the lockfile never sees either
+ * line.
+ *
+ * Known cost, recorded rather than discovered later: npm marks the v1 line
+ * deprecated and "security fixes only". Verified working on 2026-08-13 for
+ * `tools/list`, `resources/list`, `resources/read`, `prompts/list`,
+ * `prompts/get` and `tools/call`.
+ */
+export const MCP_INSPECTOR_PACKAGE = '@modelcontextprotocol/inspector@1.0.1';
+
+/**
+ * How long a write tool waits for an elicited confirmation.
+ *
+ * Elicitation is a request travelling *from* the server *to* the client, and
+ * nothing in the protocol obliges a client to answer one. Without a bound, a
+ * client that advertises the capability and then goes quiet holds the tool call
+ * open indefinitely — the failure mode is a hung Inspector session rather than a
+ * hung chat turn, because the agent path never elicits, but it is still a hang.
+ *
+ * Thirty seconds because the other side of this one is a human reading a form,
+ * not a machine answering a request; the 8 s that bounds an HTTP call
+ * (`MCP_TOOL_TIMEOUT_MS`) would be a bound on how fast somebody reads.
+ *
+ * Shared by `update_preferences`, `save_trip` and — since plan 05 stage 2 —
+ * `create_booking`, on two different servers. One number, because the thing it
+ * measures is a person's reading speed rather than anything about the tool.
+ */
+export const ELICITATION_TIMEOUT_MS = 30_000;

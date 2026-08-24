@@ -12,7 +12,7 @@ import {
   SAVE_TRIP_TOOL_ID,
   UPDATE_PREFERENCES_TOOL_ID,
 } from '../../mcp/travel-profile/travel-profile.constants';
-import { SEARCH_STAYS_TOOL_ID } from '../../mcp/travel-supply/travel-supply.constants';
+import { TRAVEL_SUPPLY_TOOL_IDS } from '../../mcp/travel-supply/travel-supply.constants';
 import {
   CANARY,
   SUPPLY_TOOL_KEY,
@@ -77,9 +77,16 @@ describe('isUntrustedTool', () => {
     SAVE_TRIP_TOOL_ID,
     // Trusted **while the catalogue is this project's own**, which today it is:
     // a seeded simulation running in-process. The clause is the entry, and the
-    // day `SupplySource` is bound to a real provider this line comes out — see
+    // day `SupplySource` is bound to a real provider these lines come out — see
     // the note on `TRUSTED_TOOL_IDS` and `05-security-model.md`.
-    SEARCH_STAYS_TOOL_ID,
+    //
+    // Spread rather than listed, since stage 2 made it five. The allowlist
+    // spreads the same tuple, so a sixth supply tool is trusted the moment it is
+    // registered — which is the intended behaviour and is also why this spec is
+    // paired with the namespaced negatives below: what earns trust is being
+    // *constructed here*, and a name that merely looks like one of these does
+    // not.
+    ...TRAVEL_SUPPLY_TOOL_IDS,
   ])('trusts %s, which this agent constructed itself', (toolName) => {
     expect(isUntrustedTool(toolName)).toBe(false);
   });

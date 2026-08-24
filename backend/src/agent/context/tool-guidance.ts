@@ -7,7 +7,13 @@ import {
   LIST_PAST_TRIPS_TOOL_ID,
   SAVE_TRIP_TOOL_ID,
 } from '../../mcp/travel-profile/travel-profile.constants';
-import { SEARCH_STAYS_TOOL_ID } from '../../mcp/travel-supply/travel-supply.constants';
+import {
+  CHECK_AVAILABILITY_TOOL_ID,
+  CREATE_BOOKING_TOOL_ID,
+  HOLD_OPTION_TOOL_ID,
+  SEARCH_ACTIVITIES_TOOL_ID,
+  SEARCH_STAYS_TOOL_ID,
+} from '../../mcp/travel-supply/travel-supply.constants';
 import {
   CONVERT_CURRENCY_TOOL_ID,
   GET_WEATHER_FORECAST_TOOL_ID,
@@ -93,13 +99,15 @@ const MAP_GUIDANCE = [
 ].join('\n');
 
 /**
- * The accommodation search, when the supply feature is on.
+ * The simulated supply tools, when the feature is on.
  *
- * The two instructions that are not derivable from the tool's own description:
- * that the pause is the *traveller's* decision and the model must not talk past
- * it, and that a flagged option is worth saying out loud. A simulation with
- * deliberate failure cases is pointless if the agent quietly drops the one
- * option that is over budget instead of explaining it.
+ * The instructions that are not derivable from the tools' own descriptions: that
+ * the pause is the *traveller's* decision and the model must not talk past it,
+ * that a flagged option is worth saying out loud — a simulation with deliberate
+ * failure cases is pointless if the agent quietly drops the one option that is
+ * over budget instead of explaining it — and the order the reserving tools go
+ * in, which no single description can state because it is a relationship between
+ * three of them.
  */
 const SUPPLY_GUIDANCE = [
   `Use ${SEARCH_STAYS_TOOL_ID} when the traveller wants somewhere to stay and`,
@@ -108,6 +116,15 @@ const SUPPLY_GUIDANCE = [
   'in your reply, and do not search a second time before they have answered.',
   'When an option is flagged as sold out, over budget or short of its minimum',
   'stay, say so plainly rather than leaving it out.',
+  `Use ${SEARCH_ACTIVITIES_TOOL_ID} for things to do — it returns a shortlist to`,
+  'build days out of, and it can filter by what they are interested in and by',
+  'which day, so use the day when you have one.',
+  `Use ${CHECK_AVAILABILITY_TOOL_ID} before reserving anything, and again if the`,
+  'conversation has moved on since the search.',
+  `Use ${HOLD_OPTION_TOOL_ID} only when they have chosen but are not ready to`,
+  `commit, and ${CREATE_BOOKING_TOOL_ID} when they are. The traveller confirms a`,
+  'booking before it is written, so propose it once rather than asking first,',
+  'and never say something is booked until the tool says so.',
 ].join('\n');
 
 /** What the agent may truthfully claim to see live, given its tools. */
@@ -126,7 +143,7 @@ function liveDataSentence(hasMaps: boolean, hasSupply: boolean): string {
   // same reason `save_trip` shipping made the old "never claim to have saved a
   // trip" line a lie that would have been repeated to users verbatim.
   return hasSupply
-    ? `${sentence}\nPlaces to stay come from a simulated catalogue: the prices and availability are realistic but invented, and you must say so if the traveller might take them for real offers.`
+    ? `${sentence}\nPlaces to stay and things to do come from a simulated catalogue: the prices, ratings and availability are realistic but invented, and you must say so if the traveller might take them for real offers.`
     : sentence;
 }
 
@@ -195,11 +212,24 @@ export function renderToolGuidance(mcpToolIds: readonly string[]): string {
     // and for the third time now: "or to have saved a trip" went in stage 5,
     // and "or to have checked prices or availability" goes here, because
     // `search_stays` does check both — against a simulated catalogue, which is
-    // what the honesty sentence below then has to say instead. Never claiming
-    // to have *booked* remains true until stage 4 and is true even after it,
-    // since a booking there is a row rather than a reservation anywhere.
+    // what the honesty sentence below then has to say instead.
+    //
+    // **And a fourth time, in plan 05 stage 2.** "Never claim to have booked
+    // anything anywhere" survived stage 0 on the reasoning that a booking would
+    // be a row rather than a reservation — but `create_booking` shipped, and an
+    // agent told never to claim it has booked anything will not tell a traveller
+    // that their booking was made. The line it is replaced by has to hold both
+    // halves at once: the record is real, and it reserves nothing with anybody.
+    // That is the pattern this block keeps demonstrating — a line here becomes a
+    // lie the moment a tool ships, and it is repeated to users verbatim, because
+    // the prompt above tells the agent to answer capability questions from it.
     ...(hasSupply
-      ? ['Never claim to have booked anything anywhere.']
+      ? [
+          'A booking you make is a record in the traveller’s own account and',
+          'nothing more: it reserves nothing with any hotel, agency or supplier,',
+          'and no money moves. Say so whenever they might take it for a real',
+          'reservation, and never claim anything has been reserved anywhere.',
+        ]
       : [
           'Never claim to have booked anything, or to have checked prices or',
           'availability.',

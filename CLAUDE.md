@@ -123,6 +123,20 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 5 of 6 — *Travel supply, option selection and simulated booking* —
   is **IN PROGRESS** on [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md).
+  **Stage 2 is complete**: the **second custom MCP server**, `travel-supply` —
+  five tools with annotations, two static resources, a booking template with
+  per-booking enumeration, one prompt, its own stdio entry point, and
+  `npm run verify:supply-server` as the Inspector artifact. It is the stage that
+  turns ADR-0003 from an anecdote into a pattern, because **both** findings that
+  shaped the first server reappeared unchanged (§4.10.26). Three things are worth
+  knowing before touching it: `structuredContent` exists only for a tool with an
+  `outputSchema`, which is why a tool that may suspend declares none (§4.10.27);
+  the memory booking store came **forward from stage 4** so that
+  `create_booking` could demonstrate an approval-gated write going through
+  ungated over `tools/call` (§4.10.29); and the Honesty block in the prompt
+  became a lie for the fourth time and was fixed in the same commit (§4.10.32).
+  Suite is **911** (698 unit + 213 e2e), `openapi.json` unchanged at 23 paths /
+  30 operations.
   **Stage 1 is complete**: the seeded deterministic catalogue — ten curated
   GeoNames destinations, `splitmix32` over named streams, the four
   revenue-management price levers, stays and activities, and
@@ -252,15 +266,23 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   conventions document, not this plan, is now the authority** for how the
   frontend is written.
 - **Active plan:** [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md),
-  stages 0 and 1 complete, **stage 2 next** (the `travel-supply` MCP server, its
-  stdio entry point and the Inspector artifact). Read its §5 *with the
+  stages 0, 1 and 2 complete, **stage 3 next** (option selection end-to-end on
+  the backend: `POST /agent/chat/resume`, `GET …/pending-selection`, and binding
+  the source in `mastra.provider.ts` at last). Read its §5 *with the
   reconciliation note at the top of it* — stage 0 corrected five of its
-  `[verify at install]` lines and three of its file paths — and read **stage 1's
-  departure block** before its stage-1 text, which is stale in four places
-  (the `(seed, clock)` signature, `destinationId`/`type` on the search input, the
-  memory booking store, and "§5" as the home of the GeoNames attribution).
-- **Focus:** phase 5 stage 2. §4.9 is what the phase inherited; §4.10 is what
-  stages 0 and 1 settled.
+  `[verify at install]` lines and three of its file paths — and read **every
+  stage's departure block** before its stage text. Stage 1's is stale in four
+  places (the `(seed, clock)` signature, `destinationId`/`type` on the search
+  input, the memory booking store, and "§5" as the home of the GeoNames
+  attribution); **stage 2's departure 1 reverses stage 1's departure 6**, so the
+  memory booking store now exists and stage 4 is smaller than its own task list
+  says. Two things stage 3 must not rediscover: `args` and `suspendPayload` are
+  mutually exclusive on a `listSuspendedRuns` entry (§4.10.3), and
+  `checkAvailability` returns a **sold-out option** rather than `null`, so the
+  resume branch must test `availability !== 'available'` and not only `null`
+  (stage 1 departure 10).
+- **Focus:** phase 5 stage 3. §4.9 is what the phase inherited; §4.10 is what
+  stages 0, 1 and 2 settled.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -2773,8 +2795,8 @@ right.
 |---|---|---|
 | 0 | Suspend/resume spine verification + `SupplySource` seam + `SUPPLY_PROVIDER` switch | **complete** |
 | 1 | Seeded deterministic catalogue | **complete** |
-| 2 | `travel-supply` MCP server + stdio entry point + Inspector | *next* |
-| 3 | Option selection end-to-end on the backend | |
+| 2 | `travel-supply` MCP server + stdio entry point + Inspector | **complete** |
+| 3 | Option selection end-to-end on the backend | *next* |
 | 4 | `bookings` table, holds, approval-gated booking | |
 | 5 | Frontend: option cards, resume, rehydration, bookings | |
 | 6 | Hardening, documents, ADR-0006 | |
@@ -2997,6 +3019,99 @@ Facts stage 1 settled:
     test with no `await`) and was fixed here — a gate that is already failing
     cannot show what a stage broke.
 
+Facts stage 2 settled:
+
+26. **The second custom MCP server exists, and building it is what turned
+    ADR-0003 from an anecdote into a pattern.** `travel-supply` advertises five
+    tools, two static resources, one resource template with per-booking
+    enumeration, and one prompt, over its own stdio entry point
+    (`npm run mcp:travel-supply`), proven by `npm run verify:supply-server` and
+    by an in-process SDK `Client` in `travel-supply.server.spec.ts`. **Both of
+    the findings that shaped the first server reappeared unchanged**, which is
+    the actual evidence: `new MCPServer({ id })` still throws in CommonJS (so the
+    id goes through `setId()`), and a resource template still publishes nothing
+    readable unless `listResources` enumerates it (§4.6.23, §4.6.56). Neither was
+    about profiles.
+27. **`structuredContent` exists only for a tool that declares an
+    `outputSchema`** (`@mastra/mcp/dist/index.js:35267-35297`); without one,
+    `tools/call` answers `JSON.stringify(result)` in a text block. This is the
+    stage's most portable finding, because it changes how a verifier must be
+    written — `verify-mcp-server.ts` reads `structuredContent` for
+    `get_traveler_profile`, so `verify-supply-server.ts` written by copying it
+    would have reported every *search* as having answered nothing. The rule it
+    produced is now in the code: **a tool that may suspend declares no
+    `outputSchema`**, because Mastra's validation bypass holds only while such a
+    tool returns `undefined` (§4.10.4). So the two searches declare none and the
+    other three do. Related, from the same read: `tools/list` reads only
+    `parameters`, `outputSchema` and `mcp.annotations` (`:35131-35141`) and
+    **ignores `suspendSchema` entirely**, so advertising a suspending tool over
+    MCP is safe.
+28. **`MCPServer` forwards `mcp.annotations`** (`:35139-35140`), discharging plan
+    05 §5's `[verify at install]`. Asserted twice — in the in-memory spec and on
+    the wire by the verifier, 5/5 tools. They are the spec's risk vocabulary, so
+    a field that silently stopped being forwarded would cost a client that
+    vocabulary with nothing failing anywhere.
+29. **The memory booking store came forward from stage 4, and that was a
+    deliberate trade.** Stage 1 had left `hold`/`book` returning `null`; stage 2
+    needed a working `create_booking` to reproduce the §4.6.39 pair of evidence
+    on a second server — `requireApproval: true` declared, and the write going
+    through **ungated** over `tools/call`, because that handler never reads the
+    field. `BookingStore` + `createMemoryBookingStore` are pure in-memory and are
+    injected through the `SimulatedSupplyOptions` slot stage 1 had already
+    written the comment for. **Stage 4 is correspondingly smaller**: it adds
+    `createUserBookingStore`, the `bookings` table and the REST, not the
+    interface.
+30. **Expiry is lazy and is *written back*, not recomputed.** A hold becomes
+    `expired` at the moment somebody reads it — `read`, `list` and
+    `findActiveHold` all settle first — and the transition is stored, so two
+    reads at different clocks cannot disagree about one row. A lapsed hold is
+    **reported** rather than omitted (`SupplyReservation.status` gained
+    `expired`; `cancelled` was not added, because it has no writer until stage
+    4's `DELETE`). `confirm` re-settles before confirming, so a lapsed hold is
+    never quietly booked at a price that has moved. Time is a parameter
+    throughout, which is what lets a spec cross the fifteen-minute window by
+    arithmetic and what will let stage 4 evaluate the identical rule inside
+    `SELECT … FOR UPDATE`.
+31. **`tool-context.ts` and `elicitation.ts` moved to `src/mcp/`**, with
+    `ELICITATION_TIMEOUT_MS` and `MCP_INSPECTOR_PACKAGE` joining
+    `mcp.constants.ts`. Neither was ever profile-specific. `confirmWrite` gained
+    an optional fourth parameter for the checkbox label, defaulted to what the
+    profile tools already sent, so no form anybody has seen changed — and
+    `verify:mcp-server` passing unchanged afterwards is the regression evidence.
+32. **The Honesty block became a lie for the fourth time, and was fixed in the
+    same commit as the tools.** "Never claim to have booked anything anywhere"
+    was true until `create_booking` existed; with it in the set, an agent obeying
+    that sentence cannot tell a traveller their booking was made. The
+    replacement holds both halves — the record is real, and it reserves nothing
+    with anybody. This is now four instances (§4.6.75, `save_trip` in plan 03
+    stage 5, `search_stays` in stage 0, `create_booking` here), so the pattern
+    should be read as a rule: **a line in that block becomes false the moment a
+    tool ships, and it is repeated to users verbatim**, because the prompt tells
+    the agent to answer capability questions from it.
+33. **A `const` arrow declared below a `return` is never initialised, and the
+    never-throw wrapper hid it.** Three failure helpers in `travel-supply.tools.ts`
+    were written that way, where their neighbours are hoisted `function`
+    declarations — so every failure path threw `Cannot access
+    'reservationFailure' before initialization`, which Mastra turned into an
+    `isError` result rather than an exception. Invisible on the happy path; the
+    two specs that caught it are the ones exercising a *failure*, which are
+    exactly the specs easiest to leave out.
+34. **The stdio closure spec is now `mcp/__tests__/stdio-entrypoints.spec.ts`**
+    and is a `describe.each` over both entry points. It pins
+    `user-booking-store.ts` — a file stage 4 will create — as **forbidden** in
+    the supply closure. Its `config/` rule is also why `DEMO_SUPPLY_SEED` is a
+    written-down constant rather than `config.supply.seed`: a subprocess that
+    opens no connection and boots no container has no legitimate route to
+    validated configuration, and `process-env-boundary.spec.ts` closes the other
+    door.
+35. **The suite is 698 unit + 213 e2e = 911 specs**, green on 2026-08-24 — 59 new
+    unit specs, and the e2e count is **unchanged**, because stage 2 adds no
+    route. `openapi.json` is unchanged at **23 paths / 30 operations**, so
+    neither export script was run. The pre-existing `tsc` error count (§4.6.8) is
+    still **12**. `verify:mcp-server` and `verify:supply-server` both pass. Stage
+    2 added **no npm dependency** — the Inspector stays an `npx` pin and must
+    never become a devDependency (§4.6.29).
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -3162,20 +3277,35 @@ npm run verify:mapbox             # spawns the real Mapbox MCP server over stdio
                                   # first npx download takes minutes, and it is
                                   # better paid here than on a first chat turn.
 
-# our own MCP server
+# our own MCP servers — there are TWO of them since plan 05 stage 2
 npm run mcp:travel-profile        # runs travel-profile over stdio, on the demo
                                   # profile. What an MCP client is pointed at:
                                   #   node dist/scripts/travel-profile-stdio.js
-npm run verify:mcp-server         # the stage 2 DoD artifact. Drives the server
-                                  # with the pinned MCP Inspector CLI (v1 line,
-                                  # same spec revision) through tools/list,
+npm run verify:mcp-server         # plan 03 stage 2's DoD artifact. Drives the
+                                  # server with the pinned MCP Inspector CLI (v1
+                                  # line, same spec revision) through tools/list,
                                   # resources/list + read, prompts/list + get and
                                   # two tools/call, and reconciles what it
                                   # advertises against the constants. Not part of
                                   # `npm test`; first run downloads the Inspector.
 
-# the elicitation demo needs the interactive UI, not the CLI:
+npm run mcp:travel-supply         # runs travel-supply over stdio, on the seeded
+                                  # demo catalogue and an in-memory booking store:
+                                  #   node dist/scripts/travel-supply-stdio.js
+npm run verify:supply-server      # plan 05 stage 2's DoD artifact, and the twin
+                                  # of the above. Two claims are only checkable
+                                  # here: that search_stays RETURNS rather than
+                                  # suspending (a regression would HANG, not
+                                  # fail), and that create_booking goes through
+                                  # UNGATED with requireApproval declared.
+
+# the elicitation demos need the interactive UI, not the CLI — the CLI advertises
+# no elicitation capability, so both write paths take their degrade branch there:
 #   npx @modelcontextprotocol/inspector@1.0.1 node dist/scripts/travel-profile-stdio.js
+#   npx @modelcontextprotocol/inspector@1.0.1 node dist/scripts/travel-supply-stdio.js
+# Run `npm run build` first — both point at dist/. Then open the printed URL
+# (it carries a session token), Connect, and use the Tools / Resources / Prompts
+# tabs. `create_booking` and `update_preferences` surface a confirmation form.
 
 # API documentation
 npm run openapi:export            # write openapi.json
@@ -3304,12 +3434,17 @@ itinera/
 │  │  ├─ agent/           #     Mastra instance, identity contract, /api/v1/agent
 │  │  │  ├─ guardrails/   #       scope classifier, fixed refusals, eval set
 │  │  │  └─ tools/        #       native tools + the only outbound HTTP in src/
-│  │  ├─ mcp/             #     MCP clients: server definitions, allowlists, McpModule
+│  │  ├─ mcp/             #     MCP clients + the two servers this project exposes.
+│  │  │                   #       tool-context.ts and elicitation.ts live HERE, not
+│  │  │                   #       under one server: both servers use them
+│  │  │  ├─ __tests__/    #       stdio-entrypoints.spec.ts — one closure walker,
+│  │  │  │                #         describe.each over BOTH stdio entry points
 │  │  │  ├─ eval/         #       the native-vs-MCP measurement's fixture + span reader
-│  │  │  ├─ travel-profile/ #     the server this project exposes — see adr/0003
+│  │  │  ├─ travel-profile/ #     the first server — see adr/0003
 │  │  │  └─ travel-supply/  #     the second one (plan 05): the SupplySource
-│  │  │                     #       seam and search_stays. NOTHING outside it
-│  │  │                     #       may import simulation/ — a spec enforces it
+│  │  │                     #       seam, five tools, the server, and the booking
+│  │  │                     #       store. NOTHING outside it may import
+│  │  │                     #       simulation/ — a spec enforces it
 │  │  └─ modules/         #     auth/, users/, mail/, health/, trips/
 │  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file
 │  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin

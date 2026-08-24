@@ -8,10 +8,18 @@ import type {
 } from '../supply-source';
 import {
   StayOptionSchema,
+  type ActivityOption,
   type SearchStaysInput,
   type StayOption,
 } from '../supply.schemas';
-import { SEARCH_STAYS_TOOL_ID } from '../travel-supply.constants';
+import {
+  CHECK_AVAILABILITY_TOOL_ID,
+  CREATE_BOOKING_TOOL_ID,
+  HOLD_OPTION_TOOL_ID,
+  MAX_ACTIVITY_OPTIONS,
+  SEARCH_ACTIVITIES_TOOL_ID,
+  SEARCH_STAYS_TOOL_ID,
+} from '../travel-supply.constants';
 import {
   createTravelSupplyTools,
   type TravelSupplyToolOptions,
@@ -62,6 +70,32 @@ const option = (overrides: Partial<StayOption> = {}): StayOption =>
     destinationName: 'Lisbon',
     ...overrides,
   });
+
+/** An activity fixture, for the tools stage 2 added. */
+const activityOption = (
+  overrides: Partial<ActivityOption> = {},
+): ActivityOption => ({
+  id: 'act_lisbon_00',
+  name: 'Tram 28 to Graça',
+  category: 'culture',
+  neighbourhood: 'Alfama',
+  price: 3,
+  currency: 'EUR',
+  durationMinutes: 45,
+  timeOfDay: 'morning',
+  rating: 4.4,
+  indoor: false,
+  highlights: ['Runs the old town'],
+  lat: 38.7139,
+  lon: -9.1334,
+  distanceToCentreKm: 0.8,
+  // Source-only, and the reason the card assertions below check for its
+  // absence: it *filters* a dated search rather than appearing on a tile.
+  closedWeekday: null,
+  destinationId: 'lisbon',
+  destinationName: 'Lisbon',
+  ...overrides,
+});
 
 const QUERY = {
   destination: 'Lisbon',
@@ -429,5 +463,248 @@ describe('a suspending tool that declares an outputSchema', () => {
     });
 
     expect(result).toEqual({ answer: 'Lisbon' });
+  });
+});
+
+/**
+ * The four tools stage 2 added, on the **agent** binding.
+ *
+ * `travel-supply.server.spec.ts` drives all five over the real protocol, which
+ * is where the MCP-facing claims belong. What only this file can reach is the
+ * in-process side: that the identity comes from the request context and never
+ * from an input, that a failing source becomes a sentence rather than an
+ * exception, and that none of these four ever pauses a run — `search_stays` is
+ * the only tool in this project that suspends, and a second one acquiring the
+ * behaviour by accident would hang a chat turn with nothing able to answer it.
+ */
+const toolNamed = (
+  id: string,
+  source: SupplySource,
+  options: TravelSupplyToolOptions = { selection: 'suspend', clock: CLOCK },
+) => {
+  const tools = createTravelSupplyTools(source, options) as Record<
+    string,
+    { execute?: (input: never, context: never) => Promise<unknown> }
+  >;
+  const execute = tools[id]?.execute;
+
+  if (!execute) {
+    throw new Error(`${id} was built without an execute`);
+  }
+
+  return (input: unknown, context: unknown = contextFor()): Promise<unknown> =>
+    execute(input as never, context as never);
+};
+
+const RESERVE_INPUT = {
+  optionId: 'stay_lisbon_00',
+  checkIn: '2026-10-10',
+  nights: 3,
+  guests: 2,
+};
+
+const reservation = (status: 'held' | 'confirmed'): SupplyReservation => ({
+  id: 'booking-1',
+  status,
+  option: option(),
+  checkIn: RESERVE_INPUT.checkIn,
+  nights: RESERVE_INPUT.nights,
+  guests: RESERVE_INPUT.guests,
+  total: option().total,
+  currency: option().currency,
+  expiresAt: status === 'held' ? '2026-08-23T10:15:00.000Z' : null,
+});
+
+const inputFor = (id: string): Record<string, unknown> => {
+  if (id === SEARCH_ACTIVITIES_TOOL_ID) {
+    return { destination: 'Lisbon' };
+  }
+
+  if (id === CHECK_AVAILABILITY_TOOL_ID) {
+    return {
+      optionId: RESERVE_INPUT.optionId,
+      checkIn: RESERVE_INPUT.checkIn,
+      nights: RESERVE_INPUT.nights,
+    };
+  }
+
+  return RESERVE_INPUT;
+};
+
+describe('the tools that cannot pause', () => {
+  it.each([
+    CHECK_AVAILABILITY_TOOL_ID,
+    HOLD_OPTION_TOOL_ID,
+    CREATE_BOOKING_TOOL_ID,
+    SEARCH_ACTIVITIES_TOOL_ID,
+  ])('%s never calls suspend, even when the run could', async (id) => {
+    // The invariant that keeps a chat turn answerable. `search_stays` is the
+    // only tool here that suspends; a second one picking the behaviour up would
+    // pause a run with nothing on the client able to resume it — which is a
+    // hang rather than a visible failure, and which no assertion on a return
+    // value would catch.
+    const { captured, agent } = suspending();
+    const source = fakeSource({
+      hold: () => Promise.resolve(reservation('held')),
+      book: () => Promise.resolve(reservation('confirmed')),
+    });
+
+    await toolNamed(id, source)(inputFor(id), contextFor(agent));
+
+    expect(captured).toEqual([]);
+  });
+});
+
+describe('check_availability', () => {
+  it('returns the card projection of a live option', async () => {
+    const result = (await toolNamed(
+      CHECK_AVAILABILITY_TOOL_ID,
+      fakeSource(),
+    )(inputFor(CHECK_AVAILABILITY_TOOL_ID))) as {
+      ok: boolean;
+      option: Record<string, unknown> | null;
+    };
+
+    expect(result.ok).toBe(true);
+    // The card, not the whole option: `distanceToCentreKm` and `minimumNights`
+    // are ranking inputs the traveller does not need on a tile, and everything
+    // here is replayed into the model's context on every later turn.
+    expect(result.option).not.toBeNull();
+    expect(result.option).not.toHaveProperty('distanceToCentreKm');
+  });
+
+  it('says the id names nothing rather than that the room is gone', async () => {
+    const result = (await toolNamed(
+      CHECK_AVAILABILITY_TOOL_ID,
+      fakeSource({ checkAvailability: () => Promise.resolve(null) }),
+    )({
+      optionId: 'stay_atlantis_99',
+      checkIn: RESERVE_INPUT.checkIn,
+      nights: 1,
+    })) as { ok: boolean; reason: string | null };
+
+    // `null` and a sold-out option are different answers. Collapsing them would
+    // have the agent telling somebody their room is sold out because a digit
+    // was wrong — a confident wrong cause, repeated to the traveller verbatim.
+    expect(result.ok).toBe(false);
+    expect(result.reason).toMatch(/not one from a search/i);
+  });
+
+  it('reports a failing source instead of throwing', async () => {
+    const result = (await toolNamed(
+      CHECK_AVAILABILITY_TOOL_ID,
+      fakeSource({
+        checkAvailability: () => Promise.reject(new Error('upstream is down')),
+      }),
+    )(inputFor(CHECK_AVAILABILITY_TOOL_ID))) as {
+      ok: boolean;
+      option: unknown;
+    };
+
+    expect(result.ok).toBe(false);
+    expect(result.option).toBeNull();
+  });
+});
+
+describe('hold_option and create_booking', () => {
+  it('takes the caller from the request context and never from an input', async () => {
+    // Hard rule 4, at the one place it could be broken. The id is not in the
+    // input schema at all — `strictObject` makes it unexpressible — so the only
+    // way it can arrive is the reserved key a verified JWT wrote, which is what
+    // `callerFrom` reads.
+    const callers: (string | undefined)[] = [];
+    const source = fakeSource({
+      book: (userId) => {
+        callers.push(userId);
+        return Promise.resolve(reservation('confirmed'));
+      },
+    });
+
+    await toolNamed(CREATE_BOOKING_TOOL_ID, source)(RESERVE_INPUT, {
+      requestContext: { get: () => 'user-from-jwt' },
+    });
+
+    expect(callers).toEqual(['user-from-jwt']);
+  });
+
+  it('projects a reservation to the booking document', async () => {
+    const result = (await toolNamed(
+      HOLD_OPTION_TOOL_ID,
+      fakeSource({ hold: () => Promise.resolve(reservation('held')) }),
+    )(RESERVE_INPUT)) as {
+      ok: boolean;
+      booking: Record<string, unknown> | null;
+    };
+
+    expect(result.ok).toBe(true);
+    expect(result.booking).toMatchObject({
+      id: 'booking-1',
+      status: 'held',
+      expiresAt: '2026-08-23T10:15:00.000Z',
+    });
+    // The option travels as a card, so the snapshot a booking carries is the
+    // shape a card renders — which is also what stage 4 stores in
+    // `option_snapshot`.
+    expect(result.booking?.option).not.toHaveProperty('minimumNights');
+  });
+
+  it('says nothing was reserved when the source declines', async () => {
+    const result = (await toolNamed(
+      CREATE_BOOKING_TOOL_ID,
+      fakeSource({ book: () => Promise.resolve(null) }),
+    )(RESERVE_INPUT)) as {
+      ok: boolean;
+      reason: string | null;
+      booking: null;
+    };
+
+    expect(result.ok).toBe(false);
+    expect(result.booking).toBeNull();
+    // The reason must not guess a cause the tool cannot know — the source
+    // collapses "no store", "unknown id" and "not available" into one `null`.
+    expect(result.reason).toMatch(/nothing was reserved/i);
+  });
+
+  it('reports a throwing source instead of letting it escape', async () => {
+    // The never-throw invariant on the write path. A tool runs inside a reply
+    // that has already begun streaming, where an exception truncates the answer
+    // and can never become an error envelope.
+    const result = (await toolNamed(
+      CREATE_BOOKING_TOOL_ID,
+      fakeSource({ book: () => Promise.reject(new Error('store is down')) }),
+    )(RESERVE_INPUT)) as { ok: boolean; booking: null };
+
+    expect(result.ok).toBe(false);
+    expect(result.booking).toBeNull();
+  });
+});
+
+describe('search_activities', () => {
+  it('caps the shortlist and sends card projections', async () => {
+    const many = Array.from({ length: MAX_ACTIVITY_OPTIONS + 3 }, () =>
+      activityOption(),
+    );
+
+    const result = (await toolNamed(
+      SEARCH_ACTIVITIES_TOOL_ID,
+      fakeSource({ searchActivities: () => Promise.resolve(many) }),
+    )({ destination: 'Lisbon' })) as {
+      ok: boolean;
+      options: Record<string, unknown>[];
+    };
+
+    expect(result.options).toHaveLength(MAX_ACTIVITY_OPTIONS);
+    // `closedWeekday` filters a dated search and never appears on a card.
+    expect(result.options[0]).not.toHaveProperty('closedWeekday');
+  });
+
+  it('answers an empty result with a reason rather than an empty success', async () => {
+    const result = (await toolNamed(
+      SEARCH_ACTIVITIES_TOOL_ID,
+      fakeSource({ searchActivities: () => Promise.resolve([]) }),
+    )({ destination: 'Atlantis' })) as { ok: boolean; reason: string | null };
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toMatch(/nothing was found/i);
   });
 });

@@ -200,46 +200,15 @@ export const TRAVEL_PROFILE_PROMPTS = [
 export type TravelProfilePromptName = (typeof TRAVEL_PROFILE_PROMPTS)[number];
 
 /**
- * The verifier `npm run verify:mcp-server` drives this server with — **pinned,
- * for the same reason `MAPBOX_PACKAGE` is.**
- *
- * It is fetched from the registry by an argument string, so neither
- * `package.json` nor `supply-chain.spec.ts` can protect it and a bare
- * `@modelcontextprotocol/inspector` would run whatever was published this
- * morning.
- *
- * **The `v1-latest` line, not `latest`, and that is the whole point of the
- * choice.** `1.0.1` depends on `@modelcontextprotocol/sdk@^1.25.2` — the same
- * SDK major and therefore the same spec revision, `2025-11-25`, that hard rule 5
- * pins this project to. A verifier on the revision it is verifying is a cleaner
- * compliance claim than one that negotiates down from `2026-07-28`.
- *
- * It must **never** become a devDependency: `@modelcontextprotocol/inspector@2.x`
- * depends on all five v2 SDK packages directly, so installing it would fail
- * `mcp-sdk-boundary.spec.ts`. Run through `npx`, the lockfile never sees either
- * line.
- *
- * Known cost, recorded rather than discovered later: npm marks the v1 line
- * deprecated and "security fixes only". Verified working against this server on
- * 2026-08-13 for `tools/list`, `resources/list`, `resources/read`,
- * `prompts/list`, `prompts/get` and `tools/call`.
+ * `MCP_INSPECTOR_PACKAGE` and `ELICITATION_TIMEOUT_MS` used to live here, and
+ * **moved to `../mcp.constants.ts` when the second custom server arrived**
+ * (plan 05 stage 2). Neither was ever about the profile: one pins the verifier
+ * that now drives two servers, the other bounds a protocol interaction any
+ * server can start. Left as a note rather than as a re-export, because a
+ * constant reachable from two places is one that will be cited from the wrong
+ * one — and this file is what `verify:mcp-server` reconciles its findings
+ * against, so a stale name here would be read as protocol surface.
  */
-export const MCP_INSPECTOR_PACKAGE = '@modelcontextprotocol/inspector@1.0.1';
-
-/**
- * How long `update_preferences` waits for an elicited confirmation.
- *
- * Elicitation is a request travelling *from* the server *to* the client, and
- * nothing in the protocol obliges a client to answer one. Without a bound, a
- * client that advertises the capability and then goes quiet holds the tool call
- * open indefinitely — the failure mode is a hung Inspector session rather than a
- * hung chat turn, because the agent path never elicits, but it is still a hang.
- *
- * Thirty seconds because the other side of this one is a human reading a form,
- * not a machine answering a request; the 8 s that bounds an HTTP call
- * (`MCP_TOOL_TIMEOUT_MS`) would be a bound on how fast somebody reads.
- */
-export const ELICITATION_TIMEOUT_MS = 30_000;
 
 /**
  * How many trips `list_past_trips` returns.

@@ -1,35 +1,54 @@
-import { createTool } from '@mastra/core/tools';
+import { createTool, type ToolExecutionContext } from '@mastra/core/tools';
 import { z } from 'zod';
 
+import { confirmWrite } from '../elicitation';
+import { callerFrom } from '../tool-context';
+import { toBooking } from './booking-store';
 import type { SupplyContext, SupplySource } from './supply-source';
 import {
+  ActivityOptionCardSchema,
+  BookingSchema,
+  CheckAvailabilityInputSchema,
+  ReserveOptionInputSchema,
+  SearchActivitiesInputSchema,
   SearchStaysInputSchema,
   StaySelectionResumeSchema,
   StaySelectionSuspendSchema,
   StayOptionCardSchema,
+  toActivityCard,
   toStayCard,
 } from './supply.schemas';
 import type {
+  ActivityOptionCard,
+  CheckAvailabilityInput,
+  ReserveOptionInput,
+  SearchActivitiesInput,
   SearchStaysInput,
   StayOptionCard,
   StaySelectionResume,
   StaySelectionSuspend,
 } from './supply.schemas';
 import {
+  CHECK_AVAILABILITY_TOOL_ID,
+  CREATE_BOOKING_TOOL_ID,
+  HOLD_OPTION_TOOL_ID,
+  HOLD_TTL_MINUTES,
+  MAX_ACTIVITY_OPTIONS,
   MAX_STAY_OPTIONS,
+  SEARCH_ACTIVITIES_TOOL_ID,
   SEARCH_STAYS_TOOL_ID,
   type SelectionMode,
 } from './travel-supply.constants';
 
 /**
- * The travel-supply tools.
+ * The travel-supply tools: two searches, a re-check, a hold and a booking.
  *
  * Written once and bound to a `SupplySource` by the caller, exactly as the
  * profile and trip tools are bound to theirs. What differs here is a **second**
  * parameter, and it is the honest way to ship one tool that means the same thing
  * on two transports that cannot both pause:
  *
- * - `selection: 'suspend'` — the agent's binding. `execute` calls
+ * - `selection: 'suspend'` — the agent's binding. `search_stays` calls
  *   `context.agent.suspend(...)`, Mastra emits `tool-call-suspended`, persists a
  *   run snapshot, and the turn waits until `resumeStream` continues it with the
  *   traveller's choice.
@@ -38,12 +57,16 @@ import {
  *   and there is no channel on which a suspension could reach a remote client
  *   (plan 05 decision 4.4, on the same evidence as ADR-0003 finding 2).
  *
- * **This tool never throws**, for the reason on `trip.tools.ts`: it runs inside a
+ * The other four tools are the same on both bindings; only the search pauses,
+ * and only on one of them.
+ *
+ * **No tool here throws**, for the reason on `trip.tools.ts`: it runs inside a
  * reply that has already begun streaming, where `AllExceptionsFilter` returns
  * early on `headersSent` (CLAUDE.md §4.5.17), so an escaping exception truncates
- * the traveller's answer and can never become an error envelope.
+ * the traveller's answer and can never become an error envelope. Every failure
+ * is `ok: false` with a `reason` the agent can say out loud.
  *
- * **And it declares no `outputSchema`, which is now a choice rather than a
+ * **The two searches declare no `outputSchema`, which is a choice rather than a
  * workaround.** Mastra issue #10439 — output validation failing when a tool
  * suspends — is fixed in 1.57.0, but conditionally:
  * `skiptOutputValidation = !!(typeof output === "undefined" && suspendData)`
@@ -52,10 +75,11 @@ import {
  * that invariant load-bearing at a distance — a later edit that returned a
  * partial object on the suspend path would fail validation rather than fail
  * visibly. The shapes are validated inside `execute` instead, where the failure
- * is local.
+ * is local. The three tools that cannot suspend do declare one; the rule and its
+ * consequence over MCP are on {@link AvailabilityOutputSchema}.
  */
 
-/** The tool's own result shape. Not declared as `outputSchema` — see above. */
+/** `search_stays`'s own result shape. Not declared as `outputSchema` — see above. */
 const SearchStaysOutputSchema = z.object({
   ok: z.boolean(),
   reason: z.string().nullable(),
@@ -74,15 +98,86 @@ const failure = (reason: string): SearchStaysOutput => ({
   selected: null,
 });
 
+/**
+ * What the four non-suspending tools answer with.
+ *
+ * **These three declare an `outputSchema` and the two searches do not**, and the
+ * rule behind that is worth stating once: *a tool that may suspend declares no
+ * `outputSchema`.* Mastra skips output validation for a suspending tool only
+ * while it returns `undefined` (see the note at the top of this file), so a
+ * schema on such a tool makes an invariant load-bearing at a distance.
+ * `search_activities` is included in "may suspend" even though it does not yet:
+ * making it multi-select is plan 05 stage 3's named cut-first item, and adding a
+ * schema now would have to be undone then.
+ *
+ * There is a second, immediate consequence over MCP, read out of the bundle
+ * rather than guessed: `tools/call` produces `structuredContent` **only** for a
+ * tool with an `outputSchema` (`@mastra/mcp/dist/index.js:35267-35297`), and
+ * falls back to `JSON.stringify(result)` in a text block otherwise. So these
+ * four answer a third-party client with a typed document while the searches
+ * answer with text that happens to be JSON — which is what
+ * `verify:supply-server` has to read them as.
+ */
+const AvailabilityOutputSchema = z.object({
+  ok: z.boolean(),
+  reason: z.string().nullable(),
+  option: StayOptionCardSchema.nullable(),
+});
+
+export type CheckAvailabilityOutput = z.infer<typeof AvailabilityOutputSchema>;
+
+const ReservationOutputSchema = z.object({
+  ok: z.boolean(),
+  reason: z.string().nullable(),
+  booking: BookingSchema.nullable(),
+});
+
+export type ReserveOptionOutput = z.infer<typeof ReservationOutputSchema>;
+
+const SearchActivitiesOutputSchema = z.object({
+  ok: z.boolean(),
+  reason: z.string().nullable(),
+  options: z.array(ActivityOptionCardSchema),
+});
+
+export type SearchActivitiesOutput = z.infer<
+  typeof SearchActivitiesOutputSchema
+>;
+
 const NOTHING_FOUND =
   'No places were found for those dates. Suggest different dates, a longer ' +
   'stay, or a nearby town.';
+
+const NO_ACTIVITIES =
+  'Nothing was found there for that day. Suggest another day, or drop one of ' +
+  'the filters.';
 
 const LOOKUP_FAILED =
   'The accommodation catalogue could not be reached just now.';
 
 const GONE =
   'That option is no longer available. Offer the remaining ones or search again.';
+
+const UNKNOWN_OPTION =
+  'That option id is not one from a search in this conversation. Search again ' +
+  'and use an id from the results.';
+
+/**
+ * Deliberately does not name a cause.
+ *
+ * The source collapses three situations into one `null` — an id that names
+ * nothing, an option that is not `available`, and a binding with no booking
+ * store at all — and the tool cannot tell them apart without a second lookup.
+ * So the sentence says what is true (nothing was reserved) and what to do next,
+ * rather than guessing between "sold out" and "that id is wrong". An agent given
+ * a confident wrong cause repeats it to the traveller verbatim.
+ */
+const NOT_RESERVED =
+  'Nothing was reserved: that option is not available for those dates. Check ' +
+  'it with check_availability, or offer another. Do not tell the traveller it ' +
+  'was reserved.';
+
+const DECLINED = 'The traveller declined, so nothing was reserved.';
 
 /**
  * The context a source call is made with.
@@ -273,7 +368,288 @@ export function createTravelSupplyTools(
         };
       },
     }),
+
+    [SEARCH_ACTIVITIES_TOOL_ID]: createTool({
+      id: SEARCH_ACTIVITIES_TOOL_ID,
+      description:
+        'Search things to do in a destination — food, culture, history, ' +
+        'nature, nightlife, art, shopping or sport. Filter by the day, by what ' +
+        'the traveller is interested in, and by time of day. Returns a ' +
+        'shortlist to build a day out of. Prices and opening days are simulated.',
+      inputSchema: SearchActivitiesInputSchema,
+      // No `outputSchema` — see `AvailabilityOutputSchema` above. Making this
+      // one suspend with a multi-select is stage 3's cut-first item, and a
+      // schema added now would have to come back off then.
+      mcp: {
+        annotations: {
+          title: 'Search activities',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      execute: async (input: SearchActivitiesInput) => {
+        const supply = supplyContextFor(clock, currency);
+
+        let cards: ActivityOptionCard[];
+
+        try {
+          const found = await source.searchActivities(supply, input);
+
+          cards = found.slice(0, MAX_ACTIVITY_OPTIONS).map(toActivityCard);
+        } catch {
+          return activityFailure(LOOKUP_FAILED);
+        }
+
+        return cards.length === 0
+          ? activityFailure(NO_ACTIVITIES)
+          : { ok: true, reason: null, options: cards };
+      },
+      toModelOutput: (output: unknown) => {
+        const parsed = SearchActivitiesOutputSchema.safeParse(output);
+
+        if (!parsed.success || !parsed.data.ok) {
+          return {
+            type: 'text' as const,
+            value: parsed.success
+              ? (parsed.data.reason ?? NO_ACTIVITIES)
+              : NO_ACTIVITIES,
+          };
+        }
+
+        return {
+          type: 'text' as const,
+          value: parsed.data.options.map(describeActivity).join('\n'),
+        };
+      },
+    }),
+
+    [CHECK_AVAILABILITY_TOOL_ID]: createTool({
+      id: CHECK_AVAILABILITY_TOOL_ID,
+      description:
+        'Re-check one option from an earlier search: whether it is still ' +
+        'available for those dates and what it costs now. Use it before ' +
+        'reserving anything, and when a conversation has been going a while.',
+      inputSchema: CheckAvailabilityInputSchema,
+      outputSchema: AvailabilityOutputSchema,
+      mcp: {
+        annotations: {
+          title: 'Check availability',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      execute: async (input: CheckAvailabilityInput) => {
+        const supply = supplyContextFor(clock, currency);
+
+        try {
+          const option = await source.checkAvailability(supply, input);
+
+          // `null` and a sold-out option are different answers and are reported
+          // differently: one means the id names nothing, the other means the
+          // traveller's choice has gone. Collapsing them would leave the agent
+          // telling somebody their room is sold out because a digit was wrong.
+          return option === null
+            ? availabilityFailure(UNKNOWN_OPTION)
+            : { ok: true, reason: null, option: toStayCard(option) };
+        } catch {
+          return availabilityFailure(LOOKUP_FAILED);
+        }
+      },
+      toModelOutput: (output: CheckAvailabilityOutput) =>
+        output.ok && output.option
+          ? {
+              type: 'text' as const,
+              value: describeOption(output.option),
+            }
+          : { type: 'text' as const, value: output.reason ?? LOOKUP_FAILED },
+    }),
+
+    [HOLD_OPTION_TOOL_ID]: createTool({
+      id: HOLD_OPTION_TOOL_ID,
+      description:
+        `Reserve an option for ${HOLD_TTL_MINUTES} minutes so its price cannot ` +
+        'move while the traveller decides. It does not book anything. Use it ' +
+        'once they have chosen but are not ready to commit.',
+      inputSchema: ReserveOptionInputSchema,
+      outputSchema: ReservationOutputSchema,
+      mcp: {
+        annotations: {
+          title: 'Hold an option',
+          readOnlyHint: false,
+          destructiveHint: false,
+          // Two calls make two holds, so this is the one tool on the server
+          // where the honest answer is `false`.
+          idempotentHint: false,
+          openWorldHint: false,
+        },
+      },
+      execute: async (input: ReserveOptionInput, context) =>
+        reserve(context, input, 'hold'),
+      toModelOutput: (output: ReserveOptionOutput) =>
+        describeReservation(output),
+    }),
+
+    [CREATE_BOOKING_TOOL_ID]: createTool({
+      id: CREATE_BOOKING_TOOL_ID,
+      description:
+        'Book the option the traveller chose, confirming an existing hold when ' +
+        'there is one. The booking is recorded in their account; nothing is ' +
+        'reserved with any real supplier. The traveller is shown the details ' +
+        'for confirmation before it is written, so propose it once rather than ' +
+        'asking first, and do not say it is booked until the tool says so.',
+      inputSchema: ReserveOptionInputSchema,
+      outputSchema: ReservationOutputSchema,
+      /**
+       * **Real on the agent path, inert over MCP — declared once, deliberately.**
+       *
+       * `@mastra/mcp`'s `tools/call` handler validates arguments and calls
+       * `execute` (`dist/index.js:35169`, `:35256`); nothing in it reads this
+       * field. So the third approval-gated write this project ships is ungated
+       * the moment it is reached over the protocol, exactly as
+       * `update_preferences` and `save_trip` are (ADR-0003 finding 2, §4.6.39).
+       * Declaring it anyway is what makes the finding visible at the line it
+       * applies to, and `verify:supply-server` keeps a live demonstration of it.
+       *
+       * It costs nothing further: the agent's tool set has forced
+       * `toolCallConcurrency` to 1 since `update_preferences` shipped, so the
+       * first gated tool pays the systemic cost and each one after it is free
+       * (§4.6.62).
+       */
+      requireApproval: true,
+      mcp: {
+        annotations: {
+          title: 'Book an option',
+          readOnlyHint: false,
+          // The spec's "destructive" covers irreversible commitments, which is
+          // what a booking is even when the row it writes could be deleted.
+          destructiveHint: true,
+          idempotentHint: false,
+          openWorldHint: false,
+        },
+      },
+      execute: async (input: ReserveOptionInput, context) =>
+        reserve(context, input, 'book'),
+      toModelOutput: (output: ReserveOptionOutput) =>
+        describeReservation(output),
+    }),
   };
+
+  /** One activity as a line the model can read without parsing anything. */
+  function describeActivity(option: ActivityOptionCard): string {
+    const price =
+      option.price === 0 ? 'free' : `${option.price} ${option.currency}`;
+
+    return (
+      `${option.id}: ${option.name} (${option.category}, ${option.neighbourhood}), ` +
+      `${price}, ${option.durationMinutes} min, ${option.timeOfDay}, ` +
+      `${option.indoor ? 'indoor' : 'outdoor'}, rated ${option.rating}`
+    );
+  }
+
+  /** A reservation as a sentence, or the reason there is not one. */
+  function describeReservation(output: ReserveOptionOutput) {
+    if (!output.ok || !output.booking) {
+      return {
+        type: 'text' as const,
+        value: output.reason ?? NOT_RESERVED,
+      };
+    }
+
+    const booking = output.booking;
+    const until =
+      booking.status === 'held' && booking.expiresAt
+        ? `, held until ${booking.expiresAt}`
+        : '';
+
+    return {
+      type: 'text' as const,
+      value:
+        `${booking.status}: ${booking.option.name}, ${booking.nights} nights ` +
+        `from ${booking.checkIn} for ${booking.guests}, ` +
+        `${booking.total} ${booking.currency} total (booking ${booking.id})${until}`,
+    };
+  }
+
+  // **Declarations, not `const` arrows, and that is load-bearing here.**
+  // Everything below the `return` above is only reachable because function
+  // declarations hoist; a `const` in this position is never initialised at all,
+  // since the `return` exits before it. The first draft used arrows and every
+  // failure path threw `Cannot access 'reservationFailure' before
+  // initialization` — which the never-throw invariant then turned into an
+  // `isError` result rather than an exception, so it was invisible on the happy
+  // path and only showed up on the specs that exercise a failure.
+  function availabilityFailure(reason: string): CheckAvailabilityOutput {
+    return { ok: false, reason, option: null };
+  }
+
+  function activityFailure(reason: string): SearchActivitiesOutput {
+    return { ok: false, reason, options: [] };
+  }
+
+  function reservationFailure(reason: string): ReserveOptionOutput {
+    return { ok: false, reason, booking: null };
+  }
+
+  /**
+   * The body both write tools share.
+   *
+   * They differ in one word — which source method they call — and in nothing
+   * else: the same identity read, the same elicited confirmation, the same three
+   * ways to fail. Two copies of this would be two chances to drop the
+   * `confirmWrite` or to reach for `input.userId`, which is exactly why
+   * `callerFrom` exists as one function rather than as a line in nine bodies.
+   */
+  async function reserve(
+    context: ToolExecutionContext,
+    input: ReserveOptionInput,
+    action: 'hold' | 'book',
+  ): Promise<ReserveOptionOutput> {
+    const supply = supplyContextFor(clock, currency);
+
+    // Asked before anything is written, and only when there is a client that
+    // can be asked. On the agent path there is no `context.mcp` at all and this
+    // returns `true` immediately — HITL there is `requireApproval`, which has
+    // already run by the time `execute` is reached.
+    const confirmed = await confirmWrite(
+      context,
+      action === 'hold'
+        ? `Hold this option for ${HOLD_TTL_MINUTES} minutes?`
+        : 'Book this option?',
+      `${input.optionId}, ${input.nights} nights from ${input.checkIn} for ${input.guests}.`,
+      action === 'hold' ? 'Place the hold' : 'Make the booking',
+    );
+
+    if (!confirmed) {
+      return reservationFailure(DECLINED);
+    }
+
+    try {
+      const request = {
+        optionId: input.optionId,
+        checkIn: input.checkIn,
+        nights: input.nights,
+        guests: input.guests,
+      };
+
+      const reservation =
+        action === 'hold'
+          ? await source.hold(callerFrom(context), supply, request)
+          : await source.book(callerFrom(context), supply, request);
+
+      // `null` covers three situations the source deliberately does not
+      // distinguish — see `NOT_RESERVED` for why the reason does not guess
+      // between them.
+      return reservation === null
+        ? reservationFailure(NOT_RESERVED)
+        : { ok: true, reason: null, booking: toBooking(reservation) };
+    } catch {
+      return reservationFailure(LOOKUP_FAILED);
+    }
+  }
 
   /**
    * The second half of a suspended call.

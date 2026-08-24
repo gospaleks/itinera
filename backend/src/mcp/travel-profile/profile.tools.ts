@@ -7,8 +7,8 @@ import {
   type TravelPreferences,
   type UpdatePreferencesRequest,
 } from '../../modules/users/dto';
-import { confirmWrite } from './elicitation';
-import { callerFrom } from './tool-context';
+import { confirmWrite } from '../elicitation';
+import { callerFrom } from '../tool-context';
 import {
   GET_TRAVELER_PROFILE_TOOL_ID,
   UPDATE_PREFERENCES_TOOL_ID,

@@ -4,15 +4,18 @@ import type {
   ElicitResult,
 } from '@modelcontextprotocol/sdk/types.js';
 
-import { ELICITATION_TIMEOUT_MS } from './travel-profile.constants';
+import { ELICITATION_TIMEOUT_MS } from './mcp.constants';
 
 /**
  * Asks the connected MCP client to confirm a write, when it can be asked.
  *
- * Extracted from `profile.tools.ts` in stage 5, when `save_trip` became the
- * second write tool on this server. Both need the identical three-path
- * behaviour, and the two traps below are the kind that get copied *almost*
- * right.
+ * Extracted from `profile.tools.ts` in plan 03 stage 5, when `save_trip` became
+ * the second write tool on the profile server, and **moved up here in plan 05
+ * stage 2**, when `create_booking` became the first write tool on a *different*
+ * one. Nothing in it was ever about the profile: it reads `context.mcp` and the
+ * protocol, so a second copy under `travel-supply/` would have been two ideas of
+ * one three-path rule — and it is the kind of rule that gets copied *almost*
+ * right, which is what the two traps below are.
  *
  * Returns `true` when the write should go ahead. Three paths, all deliberate:
  *
@@ -32,6 +35,16 @@ export async function confirmWrite(
   context: ToolExecutionContext,
   message: string,
   summary: string,
+  /**
+   * The checkbox's own label.
+   *
+   * Optional, and defaulted to what the two profile tools have always sent, so
+   * this promotion changed no form anybody has seen. `create_booking` overrides
+   * it, because "Save the changes" is the wrong sentence for confirming a
+   * reservation — and a confirmation whose wording does not match the act is
+   * exactly the sort of thing a person clicks through without reading.
+   */
+  confirmLabel = 'Save the changes',
 ): Promise<boolean> {
   const elicitation = context?.mcp?.elicitation;
 
@@ -67,7 +80,7 @@ export async function confirmWrite(
           properties: {
             confirm: {
               type: 'boolean',
-              title: 'Save the changes',
+              title: confirmLabel,
               description: 'Uncheck to leave things as they are.',
             },
           },

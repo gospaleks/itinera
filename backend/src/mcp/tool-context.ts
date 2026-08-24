@@ -4,11 +4,13 @@ import type { ToolExecutionContext } from '@mastra/core/tools';
 /**
  * The caller's id, from the one key that carries it.
  *
- * **The single identity read on this server**, shared by all four tools since
- * stage 5. Having exactly one of these is the point: hard rule 4 says a user id
- * never comes from the model, and a rule enforced in one four-line function is
- * one a reviewer can check, where the same logic pasted into four `execute`
- * bodies is four chances to reach for `input.userId` instead.
+ * **The single identity read across every tool this project constructs** — the
+ * four on `travel-profile` since plan 03 stage 5, and the supply tools since
+ * plan 05 stage 2, which is why it moved out of `travel-profile/` and up here.
+ * Having exactly one of these is the point: hard rule 4 says a user id never
+ * comes from the model, and a rule enforced in one four-line function is one a
+ * reviewer can check, where the same logic pasted into nine `execute` bodies is
+ * nine chances to reach for `input.userId` instead.
  *
  * `MASTRA_RESOURCE_ID_KEY` is set only by `createAgentRequestContext(user)`,
  * from a verified JWT. Over MCP the runtime hands the tool a **fresh**
