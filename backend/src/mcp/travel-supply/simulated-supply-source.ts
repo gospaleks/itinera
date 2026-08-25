@@ -573,6 +573,11 @@ export function createSimulatedSupplySource(
       guests: request.guests,
       total: option.total,
       currency: option.currency,
+      // Passed through rather than decided here: the *store* is what proves a
+      // trip belongs to the caller, because it is the only binding that has a
+      // caller at all. The memory binding drops it to `null`, which is honest —
+      // over stdio there are no trips to file anything against.
+      tripId: request.tripId ?? null,
       // A confirmed booking does not lapse, so it carries no expiry at all —
       // the interface says so and stage 4's column is nullable for this reason.
       expiresAt:

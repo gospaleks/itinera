@@ -10,6 +10,7 @@ import {
   BookingSchema,
   CheckAvailabilityInputSchema,
   ReserveOptionInputSchema,
+  ReserveOptionWithTripInputSchema,
   SearchActivitiesInputSchema,
   SearchStaysInputSchema,
   StaySelectionResumeSchema,
@@ -22,6 +23,7 @@ import type {
   ActivityOptionCard,
   CheckAvailabilityInput,
   ReserveOptionInput,
+  ReserveOptionWithTripInput,
   SearchActivitiesInput,
   SearchStaysInput,
   StayOptionCard,
@@ -180,6 +182,20 @@ const NOT_RESERVED =
 const DECLINED = 'The traveller declined, so nothing was reserved.';
 
 /**
+ * Named precisely, unlike {@link NOT_RESERVED}, because here the cause *is*
+ * known.
+ *
+ * The whole reason the tool checks the trip itself rather than leaving it to the
+ * store: a `null` from the store would collapse this into "that option is not
+ * available", and the agent would tell the traveller their room was gone when in
+ * fact their trip id was wrong. Nothing is reserved either way — the difference
+ * is whether the sentence the agent says is true.
+ */
+const UNKNOWN_TRIP =
+  'Nothing was reserved: that trip id is not one of the traveller’s saved ' +
+  'trips. Check list_past_trips, or reserve without a trip.';
+
+/**
  * The context a source call is made with.
  *
  * Built here rather than injected, because the two fields that vary — the clock
@@ -202,8 +218,37 @@ function describeOption(option: StayOptionCard): string {
   );
 }
 
+/**
+ * How a `tripId` is proved to belong to the caller, on the binding that can.
+ *
+ * **Its presence does two things at once, and that is why it is one option
+ * rather than two.** Supply it and `create_booking`'s input schema gains
+ * `tripId` *and* the tool checks ownership before writing; leave it out — the
+ * MCP binding — and the field is not in the schema, so the question cannot be
+ * asked. The capability and the ability to honour it arrive together, which is
+ * the only shape that cannot drift into accepting an input it ignores.
+ *
+ * The check happens **twice** on the agent path and the two do different jobs.
+ * This one exists so the tool can give the agent a precise reason to say out
+ * loud — "that is not one of your trips" rather than the deliberately vague
+ * `NOT_RESERVED`. `BookingsService` re-checks because it is the thing that
+ * writes the row, and a service whose guarantee lived in its caller would not be
+ * a guarantee. Same shape as `SuspendedRunsService`'s `requireOwned` plus the
+ * `resourceId` filter.
+ */
+export interface TripLinkVerifier {
+  verify(userId: string, tripId: string): Promise<boolean>;
+}
+
 export interface TravelSupplyToolOptions {
   selection: SelectionMode;
+  /**
+   * Enables the trip link on `create_booking`. Absent on the MCP binding.
+   *
+   * See {@link TripLinkVerifier} — absence is not a degraded mode, it is the
+   * honest one for a transport with no caller.
+   */
+  tripLink?: TripLinkVerifier;
   /**
    * The clock the simulation compares dates against.
    *
@@ -220,6 +265,7 @@ export function createTravelSupplyTools(
   source: SupplySource,
   {
     selection,
+    tripLink,
     clock = () => new Date(),
     currency = 'EUR',
   }: TravelSupplyToolOptions,
@@ -512,7 +558,13 @@ export function createTravelSupplyTools(
         'reserved with any real supplier. The traveller is shown the details ' +
         'for confirmation before it is written, so propose it once rather than ' +
         'asking first, and do not say it is booked until the tool says so.',
-      inputSchema: ReserveOptionInputSchema,
+      // The one place the two bindings advertise different inputs. With a
+      // verifier the model may file the booking against a saved trip; without
+      // one — over MCP, where there is no caller and therefore no trips — the
+      // field does not exist. See `ReserveOptionWithTripInputSchema`.
+      inputSchema: tripLink
+        ? ReserveOptionWithTripInputSchema
+        : ReserveOptionInputSchema,
       outputSchema: ReservationOutputSchema,
       /**
        * **Real on the agent path, inert over MCP — declared once, deliberately.**
@@ -616,10 +668,28 @@ export function createTravelSupplyTools(
    */
   async function reserve(
     context: ToolExecutionContext,
-    input: ReserveOptionInput,
+    input: ReserveOptionInput | ReserveOptionWithTripInput,
     action: 'hold' | 'book',
   ): Promise<ReserveOptionOutput> {
     const supply = supplyContextFor(clock, currency);
+
+    const caller = callerFrom(context);
+    const tripId = 'tripId' in input ? (input.tripId ?? null) : null;
+
+    // Checked before anything is written and before the traveller is asked, so
+    // a wrong trip id costs a sentence rather than a confirmation dialog for a
+    // booking that will be filed nowhere. `BookingsService` checks again when it
+    // writes — see `TripLinkVerifier` for why both exist.
+    if (tripId !== null) {
+      const owned =
+        tripLink !== undefined &&
+        caller !== undefined &&
+        (await tripLink.verify(caller, tripId).catch(() => false));
+
+      if (!owned) {
+        return reservationFailure(UNKNOWN_TRIP);
+      }
+    }
 
     // Asked before anything is written, and only when there is a client that
     // can be asked. On the agent path there is no `context.mcp` at all and this
@@ -644,12 +714,13 @@ export function createTravelSupplyTools(
         checkIn: input.checkIn,
         nights: input.nights,
         guests: input.guests,
+        ...(tripId === null ? {} : { tripId }),
       };
 
       const reservation =
         action === 'hold'
-          ? await source.hold(callerFrom(context), supply, request)
-          : await source.book(callerFrom(context), supply, request);
+          ? await source.hold(caller, supply, request)
+          : await source.book(caller, supply, request);
 
       // `null` covers three situations the source deliberately does not
       // distinguish — see `NOT_RESERVED` for why the reason does not guess

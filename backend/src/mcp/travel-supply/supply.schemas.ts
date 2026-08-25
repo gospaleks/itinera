@@ -304,6 +304,45 @@ export const ReserveOptionInputSchema = z.strictObject({
 export type ReserveOptionInput = z.infer<typeof ReserveOptionInputSchema>;
 
 /**
+ * The same schema **plus `tripId`**, for the binding that can honour it.
+ *
+ * **This is the answer to the objection written above, not a reversal of it.**
+ * That note argues that a `tripId` the server accepts and ignores is worse than
+ * an absent one, because it reads as a working feature — and it is right, which
+ * is why the field is not on the shared schema. It is here instead, and
+ * `createTravelSupplyTools` uses this one *only* when it is given something that
+ * can prove a trip belongs to the caller. The stdio binding gets the schema
+ * above and cannot express the question at all.
+ *
+ * So one tool name advertises two different input schemas depending on where it
+ * is reached from. That sounds like a smell and is the third application of the
+ * pattern ADR-0003 established: **one definition, parameterised by what the
+ * transport can honour.** `search_stays` already suspends in-process and returns
+ * over MCP for the same reason. A remote client has no user, therefore no trips,
+ * therefore no honest way to answer this question — and offering it the field
+ * anyway would be the exact failure the note above describes.
+ *
+ * Still `strictObject`, so `userId` remains unexpressible (hard rule 4).
+ */
+export const ReserveOptionWithTripInputSchema = ReserveOptionInputSchema.extend(
+  {
+    tripId: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        'The saved trip this belongs to, when the traveller has one open. Omit ' +
+          'or send null otherwise. Use an id from list_past_trips — never invent ' +
+          'one.',
+      ),
+  },
+);
+
+export type ReserveOptionWithTripInput = z.infer<
+  typeof ReserveOptionWithTripInputSchema
+>;
+
+/**
  * A hold or a booking, as a tool reports it and as the
  * `supply://bookings/{id}` resource serves it.
  *
@@ -320,13 +359,21 @@ export type ReserveOptionInput = z.infer<typeof ReserveOptionInputSchema>;
 export const BookingSchema = z.strictObject({
   id: z.string().min(1),
   /**
-   * `expired` is reported, never hidden.
+   * `expired` and `cancelled` are reported, never hidden.
    *
    * A hold that lapsed is a thing the agent has to be able to explain, and a
    * booking that silently disappears from a list is worse than one that says
    * what became of it.
+   *
+   * **This union is written out rather than derived from the `pgEnum`**, unlike
+   * `BookingStatusSchema` in `modules/bookings/dto`, and the duplication is
+   * deliberate: deriving it would be a *value* import of the Drizzle schema, and
+   * this file is inside the stdio entry point's import closure, which must
+   * contain no database layer (`stdio-entrypoints.spec.ts`). It is the same
+   * trade `TripStatusSchema` makes in the other direction — there the derived
+   * copy lives in the DTO layer for exactly this reason.
    */
-  status: z.enum(['held', 'confirmed', 'expired']),
+  status: z.enum(['held', 'confirmed', 'expired', 'cancelled']),
   option: StayOptionCardSchema,
   checkIn: IsoDate,
   nights: z.number().int().min(1),
@@ -335,6 +382,14 @@ export const BookingSchema = z.strictObject({
   currency: z.string().length(3),
   /** ISO 8601. When a hold lapses, or `null` for a confirmed booking. */
   expiresAt: z.string().nullable(),
+  /**
+   * The trip this is filed against, or `null`.
+   *
+   * What was *written*, which can differ from what was asked for — an unowned
+   * trip drops the link rather than failing the booking. Always `null` over
+   * stdio, where there is no user and therefore no trips.
+   */
+  tripId: z.string().nullable(),
 });
 
 export type Booking = z.infer<typeof BookingSchema>;

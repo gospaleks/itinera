@@ -948,6 +948,121 @@
       ]
     },
     {
+      "name": "bookings",
+      "item": [
+        {
+          "name": "List the caller's bookings",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings"
+              ]
+            },
+            "description": "Newest first, scoped to the identity in the access token — there is no filter parameter and no way to ask for anyone else’s (CLAUDE.md hard rule 4). A row carries the option’s name, kind and neighbourhood but not the whole snapshot; read one booking for that. **A hold that has run out is reported as `expired` here rather than omitted**, and reading this list is itself what settles it: expiry is evaluated on read, never by a timer, so the status a row shows is the status it now has in the database."
+          }
+        },
+        {
+          "name": "Read one booking",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/bookings/{id}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings",
+                "{id}"
+              ]
+            },
+            "description": "Carries `option` — the place exactly as it was when it was reserved, read from the snapshot stored on the row rather than looked up in the catalogue. That is deliberate: the catalogue is seeded and can be re-rolled or replaced, and a booking must still say what was booked."
+          }
+        },
+        {
+          "name": "Cancel a booking",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/bookings/{id}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bookings",
+                "{id}"
+              ]
+            },
+            "description": "Moves the booking to `cancelled`. **Not a deletion** — the row stays, so the traveller keeps a record of what happened rather than having it quietly rewritten. Idempotent: cancelling something already cancelled or already expired answers 204 and changes nothing, because the outcome the caller asked for already holds."
+          }
+        }
+      ]
+    },
+    {
       "name": "agent",
       "item": [
         {

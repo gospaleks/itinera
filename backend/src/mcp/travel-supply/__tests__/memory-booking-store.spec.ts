@@ -64,6 +64,10 @@ const held = (
 ): Omit<SupplyReservation, 'id'> => ({
   status: 'held',
   option,
+  // Always null on this binding, and a spec below asserts the store forces it
+  // so even when a caller supplies one: over stdio there is no user, so there
+  // are no trips to file a booking against.
+  tripId: null,
   checkIn: '2026-09-10',
   nights: 2,
   guests: 2,

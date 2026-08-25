@@ -36,7 +36,7 @@ mitigation inside the prompt can achieve, which §5 states plainly.
 | 3 | Agent → its own tools | in-process function call | The tool reads `MASTRA_RESOURCE_ID_KEY`; no tool accepts a `userId` |
 | 4 | Agent → third-party MCP server | stdio subprocess or Streamable HTTP | Allowlist, per-turn call budget, per-call deadline, never-throw wrapper |
 | 5 | **Third-party server → agent context** | tool descriptions, tool results, server instructions | **This is the weak one, and §3 is about it** |
-| 6 | Agent → stored user data | `update_preferences`, `save_trip` | Human approval, per run, before `execute` |
+| 6 | Agent → stored user data | `update_preferences`, `save_trip`, `create_booking` | Human approval, per run, before `execute` |
 
 Boundaries 1–4 are ordinary engineering and hold in the usual sense. Boundary 5
 does not hold in that sense and cannot be made to: text that reaches a model is
@@ -51,6 +51,7 @@ read by the model. Boundary 6 is what makes that survivable.
 | Another user's profile or trips | **No** — structurally | No tool accepts a user identifier; the read tools take *no input at all* |
 | The signed-in user's stored preferences | Write only via `update_preferences` | Approval gate (§4) |
 | The signed-in user's saved itineraries | Write only via `save_trip` | Approval gate (§4) |
+| The signed-in user's bookings | Write only via `create_booking` | Approval gate (§4); `DELETE /bookings/{id}` cancels but never removes |
 | Stay options the traveller is shown | Read only, and **first-party today** | Nothing — and that is the point of the note below |
 | Application secrets | No | Never in a prompt; the Mapbox subprocess receives one variable and no secret of ours (plan 03 stage 1 departure 7) |
 | The conversation transcript | Read by the model by design | Scoped by `resourceId`; ownership checked in first-party code |
@@ -154,17 +155,39 @@ decision rather than an absent feature.
 These are the two boundaries that do not depend on the model behaving.
 
 **Identity (hard rule 4).** No tool accepts a `userId`. `get_traveler_profile`
-and `list_past_trips` take *no input at all*, and `update_preferences` and
-`save_trip` are `strictObject`s with no such field, so a request naming another
-user is rejected at the schema boundary rather than filtered in a handler.
-An injected instruction to "fetch the profile of user X" has no argument to
-travel in. This is a property of the advertised schemas, which is why it is
-stated as unexpressible rather than as blocked.
+and `list_past_trips` take *no input at all*, and `update_preferences`,
+`save_trip` and `create_booking` are `strictObject`s with no such field, so a
+request naming another user is rejected at the schema boundary rather than
+filtered in a handler. An injected instruction to "fetch the profile of user X"
+has no argument to travel in. This is a property of the advertised schemas, which
+is why it is stated as unexpressible rather than as blocked.
 
-**Approval (plan 03 stage 3).** Both write tools carry `requireApproval: true`,
-so Mastra suspends the run *before* `execute` and the write happens only after a
-human answers on `POST /agent/chat/approval`. The gate is model-independent: an
-LLM cannot decline to trigger it.
+**`create_booking` takes one identifier that *is* model-supplied, and it is
+checked twice.** `tripId` names a saved trip to file the booking against, and
+unlike a `userId` it is a legitimate thing for the model to choose — so it is
+verified rather than forbidden: once in the tool, before the traveller is even
+asked, so a wrong id costs a sentence rather than an approval dialog for a
+booking that would be filed nowhere; and again in `BookingsService`, because that
+is the thing that writes the row. Both checks are `TripsService.requireOwned`, so
+another traveller's trip is refused by the same code path that refuses it over
+HTTP. The field exists **only on the in-process binding** — the MCP copy of the
+tool has no `tripId` in its schema at all, because a remote client has no caller
+and therefore no way to answer whose trip it is.
+
+**Approval (plan 03 stage 3, extended in plan 05 stage 4).** All three write
+tools carry `requireApproval: true`, so Mastra suspends the run *before*
+`execute` and the write happens only after a human answers on
+`POST /agent/chat/approval`. The gate is model-independent: an LLM cannot decline
+to trigger it. Verified live for `create_booking` on 2026-08-25 — the bookings
+list was read on both sides of the answer and held **zero rows while the approval
+was pending**, which is the half of the claim that matters, since a gate that
+writes early is not a gate.
+
+**And it is the only door.** There is no `POST /bookings`, exactly as there is no
+UI creator for a trip: a second, ungated path into the same table would make the
+first one decoration. `DELETE /bookings/{id}` cancels by moving a status and
+never removes a row, so the record of what happened cannot be erased through the
+API either.
 
 `test/agent-injection.e2e-spec.ts` proves the pair the only way it can be
 proven — with a model **scripted to obey the attacker**. It calls

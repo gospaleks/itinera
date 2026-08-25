@@ -19,6 +19,7 @@
  */
 export { toBooking, type BookingStore } from './booking-store';
 export { createMemoryBookingStore } from './memory-booking-store';
+export { createUserBookingStore } from './user-booking-store';
 export {
   createDemoSupplyBinding,
   type DemoSupplyBinding,

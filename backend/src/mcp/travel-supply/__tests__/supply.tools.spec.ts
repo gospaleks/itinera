@@ -624,6 +624,7 @@ const reservation = (status: 'held' | 'confirmed'): SupplyReservation => ({
   id: 'booking-1',
   status,
   option: option(),
+  tripId: null,
   checkIn: RESERVE_INPUT.checkIn,
   nights: RESERVE_INPUT.nights,
   guests: RESERVE_INPUT.guests,
@@ -793,6 +794,139 @@ describe('hold_option and create_booking', () => {
 
     expect(result.ok).toBe(false);
     expect(result.booking).toBeNull();
+  });
+});
+
+/**
+ * The trip link, which exists on **one binding only**.
+ *
+ * This is the third application of the ADR-0003 pattern — one tool definition,
+ * parameterised by what the transport can honour. `search_stays` already
+ * suspends in-process and returns over MCP for the same reason. Here the
+ * asymmetry is in the *input schema*: a remote client has no caller, therefore
+ * no trips, therefore no honest way to answer "is this trip yours?", so it is
+ * not offered the question at all.
+ *
+ * The alternative — one schema carrying `tripId` everywhere, ignored where it
+ * cannot be checked — is the failure `ReserveOptionInputSchema`'s own note
+ * argues against: an input the server accepts and ignores reads as a working
+ * feature.
+ */
+describe('the trip link on create_booking', () => {
+  const schemaOf = (options: TravelSupplyToolOptions) => {
+    const tool = createTravelSupplyTools(fakeSource(), options)[
+      CREATE_BOOKING_TOOL_ID
+    ];
+
+    return tool?.inputSchema as z.ZodObject<z.ZodRawShape> | undefined;
+  };
+
+  const verifier = (owned: string[]) => ({
+    verify: (_userId: string, tripId: string) =>
+      Promise.resolve(owned.includes(tripId)),
+  });
+
+  it('is absent from the schema on the binding that cannot check it', () => {
+    const shape = schemaOf({ selection: 'return', clock: CLOCK })?.shape;
+
+    expect(shape).toBeDefined();
+    expect(Object.keys(shape ?? {})).not.toContain('tripId');
+  });
+
+  it('is in the schema on the binding that can', () => {
+    const shape = schemaOf({
+      selection: 'suspend',
+      clock: CLOCK,
+      tripLink: verifier([]),
+    })?.shape;
+
+    expect(Object.keys(shape ?? {})).toContain('tripId');
+  });
+
+  /**
+   * `userId` stays unexpressible on both schemas. Widening one of them is
+   * exactly the moment hard rule 4 could be lost by accident, so it is asserted
+   * on the widened one rather than assumed to have been inherited.
+   */
+  it('does not widen the schema into accepting a user id', () => {
+    const schema = schemaOf({
+      selection: 'suspend',
+      clock: CLOCK,
+      tripLink: verifier(['trip-1']),
+    });
+
+    expect(
+      schema?.safeParse({ ...RESERVE_INPUT, tripId: 'trip-1' }).success,
+    ).toBe(true);
+    expect(
+      schema?.safeParse({ ...RESERVE_INPUT, userId: 'somebody-else' }).success,
+    ).toBe(false);
+  });
+
+  it('passes a verified trip through to the source', async () => {
+    let seen: unknown;
+
+    await toolNamed(
+      CREATE_BOOKING_TOOL_ID,
+      fakeSource({
+        book: (_userId, _context, request) => {
+          seen = request;
+          return Promise.resolve(reservation('confirmed'));
+        },
+      }),
+      { selection: 'suspend', clock: CLOCK, tripLink: verifier(['trip-1']) },
+    )(
+      { ...RESERVE_INPUT, tripId: 'trip-1' },
+      { requestContext: { get: () => 'user-from-jwt' } },
+    );
+
+    expect(seen).toMatchObject({ tripId: 'trip-1' });
+  });
+
+  /**
+   * **The reason this check lives in the tool at all**, rather than being left
+   * to the store's `null`. A store that refused the write would collapse this
+   * into `NOT_RESERVED` — "that option is not available for those dates" — and
+   * the agent would tell the traveller their room was gone when in fact their
+   * trip id was wrong. Nothing is reserved either way; the difference is whether
+   * the sentence the agent repeats is true.
+   */
+  it('names the trip as the problem, and never reaches the source', async () => {
+    let booked = false;
+
+    const result = (await toolNamed(
+      CREATE_BOOKING_TOOL_ID,
+      fakeSource({
+        book: () => {
+          booked = true;
+          return Promise.resolve(reservation('confirmed'));
+        },
+      }),
+      { selection: 'suspend', clock: CLOCK, tripLink: verifier(['trip-1']) },
+    )(
+      { ...RESERVE_INPUT, tripId: 'someone-elses-trip' },
+      { requestContext: { get: () => 'user-from-jwt' } },
+    )) as { ok: boolean; reason: string | null };
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toMatch(/trip id/i);
+    // Nothing was attempted, so there is no row to undo and no hold to release.
+    expect(booked).toBe(false);
+  });
+
+  it('treats a throwing verifier as a refusal rather than letting it escape', async () => {
+    const result = (await toolNamed(CREATE_BOOKING_TOOL_ID, fakeSource(), {
+      selection: 'suspend',
+      clock: CLOCK,
+      tripLink: {
+        verify: () => Promise.reject(new Error('trips service is down')),
+      },
+    })(
+      { ...RESERVE_INPUT, tripId: 'trip-1' },
+      { requestContext: { get: () => 'user-from-jwt' } },
+    )) as { ok: boolean };
+
+    expect(result.ok).toBe(false);
   });
 });
 

@@ -29,6 +29,13 @@
       "when": 1786805667743,
       "tag": "0003_create_trips",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1787684817489,
+      "tag": "0004_bookings",
+      "breakpoints": true
     }
   ]
 }

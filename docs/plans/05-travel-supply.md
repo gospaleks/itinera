@@ -543,12 +543,50 @@ Each stage lists goal, tasks, files, the **cut-first** item, what it settles for
 
 **Settles for later stages.** The booking document the frontend lists and the trip detail shows; the rule that a booking references a snapshot, not a catalogue row.
 
+> **Departures from this stage as written, recorded 2026-08-25.**
+>
+> **1. Task 4 was already built, and the interface in task 3 with it.** The same pattern as stage 3, for the same reason — earlier stages pulled work forward. `hold_option` and `create_booking` have been in the agent's tool set since stage 2, gated correctly (`travel.agent.spec.ts` asserts the gated set, and `hold_option` is deliberately *not* in it); `book()` already confirms a live hold rather than double-booking; `HOLD_TTL_MINUTES` already exists; and `BookingStore` was fully specified in stage 2, naming `createUserBookingStore(bookingsService)` and pinning the rules. What was missing was only the **store binding** — with `bookingStore` undefined, both tools answered `null` and the agent said "nothing was reserved" to every request. Stage 4 is the table, the module, the second binding, the trip link and the tests.
+>
+> **2. The cut-first item was overtaken and building it was cheaper than cutting it.** This section names `hold_option` and `expires_at` as what to drop. By the time stage 4 started, the tool was in the agent's set and the memory store implemented the whole hold rule — so cutting would have meant *removing* working behaviour and editing `travel.agent.spec.ts`, or leaving a live tool that always fails. Built instead, with the owner's agreement.
+>
+> **3. Expiry is one conditional `UPDATE`, not `SELECT … FOR UPDATE`.** Task 2 asks for a row lock. A single set-based statement that both decides and writes is *stronger*: there is no window between the two, so there is nothing for a lock to protect, and it holds no lock across application logic — which the `FOR UPDATE` shape would have done on every read of a list. `transition` is the same idea for one row: it names the status it expects to move *from*, so two concurrent approvals of one hold produce exactly one confirmation and the loser gets `null`. An e2e drives that race and asserts it.
+>
+> **4. No `kind` column.** The DDL in task 1 has `kind enum(stay|activity)`, but `SupplyReservation.option` is a `StayOption` and `reservationFor` prices through `quoteOption` — activities are not bookable and nothing in this phase makes them so. A one-value enum is the speculative structure this repository refuses; it is the same test that kept `cancelled` **out** of the status union until `DELETE /bookings/{id}` gave it a writer, which it now has. `total_amount` is also `integer` rather than the task's `numeric`: the catalogue quotes whole euros by construction, and a real provider binding would be the moment to revisit it.
+>
+> **5. The trip link is per binding, which is the third application of the ADR-0003 pattern.** `ReserveOptionInputSchema`'s own comment argues against a `tripId` the server accepts and ignores — correctly — so the field is not on the shared schema. `create_booking` uses `ReserveOptionWithTripInputSchema` **only when `createTravelSupplyTools` is given a `TripLinkVerifier`**, and that verifier's presence does two things at once: it puts `tripId` in the schema *and* performs the check. Over MCP there is none, so the question cannot be asked. One tool name therefore advertises two input schemas depending on where it is reached from, exactly as `search_stays` suspends in-process and returns over MCP. A unit spec asserts the MCP binding's schema has no `tripId`, and was **proven to fail** by making the schema unconditional.
+>
+> The check happens **twice** and the two do different jobs: the tool checks first so it can name the trip as the problem — `NOT_RESERVED` deliberately does not guess a cause, and without this the agent would tell a traveller their room was gone when their trip id was wrong — and `BookingsService` checks again because it is the thing that writes the row.
+>
+> **6. Task 5 is CUT: `traveler://trips/{id}` does not gain a `bookings` array.** Two reasons, and the first is this repository's own rule. Over stdio — the only transport either custom server has — the demo booking store **forces `tripId` to null**, because that process has no caller and therefore no trips; so the array would be empty on every read a client could actually make. That is precisely the "advertised capability that always fails" §4.6.25 and §4.6.56 exist to prevent. Second, it would make the *profile* server import from the *supply* module, coupling two servers that are deliberately separate. The link is not lost — `GET /bookings` carries `tripId`, which is where stage 5's trip detail reads it.
+>
+> **7. `openapi.json` is 27 paths / 35 operations, not the 28/35 this DoD predicted.** Three routes but two paths: `/bookings`, and `/bookings/{id}` carrying both `GET` and `DELETE`. Predicted before the export and confirmed by it.
+>
+> **8. `createTestApp`'s `supplySource` now also accepts a factory**, because a source wanting the real booking store needs `BookingsService` and only the container has one — the same chicken-and-egg §4.5.32 records for `loadPreferences`. The value form still works and still means "a source with no store", which is right for every spec that is not about booking. This was found the way it should be: `agent-booking.e2e-spec.ts` failed with an approved call and no row.
+>
+> **9. The scope classifier refused a booking request, and that is a finding rather than a defect of this stage.** The first live turn — *"Rezerviši mi Backpackers Hostel u Lisabonu, id stay_lisbon_01, od 10. oktobra 2026…"* — was classified **`out_of_scope`** and never reached the chat model. Rephrased with the trip named first (*"Putujem u Lisabon od 10. oktobra… možeš li da nam ga rezervišeš?"*) it passed and worked. A bare imperative carrying a raw option id apparently does not read as a travel question. This matters for the phase: `scope-eval-set.ts` was written in plan 02 and contains **no booking or selection phrasings at all**, so the 29/30 in §4.5.54 says nothing about this class of turn. Recorded here and owed to stage 6, which should add supply-shaped cases to the eval set before the accuracy figure is cited for phase 5.
+
 **DoD.**
-- [ ] Migration applied to dev and test DBs; `mastra-boundary.spec.ts` still green (**static**).
-- [ ] `bookings.e2e-spec.ts` and `agent-booking.e2e-spec.ts` green, including lazy expiry under a frozen clock and the cross-user cases (**mock**).
-- [ ] One live turn: a real-model `create_booking` approval round trip (**live, 2 turns** — the call and the approval continuation).
-- [ ] `openapi.json` 28 paths / 35 operations; exports run; `04-api-contract.md` §7 (bookings) written; `05-security-model.md` §2 asset table gains the bookings row (write only via `create_booking`, approval gate) and §4 names it beside `update_preferences`/`save_trip`.
-- [ ] `verify:supply-server` still passes (the memory store is what stdio uses).
+- [x] Migration applied to dev and test DBs; `mastra-boundary.spec.ts` still green (**static**).
+- [x] `bookings.e2e-spec.ts` and `agent-booking.e2e-spec.ts` green, including lazy expiry under a frozen clock and the cross-user cases (**mock**) — 15 + 7 specs. The three expiry assertions were **proven to fail** by no-opping `expireDueHolds`.
+- [x] One live turn: a real-model `create_booking` approval round trip (**live, 2 turns**) — 2026-08-25, see below.
+- [x] `openapi.json` **27 paths / 35 operations** (see departure 7); exports run; `04-api-contract.md` §8 (bookings) written; `05-security-model.md` §2 asset table gains the bookings row and §4 names `create_booking` beside `update_preferences`/`save_trip`.
+- [x] `verify:supply-server` still passes (the memory store is what stdio uses) — every check green, including the ungated MCP write.
+
+> **The live run, 2026-08-25, `google/gemini-3.6-flash`. Two turns.**
+>
+> **Turn 1** (`POST /agent/chat`) — the model called `check_availability` first and `create_booking` second, unprompted:
+>
+> ```
+> start → start-step → tool-input-available → tool-output-available → finish-step
+>   → start-step → tool-input-available → tool-approval-request
+>   → data-tool-call-approval
+> ```
+>
+> `pending-approval` served `{"guests":2,"nights":3,"checkIn":"2026-10-10","optionId":"stay_lisbon_01"}` out of the snapshot — and **`GET /bookings` returned zero rows while it was pending**. That is the assertion the whole stage rests on: a gate that writes early is not a gate.
+>
+> **Turn 2** (`POST /agent/chat/approval`, approved) wrote one `confirmed` row — Backpackers Hostel, Baixa, 3 nights from 2026-10-10, 81 EUR at 27 a night, `expiresAt: null`, `tripId: null`. `GET /bookings/{id}` returned the snapshot with the ranking fields dropped. `DELETE` answered 204 and the row came back **`cancelled`, not absent**.
+>
+> The agent's own words are the part no assertion covers: it reported the booking id and total, then volunteered *"Ova rezervacija predstavlja samo evidenciju unutar vašeg naloga… ništa nije stvarno rezervisano kod samog hostela niti je izvršeno bilo kakvo plaćanje."* — the rewritten Honesty block (§4.10.32) doing its job on the first live turn that could exercise the booking half of it.
 
 ### Stage 5 — Frontend: option cards, resume, rehydration, bookings
 

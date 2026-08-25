@@ -110,16 +110,23 @@ export interface SupplyReservation {
   id: string;
   /**
    * `expired` joined the pair in stage 2, because the lazy expiry needs
-   * somewhere to put its answer.
+   * somewhere to put its answer; **`cancelled` joined in stage 4**, when
+   * `DELETE /bookings/{id}` finally gave it a writer. Until then it was
+   * deliberately absent — an enum member with no writer is the speculative
+   * structure this repository does not build, and the wait is the evidence that
+   * the rule is applied rather than merely stated.
    *
    * A hold that has lapsed is **reported as lapsed**, never omitted: a booking
    * that silently disappears from a traveller's list is worse than one that says
-   * what happened to it, and the agent has to be able to explain it. Stage 4's
-   * `bookings.status` enum adds `cancelled` alongside these three, when
-   * `DELETE /bookings/{id}` gives it a writer — an enum member with no writer is
-   * the speculative structure this repository does not build.
+   * what happened to it, and the agent has to be able to explain it. The same
+   * goes for a cancelled one.
+   *
+   * The memory binding never produces `cancelled`, because cancelling is a REST
+   * concern on the user's own bookings and this interface has no `cancel`. Only
+   * the user binding can return it, for a row the traveller cancelled through
+   * the API.
    */
-  status: 'held' | 'confirmed' | 'expired';
+  status: 'held' | 'confirmed' | 'expired' | 'cancelled';
   option: StayOption;
   checkIn: string;
   nights: number;
@@ -128,6 +135,18 @@ export interface SupplyReservation {
   currency: string;
   /** When a hold lapses. `null` for a confirmed booking. */
   expiresAt: string | null;
+  /**
+   * The trip this is filed against, or `null`.
+   *
+   * On the *request* it is what the traveller asked for; here it is what was
+   * actually written, which can differ — an unowned or since-deleted trip drops
+   * the link rather than failing the booking. So a caller reads this rather than
+   * assuming its request was honoured.
+   *
+   * Always `null` on the memory binding: the stdio process has no user, and
+   * therefore no trips and no way to check whose they are.
+   */
+  tripId: string | null;
 }
 
 export interface SupplySource {

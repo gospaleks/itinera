@@ -29,6 +29,7 @@ import {
   type TravelProfileSource,
   type TravelTripSource,
 } from '../../src/mcp';
+import { BookingsService } from '../../src/modules/bookings';
 import { TripsService } from '../../src/modules/trips';
 import { UsersService } from '../../src/modules/users';
 import { createMockModel } from './mock-model';
@@ -146,12 +147,21 @@ export interface TestAppOptions {
    * every spec written before plan 05 runs in. That is what makes the byte
    * identity claim testable — an untouched spec sees the phase-4 agent exactly.
    *
-   * Pass one for a spec that is *about* supply. It should be a plain object
-   * satisfying `SupplySource`; the real simulated catalogue arrives in stage 1
-   * and is not what these specs want anyway, because a suspend/resume assertion
-   * needs options it chose rather than options a seed produced.
+   * Pass one for a spec that is *about* supply. A plain object satisfying
+   * `SupplySource` is usually right — a suspend/resume assertion wants options
+   * it chose rather than options a seed produced.
+   *
+   * **Pass a factory when the spec needs a source with the real booking
+   * store.** `createUserBookingStore` needs `BookingsService`, and only the
+   * container has one, so the value form cannot reach it — a source built that
+   * way has no store, and `hold_option` and `create_booking` then answer
+   * "nothing was reserved" for every input. That is correct for a spec about
+   * searching and silently wrong for one about booking, which is exactly the
+   * kind of substitution §4.5.32 exists to make a compile-time question instead
+   * of a debugging session.
    */
-  supplySource?: SupplySource;
+  supplySource?:
+    SupplySource | ((deps: { bookings: BookingsService }) => SupplySource);
 }
 
 export interface TestApp {
@@ -209,8 +219,12 @@ export async function createTestApp(
     // spec with an unpersonalised prompt — a substitution no assertion about
     // threads or streaming would notice.
     builder.overrideProvider(MASTRA_INSTANCE).useFactory({
-      inject: [UsersService, TripsService],
-      factory: (users: UsersService, trips: TripsService) =>
+      inject: [UsersService, TripsService, BookingsService],
+      factory: (
+        users: UsersService,
+        trips: TripsService,
+        bookings: BookingsService,
+      ) =>
         createMastra(
           loadConfiguration(),
           {
@@ -224,7 +238,33 @@ export async function createTestApp(
             tripSource: options.tripSource ?? createUserTripSource(trips),
             // No `??` fallback, deliberately: unset means *absent*, which is
             // the supply feature switched off. See the option's own note.
-            supplySource: options.supplySource,
+            //
+            // A **factory** form exists for one reason and it is the same one
+            // this whole `useFactory` exists for: a source that wants the real
+            // booking store needs `BookingsService`, and only the container has
+            // it. A spec passing a plain object gets a source with no store,
+            // where `hold_option` and `create_booking` answer "nothing was
+            // reserved" — which is right for a spec that is not about booking
+            // and silently wrong for one that is.
+            supplySource:
+              typeof options.supplySource === 'function'
+                ? options.supplySource({ bookings })
+                : options.supplySource,
+            // Always the real one, matching production: its presence is what
+            // puts `tripId` in `create_booking`'s schema at all, so a spec that
+            // did not get it would be driving a different tool from the one the
+            // application ships.
+            tripLink: {
+              verify: async (userId, tripId) => {
+                try {
+                  await trips.requireOwned(userId, tripId);
+
+                  return true;
+                } catch {
+                  return false;
+                }
+              },
+            },
           },
           {
             model: options.agentModel,

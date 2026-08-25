@@ -1338,7 +1338,113 @@ there.
 
 ---
 
-## 8. Postman workflow
+## 8. Bookings — `/api/v1/bookings`
+
+The traveller's record of what the agent reserved. Simulated throughout: a
+booking is a row in their own account and reserves nothing with any supplier.
+
+| Method | Path | Auth | Rate limit | Purpose |
+|---|---|---|---|---|
+| `GET` | `/bookings` | Bearer | default | List the caller's bookings, newest first |
+| `GET` | `/bookings/{id}` | Bearer | default | One booking, with the option as it was when reserved |
+| `DELETE` | `/bookings/{id}` | Bearer | default | Cancel it — a status change, not a removal |
+
+**There is no `POST`, and the absence is the design.** A booking takes exactly
+one path into existence: the agent proposes `create_booking`, the traveller
+approves it through `POST /agent/chat/approval`, and only then is a row written.
+That is the same decision `POST /trips` exists without a UI for (§7), and it is
+what makes the approval gate mean something — a second, ungated door would make
+the first one decoration.
+
+### 8.1 The status vocabulary
+
+`held | confirmed | expired | cancelled`, enforced by a PostgreSQL enum rather
+than only by a schema at the boundary.
+
+**A hold lapses when somebody reads it, never on a timer.** Nothing sweeps the
+table. Every read path first issues one conditional `UPDATE` that expires the
+caller's due holds, so the status a response reports is the status the row now
+has — the transition is *written back*, not computed on the way out, and two
+readers at different moments cannot disagree about whether a hold was live. A
+lapsed hold is therefore **reported as `expired`, never omitted**: a booking that
+silently vanished would be worse than one that says what became of it.
+
+Consequences a client can rely on: `expiresAt` is non-null only while `held`; a
+`confirmed` booking never lapses; and cancelling something already `cancelled` or
+`expired` is a 204 that changes nothing, because the outcome asked for already
+holds.
+
+### 8.2 `GET /bookings` — Bearer
+
+```jsonc
+// 200 OK
+{
+  "bookings": [
+    {
+      "id": "01a03a77-…",
+      "tripId": null,                 // the trip it is filed against, or null
+      "optionId": "stay_lisbon_01",
+      "status": "confirmed",
+      "checkIn": "2026-10-10",        // a calendar day, never an instant
+      "nights": 3,
+      "guests": 2,
+      "total": 81,                    // integer, major units
+      "currency": "EUR",
+      "expiresAt": null,
+      "createdAt": "2026-08-25T18:24:50.918Z",
+      "updatedAt": "2026-08-25T18:24:50.918Z",
+      "optionName": "Backpackers Hostel",
+      "optionKind": "hostel",
+      "optionNeighbourhood": "Baixa"
+    }
+  ]
+}
+```
+
+A **summary**, not the whole booking: the three `option*` fields are derived from
+the stored snapshot in SQL, exactly as a trip summary's destination and dates
+are. Twenty bookings should not ship twenty full option documents to draw twenty
+rows — and because nothing on this path parses a snapshot, one unreadable
+document cannot take the list down with it. They are nullable for the same
+reason `TripSummary`'s derived fields are.
+
+Scoped to the token: there is no filter parameter and no way to ask for anyone
+else's.
+
+### 8.3 `GET /bookings/{id}` — Bearer
+
+The same fields plus `option`, the place **exactly as it was when reserved** —
+read from the snapshot on the row rather than looked up in the catalogue.
+
+That is the point rather than an optimisation. The catalogue is seeded and
+reproducible, so it can be re-rolled under a different `SEED` or replaced by a
+real provider outright; a booking that stored only an id would become unreadable
+the moment it moved. `option` is the **card** projection: the ranking fields the
+row keeps — distance to centre, minimum nights, the resolved destination — are of
+no further use to a confirmed booking.
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN` (another traveller's),
+`NOT_FOUND`, `RATE_LIMITED`, and `INTERNAL_ERROR` if the stored snapshot cannot
+be read — the twin of a trip's unreadable itinerary, and a 500 for the same
+reason: serving half a record of what somebody reserved is worse than saying it
+could not be read.
+
+### 8.4 `DELETE /bookings/{id}` — Bearer
+
+204, and **a status change rather than a removal**. The row stays and reads
+`cancelled`, so the traveller keeps a record of what happened instead of having
+it quietly rewritten — and that status has no other writer, which is why it was
+deliberately absent from the vocabulary until this route existed.
+
+Idempotent, unlike `DELETE /trips/{id}`: cancelling an already-cancelled or
+already-expired booking answers 204 and changes nothing. The difference is
+deliberate — deleting a trip that is not there means the caller named the wrong
+plan, while cancelling a booking that is already cancelled is a request whose
+outcome already holds.
+
+---
+
+## 9. Postman workflow
 
 1. `npm run openapi:export` writes `backend/openapi.json`.
 2. In Postman: **Import → File → `openapi.json`** to generate a collection.

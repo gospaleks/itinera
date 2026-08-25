@@ -128,5 +128,6 @@ export function toBooking(reservation: SupplyReservation): Booking {
     total: reservation.total,
     currency: reservation.currency,
     expiresAt: reservation.expiresAt,
+    tripId: reservation.tripId,
   };
 }

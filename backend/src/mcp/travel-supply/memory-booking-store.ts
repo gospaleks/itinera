@@ -76,7 +76,15 @@ export function createMemoryBookingStore(): BookingStore {
       _userId: string | undefined,
       reservation: Omit<SupplyReservation, 'id'>,
     ): Promise<SupplyReservation | null> {
-      const stored: SupplyReservation = { ...reservation, id: randomUUID() };
+      // `tripId` is forced to `null` rather than carried, and that is the
+      // honest answer here rather than a loss: this binding has no caller, so
+      // it has no trips and no way to prove one belongs to anybody. The user
+      // binding is where a link can mean something.
+      const stored: SupplyReservation = {
+        ...reservation,
+        id: randomUUID(),
+        tripId: null,
+      };
 
       rows.set(stored.id, stored);
 

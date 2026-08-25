@@ -20,7 +20,10 @@ import type {
 // barrel is `McpModule`'s, and pulling it in here would put the Nest module and
 // `MCPClient` into the import graph of every spec that constructs an agent.
 import type { SupplySource } from '../../mcp/travel-supply/supply-source';
-import { createTravelSupplyTools } from '../../mcp/travel-supply/travel-supply.tools';
+import {
+  createTravelSupplyTools,
+  type TripLinkVerifier,
+} from '../../mcp/travel-supply/travel-supply.tools';
 import {
   withTravelProfile,
   type TravelProfileLoader,
@@ -262,6 +265,16 @@ export interface TravelAgentDeps {
    * that made the Mapbox sentence conditional (CLAUDE.md §4.6.13).
    */
   supplySource?: SupplySource;
+  /**
+   * Proves a `tripId` belongs to the caller, and by being present at all is what
+   * gives `create_booking` a `tripId` input in the first place.
+   *
+   * Optional, and its absence is not a degraded mode — it is the correct state
+   * for a binding with no caller. See {@link TripLinkVerifier}. Only meaningful
+   * alongside `supplySource`: with no source there are no supply tools to
+   * configure, so this is quietly unused rather than wrong.
+   */
+  tripLink?: TripLinkVerifier;
   /** The native tools' transport. Empty in production. */
   toolHttp?: ToolHttpDeps;
   /**
@@ -308,6 +321,7 @@ export function createTravelAgent(
     profileSource,
     tripSource,
     supplySource,
+    tripLink,
     toolHttp = {},
     shieldToolResults = true,
   } = deps;
@@ -337,7 +351,7 @@ export function createTravelAgent(
   // server gets `'return'` from stage 2, because `tools/call` has no channel on
   // which a suspension could reach a remote client (plan 05 decision 4.4).
   const supplyTools = supplySource
-    ? createTravelSupplyTools(supplySource, { selection: 'suspend' })
+    ? createTravelSupplyTools(supplySource, { selection: 'suspend', tripLink })
     : {};
 
   return new Agent({

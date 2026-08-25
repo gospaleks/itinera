@@ -7,6 +7,7 @@ import { loadConfiguration, type AppConfiguration } from '../config';
 import {
   MCP_TOOL_LOADER,
   createSimulatedSupplySource,
+  createUserBookingStore,
   createUserProfileSource,
   createUserTripSource,
   type McpToolLoader,
@@ -14,6 +15,7 @@ import {
   type TravelProfileSource,
   type TravelTripSource,
 } from '../mcp';
+import { BookingsService } from '../modules/bookings';
 import { TripsService } from '../modules/trips';
 import { UsersService } from '../modules/users';
 import {
@@ -26,6 +28,7 @@ import {
   createMastraStorage,
   resolveMastraStorageUrl,
 } from './config/storage.config';
+import type { TripLinkVerifier } from '../mcp/travel-supply/travel-supply.tools';
 import type { TravelProfileLoader } from './context/profile-injection';
 import type { ToolHttpDeps } from './tools';
 
@@ -132,6 +135,17 @@ export interface MastraDependencies {
    * there are none. `SUPPLY_PROVIDER=off` is exactly this field being absent.
    */
   supplySource?: SupplySource;
+  /**
+   * Proves a `tripId` belongs to the caller, enabling the trip link on
+   * `create_booking`.
+   *
+   * Optional for the same reason `supplySource` is, and absent for the same kind
+   * of deployment: this is a *capability*, and its presence is what puts
+   * `tripId` in the tool's input schema. Nothing here degrades when it is
+   * missing — the field simply does not exist, which is the honest state for a
+   * binding that cannot check ownership.
+   */
+  tripLink?: TripLinkVerifier;
 }
 
 /**
@@ -184,6 +198,7 @@ export function createMastra(
           profileSource: deps.profileSource,
           tripSource: deps.tripSource,
           supplySource: deps.supplySource,
+          tripLink: deps.tripLink,
           toolHttp: overrides.toolHttp,
           shieldToolResults: overrides.shieldToolResults,
         },
@@ -201,12 +216,19 @@ export const mastraProvider: Provider = {
   // (docs/01-architecture.md §3.2). MCP_TOOL_LOADER is the same kind of thing
   // for the tools that arrive over MCP: a function, not the client, so nothing
   // here knows a transport exists.
-  inject: [ConfigService, UsersService, TripsService, MCP_TOOL_LOADER],
+  inject: [
+    ConfigService,
+    UsersService,
+    TripsService,
+    BookingsService,
+    MCP_TOOL_LOADER,
+  ],
   provide: MASTRA_INSTANCE,
   useFactory: (
     _config: ConfigService,
     users: UsersService,
     trips: TripsService,
+    bookings: BookingsService,
     loadMcpTools: McpToolLoader,
   ): Mastra => {
     // Read once and named, rather than called inline as it was until stage 3:
@@ -257,10 +279,41 @@ export const mastraProvider: Provider = {
       // turn currently renders as a tool call frozen at `input-available`. Run
       // with `SUPPLY_PROVIDER=off`, or against the `?stream=` fixtures, while
       // working on anything else in the chat.
+      //
+      // **Stage 4 gave it a booking store**, which is what turns `hold_option`
+      // and `create_booking` from tools that always answer "nothing was
+      // reserved" into tools that write a row the traveller owns. The store is
+      // the *second* seam in this directory and it exists for a different reason
+      // from the source: a catalogue is not per-user and may be shared with the
+      // stdio process, while a booking is emphatically the traveller's, so it
+      // gets the ADR-0003 demo/real split that the catalogue does not need.
       supplySource:
         config.supply.provider === 'simulated'
-          ? createSimulatedSupplySource({ seed: config.supply.seed })
+          ? createSimulatedSupplySource({
+              seed: config.supply.seed,
+              bookingStore: createUserBookingStore(bookings),
+            })
           : undefined,
+      // Enables the trip link on `create_booking`, and only here. Its presence
+      // is what puts `tripId` in that tool's input schema at all — the MCP
+      // binding has no caller, so it has no trips and cannot honour the field.
+      // `TripsService.requireOwned` is the proof, reached through the module
+      // that owns the table rather than by querying it.
+      tripLink: {
+        verify: async (userId, tripId) => {
+          // Caught here rather than left to the caller's own `catch`:
+          // `requireOwned` throws 403/404 for its HTTP callers, and a verifier
+          // that answers a boolean contract by throwing would work only for as
+          // long as everyone remembers it does.
+          try {
+            await trips.requireOwned(userId, tripId);
+
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      },
     });
   },
 };

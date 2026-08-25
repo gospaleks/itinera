@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 
 import { McpModule } from '../mcp';
+import { BookingsModule } from '../modules/bookings';
 import { TripsModule } from '../modules/trips';
 import { UsersModule } from '../modules/users';
 import { AgentController } from './agent.controller';
@@ -36,7 +37,7 @@ import { TitlesService } from './titles.service';
   // The import order also decides shutdown order — NestJS runs those hooks
   // children-first, so MCP transports close before this module flushes
   // observability and shuts Mastra down (CLAUDE.md §4.5.56).
-  imports: [UsersModule, TripsModule, McpModule],
+  imports: [UsersModule, TripsModule, BookingsModule, McpModule],
   controllers: [AgentController, ChatController, ThreadsController],
   providers: [
     mastraProvider,

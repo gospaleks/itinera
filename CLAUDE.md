@@ -123,6 +123,24 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 5 of 6 — *Travel supply, option selection and simulated booking* —
   is **IN PROGRESS** on [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md).
+  **Stage 4 is complete**: `bookings` — the traveller's durable record of what
+  was reserved, written **only** through the approval gate, with a snapshot of
+  the option so the catalogue can be re-rolled or replaced and a booking still
+  says what was booked. Its engineering contribution is **lazy expiry**: a hold
+  lapses when somebody reads it, evaluated as one conditional `UPDATE` that
+  decides and writes at once (§4.10.48), so nothing sweeps the table and
+  `@nestjs/schedule` is still absent. Four things are worth knowing. **Task 4 of
+  the plan was already built** (§4.10.47) — read the departure block before the
+  task list, which has now been right three stages running. **The trip link is
+  per binding** and is the third application of the ADR-0003 pattern: `tripId`
+  exists in `create_booking`'s schema only where something can check it
+  (§4.10.49). **Plan task 5 is cut** — a bookings array on `traveler://trips/{id}`
+  would be empty on every read a client could make (§4.10.51). And **the scope
+  classifier refused a booking request** in live verification, which the eval set
+  cannot currently see and stage 6 owes a fix (§4.10.53). Verified live on
+  2026-08-25 with the gate proven on **both sides** of the answer — zero rows
+  pending, one confirmed row after (§4.10.54). Suite is **975** (720 unit + 255
+  e2e), `openapi.json` now **27 paths / 35 operations**.
   **Stage 3 is complete**, and it is the one that makes the phase's thesis claim
   true: **two distinct human-control primitives — selection and approval — in
   one conversation**, on separate routes, told apart by the run itself. The agent
@@ -287,23 +305,23 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   conventions document, not this plan, is now the authority** for how the
   frontend is written.
 - **Active plan:** [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md),
-  stages 0, 1, 2 and 3 complete, **stage 4 next** (`bookings` table, holds, and
-  the approval-gated `create_booking`). Read its §5 *with the reconciliation note
+  stages 0–4 complete, **stage 5 next** (the frontend: option cards, resume,
+  rehydration after a reload, and the bookings page). Read its §5 *with the reconciliation note
   at the top of it* — stage 0 corrected five of its `[verify at install]` lines
   and three of its file paths — and read **every stage's departure block** before
   its stage text; on this plan they correct the plan more often than not. Stage
   1's is stale in four places (the `(seed, clock)` signature,
   `destinationId`/`type` on the search input, the memory booking store, and "§5"
-  as the home of the GeoNames attribution). **Stage 2's departure 1 reverses
-  stage 1's departure 6**, so the memory booking store already exists and stage 4
-  is smaller than its own task list says — it adds `createUserBookingStore`, the
-  table and the REST, not the `BookingStore` interface. **Stage 3's departure 2
-  is the one stage 4 depends on directly**: a sold-out option is no longer
-  accepted as a confirmed selection, which is what stops `create_booking` being
-  handed one. Appendix B is now filled in and is the resume wire contract stage 5
-  renders against.
-- **Focus:** phase 5 stage 4. §4.9 is what the phase inherited; §4.10 is what
-  stages 0 through 3 settled.
+  as the home of the GeoNames attribution). **Stage 4's departure 6 cuts its own
+  task 5**, so no bookings array reaches `traveler://trips/{id}`. **What stage 5
+  needs most is Appendix B** — now filled in, and the resume wire contract it
+  renders against — plus stage 0's finding that a reloaded page has exactly two
+  card sources and no third (§4.10.2), and stage 4's `GET /bookings` shape for
+  the bookings page. Its own cut-first item is rehydration after reload, and
+  **stage 0 raised that item's price**: cutting it leaves a tool card stuck at
+  `input-available` forever, which is a hang rather than an absence.
+- **Focus:** phase 5 stage 5. §4.9 is what the phase inherited; §4.10 is what
+  stages 0 through 4 settled.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -2818,8 +2836,8 @@ right.
 | 1 | Seeded deterministic catalogue | **complete** |
 | 2 | `travel-supply` MCP server + stdio entry point + Inspector | **complete** |
 | 3 | Option selection end-to-end on the backend | **complete** |
-| 4 | `bookings` table, holds, approval-gated booking | *next* |
-| 5 | Frontend: option cards, resume, rehydration, bookings | |
+| 4 | `bookings` table, holds, approval-gated booking | **complete** |
+| 5 | Frontend: option cards, resume, rehydration, bookings | *next* |
 | 6 | Hardening, documents, ADR-0006 | |
 
 Facts stage 0 settled — the same "not re-derivable from one file" category as
@@ -3239,6 +3257,86 @@ Facts stage 3 settled:
     check, a regression that would hang rather than fail. Stage 3 added **no npm
     dependency**.
 
+Facts stage 4 settled:
+
+47. **Task 4 of the plan was already built, and so was task 3's interface** — the
+    third stage running to find its own task list overstated. `hold_option` and
+    `create_booking` have been in the agent's tool set since stage 2, gated
+    correctly; `book()` already confirmed a live hold rather than double-booking;
+    `BookingStore` was fully specified in stage 2 down to naming
+    `createUserBookingStore(bookingsService)`. What was missing was the **store
+    binding**: with `bookingStore` undefined both tools answered `null`, so the
+    agent told every traveller "nothing was reserved". Read a stage's departure
+    block before its task list on this plan — it has been right three times.
+48. **Expiry is one conditional `UPDATE`, not `SELECT … FOR UPDATE`**, departing
+    from the plan in the stronger direction. A single set-based statement decides
+    and writes at once, so there is no window for a row lock to protect and no
+    lock is held across application logic — which the `FOR UPDATE` shape would
+    have taken on every read of a list. `expireDueHolds` runs at the head of
+    every read path and is idempotent; `transition` names the status it expects
+    to move **from**, so two concurrent approvals of one hold yield exactly one
+    confirmation and the loser gets `null`. An e2e drives that race. **The
+    transition is written back rather than computed on the way out**, which is
+    what stops two readers disagreeing about whether a hold was live.
+49. **The trip link is per binding — the third application of the ADR-0003
+    pattern.** `create_booking` takes `tripId` only when
+    `createTravelSupplyTools` is given a `TripLinkVerifier`, and that verifier's
+    presence does two things at once: it puts the field in the input schema *and*
+    performs the check. Over MCP there is none, so the field does not exist and
+    the question cannot be asked — which resolves `ReserveOptionInputSchema`'s own
+    objection that an input the server accepts and ignores is worse than an
+    absent one. So one tool name advertises two input schemas depending on where
+    it is reached from, exactly as `search_stays` suspends in-process and returns
+    over MCP. **Checked twice**, deliberately: the tool first, so it can name the
+    trip as the problem instead of letting `NOT_RESERVED` guess a wrong cause,
+    and `BookingsService` again because it writes the row.
+50. **No `kind` column, and `cancelled` arrives only now** — the same rule
+    applied in both directions. The plan's DDL has `kind enum(stay|activity)`,
+    but a reservation carries a `StayOption` and activities are not bookable, so
+    a one-value enum is the speculative structure this repository refuses. That
+    is the identical test which kept `cancelled` **out** of the supply status
+    union since stage 2, and `DELETE /bookings/{id}` is the writer that finally
+    admits it. `total_amount` is `integer` rather than the plan's `numeric`,
+    because the catalogue quotes whole euros by construction.
+51. **`traveler://trips/{id}` does NOT gain a bookings array** — plan task 5,
+    cut, and the reason is this repository's own rule rather than budget. Over
+    stdio, the only transport either custom server has, the demo booking store
+    forces `tripId` to null because that process has no caller — so the array
+    would be empty on every read a client could make, which is exactly the
+    "advertised capability that always fails" §4.6.25 and §4.6.56 exist to
+    prevent. It would also make the *profile* server import from the *supply*
+    module. The link is not lost: `GET /bookings` carries `tripId`.
+52. **`createTestApp`'s `supplySource` now also accepts a factory**, because a
+    source that wants the real booking store needs `BookingsService` and only the
+    container has one — the same chicken-and-egg §4.5.32 records. The value form
+    still means "a source with no store", which is right for every spec that is
+    not about booking. Found the way it should be: `agent-booking.e2e-spec.ts`
+    failed with an approved call and no row.
+53. **The scope classifier refused a booking request, and the eval set cannot
+    see it.** The first live turn — *"Rezerviši mi Backpackers Hostel u
+    Lisabonu, id stay_lisbon_01, od 10. oktobra 2026…"* — was classified
+    **`out_of_scope`** and never reached the chat model. Rephrased with the trip
+    named first it passed and worked. A bare imperative carrying a raw option id
+    apparently does not read as travel. `scope-eval-set.ts` was written in plan
+    02 and holds **no booking or selection phrasings at all**, so the 29/30 in
+    §4.5.54 says nothing about this class of turn. **Owed to stage 6**: add
+    supply-shaped cases before that figure is cited for phase 5.
+54. **Live, 2026-08-25: the gate holds, proven on both sides of the answer.** The
+    real model called `check_availability` then `create_booking`, which suspended
+    with `tool-approval-request`; `GET /bookings` returned **zero rows while the
+    approval was pending**, and one `confirmed` row after it — Backpackers
+    Hostel, 81 EUR, snapshot intact with the ranking fields dropped. `DELETE`
+    answered 204 and the row came back **`cancelled`, not absent**. The agent
+    volunteered that the booking is only a record in the traveller's account and
+    that nothing was reserved with the hostel — the Honesty block (§4.10.32) on
+    the first live turn that could exercise its booking half.
+55. **The suite is 720 unit + 255 e2e = 975 specs**, green on 2026-08-25 — 6 new
+    unit and 22 new e2e. `openapi.json` is now **27 paths / 35 operations** (not
+    the plan's 28/35: three routes, two paths) and both export scripts were run.
+    The pre-existing `tsc` error count (§4.6.8) is still **12**.
+    `verify:supply-server` passes. Stage 4 added **no npm dependency** — the lazy
+    expiry is why `@nestjs/schedule` is still absent.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -3572,7 +3670,7 @@ itinera/
 │  │  │                     #       seam, five tools, the server, and the booking
 │  │  │                     #       store. NOTHING outside it may import
 │  │  │                     #       simulation/ — a spec enforces it
-│  │  └─ modules/         #     auth/, users/, mail/, health/, trips/
+│  │  └─ modules/         #     auth/, users/, mail/, health/, trips/, bookings/
 │  ├─ jest.esm-interop.js #   shared by both Jest configs — see the file
 │  ├─ jest.config.js      #   unit suite; test/jest-e2e.js is its e2e twin
 │  ├─ test/               #   e2e specs; support/test-app.ts builds every one,
