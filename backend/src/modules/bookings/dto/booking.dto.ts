@@ -68,6 +68,11 @@ export const BookingSummarySchema = BookingBaseSchema.extend({
   optionName: z.string().nullable(),
   optionKind: z.string().nullable(),
   optionNeighbourhood: z.string().nullable(),
+  /**
+   * The city. On the summary but **not** on `option` in the full response,
+   * because it is not a card field — see the note on the projection.
+   */
+  optionDestination: z.string().nullable(),
 });
 
 export type BookingSummary = z.infer<typeof BookingSummarySchema>;

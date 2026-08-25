@@ -77,6 +77,22 @@ export const router = createBrowserRouter([
                 }),
               },
               {
+                /**
+                 * Registered whatever `capabilities.supply` says.
+                 *
+                 * Only the *nav entry* is gated: a route that 404s for a
+                 * deployment with supply off would turn a bookmark into a dead
+                 * link, while the page itself degrades correctly on its own —
+                 * `GET /bookings` answers an empty list and the empty state
+                 * says how a booking is made.
+                 */
+                path: appRoutes.bookings,
+                lazy: async () => ({
+                  Component: (await import("@/features/bookings/BookingsPage"))
+                    .default,
+                }),
+              },
+              {
                 path: appRoutes.profile,
                 lazy: async () => ({
                   Component: (await import("@/features/profile/ProfilePage"))

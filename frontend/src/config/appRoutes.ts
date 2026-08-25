@@ -30,6 +30,16 @@ export const appRoutes = {
   trip: (id: string) => `/trips/${encodeURIComponent(id)}`,
 
   /**
+   * Simulated reservations.
+   *
+   * A list and no detail route, deliberately: a row carries what a reader needs,
+   * and the rest of the stored snapshot is not a second screen. There is also no
+   * *create* route in any form — a booking exists only because the traveller
+   * approved `create_booking`, which is the same single-path story `/trips` has.
+   */
+  bookings: "/bookings",
+
+  /**
    * Profile, travel preferences and security, on one page.
    *
    * There was a second `settings` route here until stage 2 removed it. Plan 04's

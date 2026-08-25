@@ -123,6 +123,19 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 5 of 6 — *Travel supply, option selection and simulated booking* —
   is **IN PROGRESS** on [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md).
+  **Stage 5b is complete, and with it the whole frontend of phase 5.** Bookings
+  have a page: grouped `Active`/`Past`, cancellable through a
+  `ConfirmationDialog`, listed on the trip they belong to, behind a nav entry
+  gated on `capabilities.supply`. Its design decisions are `06` §14.12 and worth
+  reading before touching them — **a booking is an interval and the card's
+  structure says so** (§4.10.66), **exactly one thing is accented and it is a
+  hold counting down** (§4.10.67), and **that countdown refetches rather than
+  relabelling**, because expiry is the server's to declare (§4.10.68). One
+  backend change the plan did not foresee: the summary now carries the city,
+  because a booking list is the one place with no conversation around it to
+  supply one (§4.10.65). Verified in a browser on 2026-08-26 at a cost of **zero
+  model turns**. Frontend suite **9 files / 70 specs**; `ChatPage` is 101.80 kB
+  gzip, +4.8 KB for all of phase 5's chat work against a 15 KB budget.
   **Stage 5a is complete**, and with it **both human-control primitives are on
   screen** — the phase's thesis claim rendered rather than asserted. The
   traveller sees option cards, picks one, and the conversation continues in the
@@ -321,9 +334,8 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   conventions document, not this plan, is now the authority** for how the
   frontend is written.
 - **Active plan:** [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md),
-  stages 0–4 and 5a complete, **stage 5b next** (the bookings page, cancelling,
-  rows on the trip detail, the nav entry gated on `capabilities.supply`, and the
-  bundle measurement 5a deferred). Read its §5 *with the reconciliation note
+  stages 0–5 complete, **stage 6 next** (ADR-0006, the documents, and the eval-set
+  gap). Read its §5 *with the reconciliation note
   at the top of it* — stage 0 corrected five of its `[verify at install]` lines
   and three of its file paths — and read **every stage's departure block** before
   its stage text; on this plan they correct the plan more often than not. Stage
@@ -337,8 +349,13 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   the bookings page. Its own cut-first item is rehydration after reload, and
   **stage 0 raised that item's price**: cutting it leaves a tool card stuck at
   `input-available` forever, which is a hang rather than an absence.
-- **Focus:** phase 5 stage 5b. §4.9 is what the phase inherited; §4.10 is what
-  stages 0 through 5a settled.
+- **Focus:** phase 5 stage 6 — the last one. §4.9 is what the phase inherited;
+  §4.10 is what stages 0 through 5b settled. Stage 6 owes three things the
+  earlier stages named and deferred: **ADR-0006** (two levels of human control),
+  the security model's paragraph on the selection payload as a future injection
+  surface, and the **`scope-eval-set.ts` gap from §4.10.53** — the classifier
+  refused a booking request live, and that eval set has no supply-shaped cases at
+  all, so its 29/30 says nothing about this phase's traffic.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -2855,8 +2872,8 @@ right.
 | 3 | Option selection end-to-end on the backend | **complete** |
 | 4 | `bookings` table, holds, approval-gated booking | **complete** |
 | 5a | Frontend: option cards, resume, rehydration | **complete** |
-| 5b | Frontend: bookings page, cancel, trip rows, nav gating | *next* |
-| 6 | Hardening, documents, ADR-0006 | |
+| 5b | Frontend: bookings page, cancel, trip rows, nav gating | **complete** |
+| 6 | Hardening, documents, ADR-0006 | *next* |
 
 Facts stage 0 settled — the same "not re-derivable from one file" category as
 §4.2. The first five **correct plan 05 §5**, which was written outside the
@@ -3422,6 +3439,64 @@ Facts stage 5a settled:
     added **no npm dependency** and no backend change; `openapi.json` is
     unchanged at 27 paths / 35 operations.
 
+Facts stage 5b settled:
+
+65. **`GET /bookings` did not carry the city, and a booking list is the one place
+    that needs it.** A row read "Backpackers Hostel, Baixa" and never said
+    Lisbon. `option_snapshot` stores the whole `StayOption`, which carries
+    `destinationName`, so it is one more `->>` projection — the same
+    derived-in-SQL pattern the other three use. It is deliberately **not** on the
+    card projection: a card is rendered inside a conversation that has just named
+    the destination, and everything on `StayOptionCardSchema` is paid for twice
+    (the run snapshot and the transcript). `openapi.json` stays 27 / 35.
+66. **A booking is an interval, and the card's structure says so** — `06` §14.12.
+    The first version stated it as text and read as a form field; the rebuilt one
+    puts the span in the middle, two dated anchors with the nights on the rule
+    between them. Same move as `TripCard`'s day strip: encode the shape rather
+    than describe it. Check-out is **derived at the edge in UTC**, because
+    `checkIn` is a calendar day and local-time arithmetic shows the wrong night
+    west of Greenwich.
+67. **Exactly one thing is accented — a hold counting down — and that was settled
+    by looking rather than by reasoning.** `confirmed` was a solid `default`
+    badge at first and pulled harder than the ticking clock beside it, inverting
+    the point of the page. All statuses are quiet now; only a live hold is
+    coloured.
+68. **The countdown refetches and never relabels**, which is the design's spine.
+    Expiry is not a client fact: the server settles a lapsed hold *as it answers
+    a read*, so the client's whole job is to notice and `useLapsedHoldRefresh`
+    invalidates once for the page. Past the deadline the row falls back to a
+    plain **Held** badge — the last thing the server actually said — which also
+    stops it going blank if a server clock runs behind a browser's. **Verified
+    live to the second**: `Held — 1 sec left` at one sample, **Expired** at the
+    next, no intermediate state.
+69. **`useRetryCountdown` could not be reused, and the reason generalises.** It
+    is imperative and decrements a *duration* from a trigger, which drifts and
+    comes back wrong from a backgrounded tab. Anything with an **absolute
+    deadline** must derive `deadline − now` from the real clock instead:
+    `useNow` ticks once for the page and each row derives during render.
+70. **`?stream=booking` was not built**, against the plan. `create_booking`
+    renders through `ApprovalCard`, which has had `?stream=approval` since phase
+    4 stage 4 and needs only a different tool name in the same shape — a third
+    fixture for a component already covered is one nobody opens. The booking flow
+    itself is proved by stage 4's live run and `agent-booking.e2e-spec.ts`.
+71. **The nav entry is gated but the route is not.** `useAgentCapabilities().supply`
+    filters the sidebar item; the route stays registered whatever the capability
+    says, because a 404 would turn a bookmark into a dead link while the page
+    degrades correctly on its own. Verified: with `SUPPLY_PROVIDER=off` the
+    sidebar reads **Chat, Trips, Profile** and nothing else.
+72. **`frontend-design`'s standing changed, and §4 of `07-agent-skills.md` now
+    splits it by axis rather than by screen.** Palette and type are settled and a
+    component must not invent its own; **structure, hierarchy and the signature
+    element are open**, and the owner asked for the skill on those (2026-08-26).
+    Its writing discipline and quality floor apply everywhere. §14.11 and §14.12
+    are the worked examples.
+73. **The frontend suite is 9 files / 70 specs**, green on 2026-08-26. The
+    round-up rule was **proven to fail** by rounding down. **`ChatPage` is
+    101.80 kB gzip**, up from 97 kB before phase 5 — **+4.8 KB** for the whole
+    selection feature against a 15 KB budget; `BookingsPage` is 1.18 kB gzip.
+    Stage 5b spent **zero model turns**, so the phase total stays **8 of ≤ 12**,
+    and added **no npm dependency**.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -3771,7 +3846,7 @@ itinera/
    │  ├─ config/          #   env.ts + apiRoutes.ts/appRoutes.ts — the ONLY place
    │  │                   #     a VITE_ variable is read or a path literal exists,
    │  │                   #     and src/test/ has a spec for each of those
-   │  ├─ features/        #   auth/, chat/, threads/, trips/, profile/
+   │  ├─ features/        #   auth/, chat/, threads/, trips/, bookings/, profile/
    │  ├─ components/      #   ui/ (CLI-owned), forms/ (D8), common/, theme/
    │  ├─ hooks/           #   ALSO CLI-owned — shadcn writes use-mobile.ts here
    │  ├─ lib/             #   axios, session (single-flight refresh), authToken,

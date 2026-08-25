@@ -2,6 +2,7 @@ import { NavLink, useLocation, useNavigate } from "react-router"
 import {
   Add01Icon,
   Luggage01Icon,
+  Ticket01Icon,
   Message01Icon,
   UserCircleIcon,
 } from "@hugeicons/core-free-icons"
@@ -11,6 +12,7 @@ import { appRoutes } from "@/config/appRoutes"
 import { Brand } from "@/components/common/Brand"
 import { UserMenu } from "@/components/common/UserMenu"
 import { Button } from "@/components/ui/button"
+import { useAgentCapabilities } from "@/features/chat/hooks/useAgentStatus"
 import { ThreadList } from "@/features/threads/components/ThreadList"
 import {
   Sidebar,
@@ -32,9 +34,23 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 
+/**
+ * The destinations, in the order they are used.
+ *
+ * `supply` marks the one that exists only when the deployment has the travel
+ * supply feature on. It is filtered rather than conditionally built, so this
+ * stays a module-level constant — a hoisted array is not rebuilt per render
+ * (`rendering-hoist-jsx`).
+ */
 const NAV_ITEMS = [
   { to: appRoutes.chat, label: "Chat", icon: Message01Icon },
   { to: appRoutes.trips, label: "Trips", icon: Luggage01Icon },
+  {
+    to: appRoutes.bookings,
+    label: "Bookings",
+    icon: Ticket01Icon,
+    supply: true,
+  },
   { to: appRoutes.profile, label: "Profile", icon: UserCircleIcon },
 ] as const
 
@@ -46,8 +62,9 @@ const NAV_ITEMS = [
  * `collapsible="icon"` leaves a `--sidebar-width-icon` rail rather than removing
  * the sidebar. Four things survive into it, and they are the four the product
  * needs at any width: **the mark** (identity), **New chat** (the one primary
- * action), **the three nav destinations** (where you are), and **the avatar**
- * (who you are).
+ * action), **the nav destinations** (where you are), and **the avatar** (who you
+ * are). There are three of them, or four where the deployment can make a
+ * booking — see the filter in the component.
  *
  * The conversation list is deliberately not among them. It is *content*, not
  * navigation — a thread is identified by its title, and 48 px cannot carry a
@@ -77,6 +94,19 @@ export function AppSidebar() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const { state, isMobile } = useSidebar()
+
+  /**
+   * Bookings only where the deployment can make one.
+   *
+   * `SUPPLY_PROVIDER=off` means the agent has no booking tool at all — it says
+   * so truthfully when asked — so a nav entry would be a door to a room that is
+   * not there. `useAgentCapabilities` defaults **optimistic** while the status
+   * query is in flight, which is the right way round here: an entry that appears
+   * and leads to an empty list is a smaller failure than one that never appears
+   * because a status call was slow.
+   */
+  const { supply } = useAgentCapabilities()
+  const navItems = NAV_ITEMS.filter((item) => !("supply" in item) || supply)
 
   // The one thing CSS cannot express: a tooltip is not a class, so the New chat
   // button reads the state directly. Same predicate the registry applies inside
@@ -131,7 +161,7 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
-              {NAV_ITEMS.map((item) => (
+              {navItems.map((item) => (
                 <SidebarMenuItem key={item.to}>
                   {/* `render={<NavLink/>}` rather than a NavLink wrapping the
                       button: it produces one element instead of an anchor around

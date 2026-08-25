@@ -77,6 +77,20 @@ const BOOKING_SUMMARY_COLUMNS = {
   optionNeighbourhood: sql<
     string | null
   >`${bookings.optionSnapshot}->>'neighbourhood'`.as('option_neighbourhood'),
+  /**
+   * The city, and it is **not** on the card projection — only on the stored
+   * `StayOption`.
+   *
+   * Worth stating because it looks like an oversight in `StayOptionCardSchema`
+   * and is not: a card is rendered inside a conversation that has just named the
+   * destination, so repeating it there would be noise, and every field on that
+   * schema is paid for twice over (the run snapshot and the transcript). A
+   * booking **list** has no such context — a row reading "Bunk Hostel, Príncipe
+   * Real" never says Prague — so it reads the field the snapshot kept.
+   */
+  optionDestination: sql<
+    string | null
+  >`${bookings.optionSnapshot}->>'destinationName'`.as('option_destination'),
 } as const;
 
 /** Written out rather than inferred from the projection, as `TripSummaryRow` is. */
@@ -97,6 +111,7 @@ export type BookingSummaryRow = {
   optionName: string | null;
   optionKind: string | null;
   optionNeighbourhood: string | null;
+  optionDestination: string | null;
 };
 
 @Injectable()

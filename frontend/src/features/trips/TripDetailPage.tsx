@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import type { Trip } from "@/features/trips/api/schemas"
 import { EditTripDialog } from "@/features/trips/components/EditTripDialog"
 import { Itinerary } from "@/features/trips/components/Itinerary"
+import { TripBookings } from "@/features/trips/components/TripBookings"
 import { TripStatusBadge } from "@/features/trips/components/TripStatusBadge"
 import { useDeleteTrip } from "@/features/trips/hooks/useDeleteTrip"
 import { useTrip } from "@/features/trips/hooks/useTrip"
@@ -81,6 +82,11 @@ function TripPanes({ trip }: { trip: Trip }) {
           width is the reader's to set, so centring would put the schedule
           somewhere different every time the split moved. */}
       <div className="max-w-2xl">
+        {/* Above the plan, because a booking applies to the whole trip rather
+            than to one of its days — see the component's own note. It renders
+            nothing when this trip has none, which is most of them. */}
+        <TripBookings tripId={trip.id} />
+
         <Itinerary
           itinerary={trip.itinerary}
           selectedDay={selectedDay}

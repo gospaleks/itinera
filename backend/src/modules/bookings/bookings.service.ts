@@ -373,5 +373,6 @@ function toSummary(row: BookingSummaryRow): BookingSummary {
     optionName: row.optionName,
     optionKind: row.optionKind,
     optionNeighbourhood: row.optionNeighbourhood,
+    optionDestination: row.optionDestination,
   };
 }

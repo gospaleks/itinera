@@ -632,7 +632,35 @@ Each stage lists goal, tasks, files, the **cut-first** item, what it settles for
 - [x] Browser pass done in-session with Chrome DevTools rather than left to a person: cards keyboard-navigable as a radio group, chosen card stays marked, no tool card and no shimmer beside them.
 - [ ] `SUPPLY_PROVIDER=off` byte-identity and the `ChatPage` chunk delta — **owed to 5b**, where the bundle is measured once for both halves.
 
-**Stage 5b — bookings** (next): `features/bookings/` with `api/schemas.ts` + query hooks as the public surface (§4.8.61); `BookingsPage` (list, `Empty`, cancel via `ConfirmationDialog` — the one place it is right, §4.8.51); booking rows on `TripDetailPage`; nav entry gated on `capabilities.supply` through the existing `useAgentCapabilities`; the model caveat line gains *simulated — nothing is reserved anywhere*; `?stream=booking`; and the bundle measurement above.
+**Stage 5b — bookings.** Complete; see below.
+
+> **Departures for stage 5b, recorded 2026-08-26.**
+>
+> **1. One backend change the plan did not anticipate: the city.** `GET /bookings` carried the option's name, kind and neighbourhood but **not** its destination, so a row read "Backpackers Hostel, Baixa" and never said Lisbon. The snapshot has it — `option_snapshot` stores the whole `StayOption`, which carries `destinationName` — so it is one more `->>` projection, the same derived-in-SQL pattern the other three use, plus a nullable field on the summary. `openapi.json` stays **27 paths / 35 operations**; only a response schema grew. It is deliberately **not** on `option` in the full response: a card is rendered in a conversation that has just named the destination, which is why `StayOptionCardSchema` never had it.
+>
+> **2. The card was rebuilt after the first version, at the owner's request, and the second one is the design record.** The first was honest and too plain — "Nov 5, 2026 · 2 nights · 2 guests" as a run of text with the price floating under it, which read as a form field and left the reader to reconstruct the interval. The rebuilt card makes **the span the structure**: two dated anchors with the nights on the rule between them, which is the vernacular of every ticket and is *true* rather than decorative. Same move as `TripCard`'s day strip — encode the shape of the thing rather than describing it. `06` §14.12 is the law it produced.
+>
+> **3. The one accent is a hold counting down, and that was settled by looking.** `confirmed` was a solid `default` badge at first and pulled harder than the ticking clock beside it, inverting the point of the whole page. All four statuses are now quiet; only a live hold is coloured.
+>
+> **4. The countdown refetches and never relabels**, which is the design's spine rather than a detail. Expiry is not a client fact — the server settles a lapsed hold *as it answers a read* — so the client's whole job is to notice, and `useLapsedHoldRefresh` invalidates once for the page. Past the deadline the row falls back to a plain **Held** badge, the last thing the server actually said, which is also what stops it going blank if a server clock runs behind a browser's. Verified live to the second: `Held — 1 sec left` at one sample and **Expired** at the next, with no intermediate state.
+>
+> **5. The caveat is a full-width band above the page header**, at the owner's suggestion, rather than the muted line in the list the plan described. Better: something true of the whole screen belongs to its chrome, and above the title it is read before what it qualifies. Still not an `Alert`, for §14.9's reason.
+>
+> **6. `useNow` is a new hook, and `useRetryCountdown` could not be reused.** That one is imperative and decrements a *duration* from a trigger, which drifts and comes back wrong from a backgrounded tab; a hold has an **absolute deadline**, so the honest derivation is `expiresAt − now` recomputed from the real clock. One interval for the page, not one per row.
+>
+> **7. `?stream=booking` was not built.** The plan wanted a fixture so the booking approval could be developed without quota — but `create_booking` renders through `ApprovalCard`, which has had `?stream=approval` since phase 4 stage 4 and needs only a different tool name in the same shape. A third fixture for a component already covered would be a fixture nobody opens. The *booking* half of the flow is proved end to end by stage 4's live run and by `agent-booking.e2e-spec.ts`.
+>
+> **8. No `/bookings/:id` route**, as planned, and no detail hook either — `apiRoutes.bookings.detail` is registered because the endpoint exists and the registry is the catalogue of the API rather than of what this client calls today.
+
+**DoD (5b).**
+- [x] `GET /bookings` carries the city; `openapi.json` still **27 / 35**, both exports run.
+- [x] Bookings page lists, groups `Active`/`Past`, and cancels; empty state points at chat — all seen in the browser.
+- [x] A hold counts down and **refetches** at zero rather than relabelling — observed crossing the deadline live.
+- [x] Booking rows on the trip detail, above the itinerary, absent for a trip with none.
+- [x] Nav entry gated on `capabilities.supply`: with `SUPPLY_PROVIDER=off` the sidebar reads **Chat, Trips, Profile** and nothing else.
+- [x] Vitest **9 files / 70 specs**; `pathLiteralBoundary` and `envBoundary` untouched because the new paths went into `src/config/`. The round-up rule was **proven to fail** by rounding down.
+- [x] `ChatPage` **101.80 kB gzip**, up from 97 kB before stage 5 — **+4.8 KB** for the whole selection feature, against a budget of 15. `BookingsPage` is 1.18 kB gzip.
+- [x] Browser pass done in-session with Chrome DevTools, 2026-08-26: all four statuses, the countdown crossing zero, cancel through `ConfirmationDialog` (2 → 3 cancelled, toast reading "Booking cancelled"), the trip rows, and the nav with supply both on and off. **Zero model turns** — phase total stays **8 of ≤ 12**.
 
 ### Stage 6 — Hardening, documents, ADR-0006
 

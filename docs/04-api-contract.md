@@ -1395,11 +1395,20 @@ holds.
       "updatedAt": "2026-08-25T18:24:50.918Z",
       "optionName": "Backpackers Hostel",
       "optionKind": "hostel",
-      "optionNeighbourhood": "Baixa"
+      "optionNeighbourhood": "Baixa",
+      "optionDestination": "Lisbon"
     }
   ]
 }
 ```
+
+**`optionDestination` is on the summary and deliberately not on `option` in
+§8.3.** It is not a card field: a card is rendered inside a conversation that has
+just named the destination, so repeating it there would be noise, and everything
+on that projection is paid for twice over (the run snapshot and the transcript).
+A booking *list* has no such context — a row reading "Backpackers Hostel, Baixa"
+never says Lisbon — so the summary reads it back out of the stored `StayOption`,
+which kept it.
 
 A **summary**, not the whole booking: the three `option*` fields are derived from
 the stored snapshot in SQL, exactly as a trip summary's destination and dates

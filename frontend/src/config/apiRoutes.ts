@@ -116,4 +116,18 @@ export const apiRoutes = {
     all: (): RouteKey => ["/trips"],
     detail: (id: string): RouteKey => ["/trips", id],
   },
+
+  bookings: {
+    all: (): RouteKey => ["/bookings"],
+    /**
+     * One booking in full.
+     *
+     * Registered but unused: the list row carries everything a reader needs, and
+     * the rest of the stored snapshot — coordinates, highlights — is not a
+     * screen's worth. It is here because the endpoint exists and the registry is
+     * the catalogue of what the API offers, not of what this client happens to
+     * call today.
+     */
+    detail: (id: string): RouteKey => ["/bookings", id],
+  },
 } as const

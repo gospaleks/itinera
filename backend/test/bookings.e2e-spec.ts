@@ -35,6 +35,7 @@ interface BookingListBody {
     status: string;
     optionName: string | null;
     optionKind: string | null;
+    optionDestination: string | null;
     tripId: string | null;
     total: number;
     expiresAt: string | null;
@@ -152,6 +153,11 @@ describe('Bookings (e2e)', () => {
       expect(row?.optionName).toBe(option.name);
       expect(row?.optionKind).toBe(option.kind);
       expect(row?.total).toBe(option.total);
+      // **The city, and it is only on the summary.** `StayOptionCard` has no
+      // destination — a card is rendered in a conversation that has just named
+      // one — so a booking list is the one place that has to read it back out of
+      // the stored `StayOption`. Without it a row says "Alfama" and never Lisbon.
+      expect(row?.optionDestination).toBe(option.destinationName);
     });
 
     /**

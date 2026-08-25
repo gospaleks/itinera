@@ -1787,3 +1787,61 @@ A `cn()` ternary there would duplicate working CSS and break two styling rules.
 real tool, the real `toAISdkStream`, so it costs no quota and reproduces. That
 spec also *asserts* the shapes it records, so a backend change reddens there
 rather than silently rotting a fixture here. §4.8.46 is why this rule exists.
+
+### 14.12 A booking is an interval, and only the hold is loud
+
+The bookings surface is the one screen in this project with no precedent to
+follow, so the decisions behind it are recorded rather than left in the markup.
+
+**The card's structure is the stay itself.** A booking is *an interval in a
+place*, and the first version only stated that — "Nov 5, 2026 · 2 nights ·
+2 guests" as a run of text with the price floating under it. It read as a form
+field, and the reader had to reconstruct the interval from a date and a count. So
+the middle of the card is the span: two dated anchors with the nights on the rule
+between them, which is the vernacular of every ticket and confirmation and is
+*true* rather than decorative. Same move as `TripCard`'s day strip — encode the
+shape of the thing, do not describe it.
+
+**Check-out is derived at the edge, never stored.** The API carries `checkIn` and
+`nights`, which is the honest storage shape: two facts, with no third that can
+drift out of step. `staySpan` converts once, where it is displayed, and does the
+arithmetic **in UTC** — `checkIn` is a calendar day in the destination, and
+reading it back in local time shows the 4th to a reader west of Greenwich.
+
+**Exactly one thing on the page is accented: a hold counting down.** It is the
+only state that changes while you look at it and the only one worth acting on
+soon. Everything else — including `confirmed` — is a quiet badge. That was
+settled by looking: `confirmed` was a solid `default` badge at first and pulled
+harder than the ticking clock beside it, inverting the point.
+
+**A countdown reaching zero refetches; it never relabels.** Expiry is not a
+client-side fact — the server settles a lapsed hold *as it answers a read* and
+writes the transition back — so a component that flipped its own label would
+assert something nobody checked, and a browser clock a few seconds fast would
+show a live, still-confirmable hold as gone. The client's whole job is to
+*notice*; `useLapsedHoldRefresh` invalidates once for the page, and the status
+shown afterwards is the server's. Past the deadline the row falls back to a plain
+**Held** badge — what the server last said, and therefore the only thing certainly
+true — which is also what stops it going blank if a server clock runs behind.
+
+**One clock for the page.** `useNow` ticks a shared `Date` and every row derives
+`expiresAt − now` during render. Not `useRetryCountdown`, which is imperative and
+decrements a *duration*: that drifts, and comes back wrong from a backgrounded
+tab. Not one timer per row either — N intervals and N re-render schedules for one
+fact.
+
+**The caveat is a full-width band above the page header.** Not an `Alert` — §14.9's
+rule, whose reasoning is exactly why this shape works: something identical in
+every state must not wear the costume of something that has just happened, or it
+trains the reader past the one alert that matters. Above the title rather than in
+the list, because it is true of the whole screen and belongs to its chrome.
+
+**Grouping encodes something true.** `Active` and `Past` are a trip ahead and
+history; the headings appear only when both groups have content, so one booking
+does not get a section title it does not need.
+
+**The nav entry is gated, the route is not.** `useAgentCapabilities().supply`
+filters the sidebar item — with `SUPPLY_PROVIDER=off` the agent has no booking
+tool and says so, and an entry would be a door to a room that is not there. The
+*route* stays registered whatever the capability says, because a 404 would turn a
+bookmark into a dead link while the page degrades correctly on its own.

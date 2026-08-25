@@ -2812,6 +2812,10 @@
                 "optionNeighbourhood": {
                   "type": "string",
                   "nullable": true
+                },
+                "optionDestination": {
+                  "type": "string",
+                  "nullable": true
                 }
               },
               "required": [
@@ -2829,7 +2833,8 @@
                 "updatedAt",
                 "optionName",
                 "optionKind",
-                "optionNeighbourhood"
+                "optionNeighbourhood",
+                "optionDestination"
               ]
             }
           }
