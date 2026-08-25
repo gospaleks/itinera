@@ -3496,6 +3496,20 @@ Facts stage 5b settled:
     selection feature against a 15 KB budget; `BookingsPage` is 1.18 kB gzip.
     Stage 5b spent **zero model turns**, so the phase total stays **8 of ≤ 12**,
     and added **no npm dependency**.
+74. **`Empty` centres itself only if the page lets it, and `TripsPage` had been
+    shipped since plan 04 stage 5 without doing so.** The registry gives it
+    `flex-1 … justify-center`, which is inert unless every element between it and
+    the shell's bounded height is a flex column that grows — and the page-level
+    scroll container both pages used (`min-h-0 flex-1 … overflow-y-auto`) is a
+    *block* box. So the state took its content height and sat at the top of a
+    blank page, which reads as a list that failed to load. Reported by the owner
+    on the bookings page; measured on both (empty 286 px at the top of a 704 px
+    scroller → filling it) and fixed on both, at no cost to the populated case,
+    which stayed at its own 129 px. **Another §4.8.49a: `tsc`, ESLint, 70 specs
+    and the build were all green throughout, because the markup, the classes and
+    the composition were each individually correct.** Rule in §13.2, and it is
+    page-level only — an `Empty` inside a tab panel or a card is centred in that
+    region, which is why `ProfilePage` is deliberately untouched.
 
 ---
 

@@ -83,8 +83,16 @@ export default function BookingsPage() {
 
       <PageHeader title="Bookings" />
 
-      <div className="min-h-0 flex-1 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto p-4 hover:scrollbar-thumb-muted-foreground/50 sm:p-6">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      {/* `flex flex-col` on the scroll container, and `flex-1` on the column
+          inside it, exist for one state: the empty one. `Empty` centres itself
+          with `flex-1 justify-center`, which is inert unless every ancestor
+          between it and the shell's bounded height is a flex column that grows
+          — so without these two classes it clings to the top of an otherwise
+          blank page, which reads as a list that failed to load rather than as
+          one that has nothing in it. With content it changes nothing: a column
+          stacks from the start. Same chain as §14.1's. */}
+      <div className="flex min-h-0 flex-1 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent flex-col overflow-y-auto p-4 hover:scrollbar-thumb-muted-foreground/50 sm:p-6">
+        <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6">
           <BlockUI
             query={bookings}
             skeleton={<BookingListSkeleton />}

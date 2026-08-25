@@ -38,7 +38,13 @@ export default function TripsPage() {
     <>
       <PageHeader title="Trips" />
 
-      <div className="min-h-0 flex-1 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto p-4 hover:scrollbar-thumb-muted-foreground/50 sm:p-6">
+      {/* `flex flex-col` is here for the empty and error states only: `Empty`
+          centres itself with `flex-1 justify-center`, which is inert unless its
+          parent is a flex column that has grown to the shell's bounded height.
+          Without it the state clings to the top of an otherwise blank page,
+          which reads as a list that failed to load. The grid below is unaffected
+          — a column stacks from the start. */}
+      <div className="flex min-h-0 flex-1 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent flex-col overflow-y-auto p-4 hover:scrollbar-thumb-muted-foreground/50 sm:p-6">
         <BlockUI
           query={trips}
           skeleton={<TripListSkeleton />}

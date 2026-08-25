@@ -1061,6 +1061,39 @@ works". Per the `frontend-design` guidance, an empty screen is an invitation to
 act — so it carries the next action, and its copy explains rather than
 apologises.
 
+**`Empty` centres itself only if the page lets it, and it fails silently when
+the page does not.** The registry gives it `flex-1 … justify-center`, which is
+inert unless **every** element between it and the shell's bounded height is a
+flex column that grows. A page-level scroll container written as
+`min-h-0 flex-1 … overflow-y-auto` is not one — it is a *block* box, so
+`flex-1` on its child does nothing, the state takes its content height, and it
+sits at the top of an otherwise blank page. That reads as a list that failed to
+load rather than as one with nothing in it, and it is invisible to every gate:
+the markup is correct, the classes are correct, and the composition above is
+exactly what §13.2 asks for.
+
+So a page whose whole body can become an `Empty` carries `flex flex-col` on its
+scroll container, and `flex-1` on any column between that and the state:
+
+```tsx
+<div className="flex min-h-0 flex-1 flex-col … overflow-y-auto p-4">
+  <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6">
+    <BlockUI …>{…}</BlockUI>
+  </div>
+</div>
+```
+
+It costs the populated case nothing — a flex column stacks from the start, and
+`min-height: auto` stops the item shrinking below its content, so a full list
+renders and scrolls identically. Measured on both states before and after
+(2026-08-26): empty went from 286 px at the top of a 704 px scroller to filling
+it; a populated grid stayed at the top at its own 129 px.
+
+This is the same chain §14.1 documents for the chat, found the same way — by a
+person looking at the screen. It applies to a **page-level** state only: an
+`Empty` inside a tab panel or a card is centred in that region and must not be
+stretched to the window, which is why `ProfilePage` is deliberately left alone.
+
 ### 13.3 A conditional with no else branch uses `&&`
 
 And **its left operand must already be a boolean**:
