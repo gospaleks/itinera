@@ -25,6 +25,8 @@ import type { ApprovalAnswer } from "@/features/chat/components/MessagePart"
 import { MessagePart } from "@/features/chat/components/MessagePart"
 import { activityPhase } from "@/features/chat/lib/activityPhase"
 import { messageText } from "@/features/chat/lib/messageText"
+import { suspendedCalls } from "@/features/chat/lib/suspendedParts"
+import type { PendingSelectionAnswer } from "@/features/chat/transport/chatTransport"
 
 interface MessageListProps {
   messages: ItineraUIMessage[]
@@ -44,6 +46,8 @@ interface MessageListProps {
    * from a single call site is the guess §13.4 warns against.
    */
   onAnswer: (answer: ApprovalAnswer) => void
+  /** Answers a tool that paused to offer the traveller options. */
+  onChoose: (answer: PendingSelectionAnswer) => void
   answeringToolCallId?: string
   answerDisabled: boolean
 }
@@ -114,6 +118,7 @@ export function MessageList({
   loadingOlder,
   onLoadOlder,
   onAnswer,
+  onChoose,
   answeringToolCallId,
   answerDisabled,
 }: MessageListProps) {
@@ -209,6 +214,13 @@ export function MessageList({
               const copyable = messageText(message)
               const showCopy = copyable.length > 0 && !(streaming && isLast)
 
+              // Hoisted out of the `parts.map` below deliberately: both this and
+              // the map walk the same array, so calling it per part would be
+              // quadratic in the one message that is long. It answers with a
+              // shared frozen empty set for every message that has no suspended
+              // call, which is almost all of them.
+              const suspended = suspendedCalls(message)
+
               return (
                 <MessageScrollerItem
                   key={message.id}
@@ -237,7 +249,9 @@ export function MessageList({
                               key={`${message.id}-${index}`}
                               part={part}
                               streaming={streaming && isLast}
+                              suspended={suspended}
                               onAnswer={onAnswer}
+                              onChoose={onChoose}
                               answeringToolCallId={answeringToolCallId}
                               answerDisabled={answerDisabled}
                             />

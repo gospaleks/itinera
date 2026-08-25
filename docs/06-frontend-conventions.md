@@ -1722,3 +1722,68 @@ The footer is withheld while the last message is still streaming, and withheld
 entirely for a message with no text (a turn that only asked for an approval). An
 action whose result depends on when you reached it is worse than one that arrives
 a moment later.
+
+### 14.11 A selection is driven by the data part; an approval by the tool part
+
+The two human-control surfaces in this chat are mirror images, and the difference
+is not a matter of taste — it is what each primitive actually does to the message.
+
+| | `ApprovalCard` | `SelectionCard` |
+|---|---|---|
+| The question | *may I commit this?* | *which of these?* |
+| Source | the **tool part** (`part.approval !== undefined`) | the **data part** (`data-tool-call-suspended`) |
+| Survives a reload? | yes — the tool part is persisted | no — no `data-*` part survives a history read |
+| Restored by | `withPendingApproval` correcting the tool part | `withPendingSelection` **recreating** the data part |
+| Answered on | `POST /agent/chat/approval` | `POST /agent/chat/resume` |
+
+An approval **mutates** the tool part to `approval-requested`, so one predicate
+covers every state it passes through. A suspend mutates nothing: `ai@6`'s tool
+part `state` union has no `suspended` member for anything to write, so the tool
+call sits at `input-available` and the payload lives only on the data part.
+
+**Both paths must produce the same part.** `withPendingSelection` synthesises a
+`data-tool-call-suspended` part from `GET …/pending-selection`, so `MessagePart`
+has one branch and the card one input, live and restored alike. Its `runId` is
+the empty string, which is honest rather than a placeholder — the endpoint
+returns none because nothing reads it back, verified live by answering a
+rehydrated card successfully.
+
+**A suspended tool call must be suppressed, and this is the part that bites.**
+Nothing marks the tool part, so left alone it renders a `ToolCard` that is still
+running *underneath the cards waiting for an answer*, and `activityPhase` reads
+`input-available` as `"gathering"` and shimmers **"Gathering data…"** for as long
+as the traveller takes to decide. That is the permanent-shimmer failure §14 was
+already fixed for once (§4.8.104), reintroduced by a different route.
+`features/chat/lib/suspendedParts.ts` is the one answer: `suspendedCalls(message)`
+returns a `Map` of the calls a message has paused on, and **three** consumers ask
+it — `MessagePart` suppresses the tool part, `activityPhase` skips it as it
+already skips a gated call, and the card reads whether its choice went through.
+Compute it **once per message**, never per part: both callers loop over the same
+array.
+
+**Answered state is read off the tool output, never held locally.** Resuming runs
+the tool, so the continuation carries `tool-output-available` and its `selected`
+option is the one the *server* confirmed — which need not be the one clicked, since
+an option can go while the traveller decides. A local flag would show a confident
+lie in exactly that case.
+
+**Selecting and committing are separate.** A radio group buys keyboard
+navigation; a resume spends a model turn, so an arrow key must not send one. The
+traveller moves freely and commits with **Choose this**, and the answered card
+says **Chosen** — the same word, because an action keeps its name through the
+flow.
+
+**The choice-card is `FieldLabel > Field`, not a hand-built surface.** Reading the
+installed `ui/field.tsx` rather than the skill's summary is what found it:
+`has-[>[data-slot=field]]:border` makes a `FieldLabel` wrapping a `Field` into a
+bordered card, and `has-data-checked:bg-primary/5` highlights the chosen one.
+"The chosen card stays marked" therefore needs **no conditional class of ours**.
+A `cn()` ternary there would duplicate working CSS and break two styling rules.
+
+**Fixtures come from the wire, never from a reading of the docs.**
+`?stream=selection`, `-resume` and `-reload` replay
+`transport/__fixtures__/selection-wire.json`, recorded by
+`backend/test/selection-wire.e2e-spec.ts` with `RECORD_WIRE=1` — a mock model, the
+real tool, the real `toAISdkStream`, so it costs no quota and reproduces. That
+spec also *asserts* the shapes it records, so a backend change reddens there
+rather than silently rotting a fixture here. §4.8.46 is why this rule exists.

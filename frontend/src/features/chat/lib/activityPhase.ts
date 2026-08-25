@@ -5,6 +5,7 @@
 import { isReasoningUIPart, isTextUIPart, isToolUIPart } from "ai"
 
 import type { ItineraUIMessage } from "@/features/chat/api/schemas"
+import { suspendedCalls } from "@/features/chat/lib/suspendedParts"
 
 /**
  * What the agent is doing during a silence, as far as the transcript can tell.
@@ -56,6 +57,11 @@ export function activityPhase(
   // exactly when the wait is longest (the scope classifier runs first).
   if (last === undefined || last.role !== "assistant") return "thinking"
 
+  // Which calls are paused for the traveller. Computed once rather than scanned
+  // per tool part — see `suspendedParts.ts` for why a suspended call has to be
+  // recognised here at all, and why it cannot be read off the tool part itself.
+  const suspended = suspendedCalls(last)
+
   let awaitingTool = false
   let toolReturned = false
 
@@ -81,6 +87,13 @@ export function activityPhase(
     // would put a second, vaguer status line under a card that is already
     // speaking for itself.
     if (part.approval !== undefined) continue
+
+    // A *suspended* call is skipped for the identical reason, and it has to be
+    // recognised from a sibling part because nothing marks the tool part itself.
+    // Without this it stays `input-available` for as long as the traveller takes
+    // to choose, and the shimmer says "Gathering data…" the whole time — under a
+    // card that is plainly waiting for them.
+    if (suspended.has(part.toolCallId)) continue
 
     if (part.state === "input-streaming" || part.state === "input-available") {
       awaitingTool = true

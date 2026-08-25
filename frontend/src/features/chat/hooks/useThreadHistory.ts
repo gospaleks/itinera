@@ -8,6 +8,10 @@ import {
   usePendingApproval,
   withPendingApproval,
 } from "@/features/chat/hooks/usePendingApproval"
+import {
+  usePendingSelection,
+  withPendingSelection,
+} from "@/features/chat/hooks/usePendingSelection"
 
 /**
  * A conversation's transcript, paginated **backwards**.
@@ -88,14 +92,28 @@ export function useThreadHistory(threadId: string | undefined) {
   })
 
   const approval = usePendingApproval(threadId)
+  const selection = usePendingSelection(threadId)
 
   return {
     /**
      * Already scoped to "there is a thread to load": a disabled query reports
      * `isPending` forever, since it has never fetched and never will.
      */
-    isPending: Boolean(threadId) && (history.isPending || approval.isPending),
-    messages: withPendingApproval(history.data?.messages ?? [], approval.data),
+    isPending:
+      Boolean(threadId) &&
+      (history.isPending || approval.isPending || selection.isPending),
+    /**
+     * Both patches applied, and they cannot collide: a run pauses on an approval
+     * **or** on a selection, never both, and the two endpoints report each
+     * other's case as `null`. Composed rather than merged into one pass because
+     * each is the inverse of a different problem — an approval's tool part
+     * survives a reload and needs *correcting*, a selection's data part does not
+     * survive and needs *recreating*.
+     */
+    messages: withPendingSelection(
+      withPendingApproval(history.data?.messages ?? [], approval.data),
+      selection.data
+    ),
     hasMore: history.data?.hasMore ?? false,
   }
 }

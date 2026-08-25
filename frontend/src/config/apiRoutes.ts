@@ -77,6 +77,16 @@ export const apiRoutes = {
     status: (): RouteKey => ["/agent/status"],
     chat: (): RouteKey => ["/agent/chat"],
     chatApproval: (): RouteKey => ["/agent/chat/approval"],
+    /**
+     * Answers a tool that paused for the traveller to choose.
+     *
+     * Its own route rather than a mode of the approval one, because the two
+     * express different decisions: an approval answers *may I commit this?* with
+     * a boolean, a selection answers *which of these?* with an option id. The
+     * server keeps them apart on the run itself, so folding them together here
+     * would mean re-deriving that distinction from the request body.
+     */
+    chatResume: (): RouteKey => ["/agent/chat/resume"],
     threads: (): RouteKey => ["/agent/threads"],
     thread: (id: string): RouteKey => ["/agent/threads", id],
     threadMessages: (id: string, params?: PageParams): RouteKey =>
@@ -87,6 +97,18 @@ export const apiRoutes = {
       "/agent/threads",
       id,
       "pending-approval",
+    ],
+    /**
+     * The options a reloaded page has no other way to recover.
+     *
+     * The suspend part reaches the client once and no `data-*` part survives a
+     * history read, while the tool call itself stays at `input-available` — so
+     * without this a refreshed conversation shows a call that never finishes.
+     */
+    pendingSelection: (id: string): RouteKey => [
+      "/agent/threads",
+      id,
+      "pending-selection",
     ],
   },
 

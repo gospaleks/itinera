@@ -123,6 +123,22 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 5 of 6 — *Travel supply, option selection and simulated booking* —
   is **IN PROGRESS** on [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md).
+  **Stage 5a is complete**, and with it **both human-control primitives are on
+  screen** — the phase's thesis claim rendered rather than asserted. The
+  traveller sees option cards, picks one, and the conversation continues in the
+  same bubble; a reload mid-choice restores them from the snapshot. Stage 5 was
+  **split** — 5b is the bookings page (§4.10.56). Four things are worth knowing.
+  **A selection card is driven by the *data* part where an approval is driven by
+  the *tool* part** — mirror images, and `06` §14.11 is the law (§4.10.57).
+  **Suppressing the suspended tool call is what ends the hang**, through
+  `suspendedParts.ts`, computed once per message (§4.10.58). **The choice-card
+  already existed in the registry** — `FieldLabel > Field` gives the surface and
+  the checked highlight for free, found by reading the installed source rather
+  than the skill's summary (§4.10.59). And **fixtures are recorded from the wire
+  at zero quota** by a spec that also asserts them, which is the standing answer
+  to §4.8.46 (§4.10.60). Verified live in a browser with **4 turns** on
+  2026-08-25 (§4.10.62). Frontend suite is **8 files / 56 specs**; the backend is
+  untouched.
   **Stage 4 is complete**: `bookings` — the traveller's durable record of what
   was reserved, written **only** through the approval gate, with a snapshot of
   the option so the catalogue can be re-rolled or replaced and a booking still
@@ -305,8 +321,9 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   conventions document, not this plan, is now the authority** for how the
   frontend is written.
 - **Active plan:** [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md),
-  stages 0–4 complete, **stage 5 next** (the frontend: option cards, resume,
-  rehydration after a reload, and the bookings page). Read its §5 *with the reconciliation note
+  stages 0–4 and 5a complete, **stage 5b next** (the bookings page, cancelling,
+  rows on the trip detail, the nav entry gated on `capabilities.supply`, and the
+  bundle measurement 5a deferred). Read its §5 *with the reconciliation note
   at the top of it* — stage 0 corrected five of its `[verify at install]` lines
   and three of its file paths — and read **every stage's departure block** before
   its stage text; on this plan they correct the plan more often than not. Stage
@@ -320,8 +337,8 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   the bookings page. Its own cut-first item is rehydration after reload, and
   **stage 0 raised that item's price**: cutting it leaves a tool card stuck at
   `input-available` forever, which is a hang rather than an absence.
-- **Focus:** phase 5 stage 5. §4.9 is what the phase inherited; §4.10 is what
-  stages 0 through 4 settled.
+- **Focus:** phase 5 stage 5b. §4.9 is what the phase inherited; §4.10 is what
+  stages 0 through 5a settled.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -2837,7 +2854,8 @@ right.
 | 2 | `travel-supply` MCP server + stdio entry point + Inspector | **complete** |
 | 3 | Option selection end-to-end on the backend | **complete** |
 | 4 | `bookings` table, holds, approval-gated booking | **complete** |
-| 5 | Frontend: option cards, resume, rehydration, bookings | *next* |
+| 5a | Frontend: option cards, resume, rehydration | **complete** |
+| 5b | Frontend: bookings page, cancel, trip rows, nav gating | *next* |
 | 6 | Hardening, documents, ADR-0006 | |
 
 Facts stage 0 settled — the same "not re-derivable from one file" category as
@@ -3336,6 +3354,73 @@ Facts stage 4 settled:
     The pre-existing `tsc` error count (§4.6.8) is still **12**.
     `verify:supply-server` passes. Stage 4 added **no npm dependency** — the lazy
     expiry is why `@nestjs/schedule` is still absent.
+
+Facts stage 5a settled:
+
+56. **Stage 5 is split into 5a (selection) and 5b (bookings)**, with the owner's
+    agreement — it was the largest stage in the phase and risk 6 names that
+    shape. 5a stands alone: after it **both human-control primitives are on
+    screen**, which is the phase's thesis claim rendered rather than asserted.
+57. **A selection card is driven by the *data* part; an approval by the *tool*
+    part. They are mirror images and `06` §14.11 is the law.** An approval
+    mutates the tool part to `approval-requested`, so one predicate covers it and
+    it survives a reload. A suspend mutates nothing — `ai@6` has no `suspended`
+    tool state — so the payload lives only on `data-tool-call-suspended`, which a
+    history read drops. `withPendingSelection` therefore **synthesises that same
+    part** from `GET …/pending-selection`, so there is one render branch rather
+    than two sources as the plan had it. Its `runId` is `""`, and answering a
+    rehydrated card live is what proved nothing reads it back.
+58. **Suppressing the suspended tool part is what actually ends the hang**, and it
+    needed a helper nobody planned. Left alone the call renders as a running
+    `ToolCard` *underneath* the cards and keeps `activityPhase` at `"gathering"`
+    — the permanent-shimmer failure §4.8.104 was fixed for, by a different route.
+    `features/chat/lib/suspendedParts.ts` (`suspendedCalls(message)` → a `Map`)
+    serves three consumers, and must be computed **once per message**: both
+    callers loop over the same array. **Answered state is read off the tool's own
+    output**, because the server may confirm a different option from the one
+    clicked if that one has gone while the traveller decided.
+59. **The choice-card already existed in the registry, and reading the installed
+    source is what found it.** `radio-group` was not installed (it is now, at
+    **zero** dependency cost — pure source over `@base-ui/react`), and its item is
+    a 16 px circle rather than a card. The card is `FieldLabel > Field`:
+    `ui/field.tsx` carries `has-[>[data-slot=field]]:border` and
+    `has-data-checked:bg-primary/5`, so the surface **and** the "chosen card
+    stays marked" requirement are free. A `cn()` ternary would have duplicated
+    working CSS and broken two styling rules. The general rule the `shadcn` skill
+    already states and this confirms: **the registry source is the API; the
+    skill's rule list is a summary.**
+60. **Fixtures are recorded from the wire at zero quota, by a spec that also
+    asserts them.** `backend/test/selection-wire.e2e-spec.ts` drives the real tool
+    through the real `toAISdkStream` with a mock model and writes the frontend
+    fixture under `RECORD_WIRE=1`; its six assertions run always, so a backend
+    change reddens *there* rather than rotting a fixture silently. That is the
+    standing answer to §4.8.46, where a hand-written approval fixture had never
+    worked because nothing compared it to the wire.
+61. **`frontend-design`'s premise does not apply inside a finished design
+    system**, and `07-agent-skills.md` §4 now has a row for it — the table had
+    none. Its "distinctive palette, take an aesthetic risk" instruction would
+    produce a card that looks foreign in its own bubble. What survives is the
+    copy discipline (an action keeps its name through the flow: *Choose this* →
+    *Chosen*) and the quality floor.
+62. **Verified live on 2026-08-25 with four turns, in a browser rather than by a
+    harness.** Search → cards → choose → the continuation merging into the same
+    bubble; then a second conversation left **unanswered** and reloaded, which
+    restored all four options from `pending-selection` with **no "Gathering
+    data…" and no running tool card**, and the rehydrated card then resumed. A
+    reloaded *answered* selection degrades honestly instead: two finished tool
+    cards and the agent's prose naming what was chosen. Phase total **8 live turns
+    of ≤ 12**.
+63. **A brief "Thinking…" appears under the cards before the response body
+    closes.** A suspend's stream ends on the data part with **no `finish`**, so
+    `useChat` is still `streaming` for a moment after the cards paint and
+    `activityPhase` falls through to `"thinking"` — the same fallthrough a
+    pending approval has had since phase 4. It clears within a second. Recorded
+    rather than fixed: making it `null` would change settled approval behaviour
+    to suit a state nobody sees for long.
+64. **The frontend suite is 8 files / 56 specs**, green on 2026-08-25, up from
+    7/40. The suppression guard was **proven to fail** by deleting it. Stage 5a
+    added **no npm dependency** and no backend change; `openapi.json` is
+    unchanged at 27 paths / 35 operations.
 
 ---
 

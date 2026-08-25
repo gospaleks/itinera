@@ -29,6 +29,7 @@ function endpoint(key: Parameters<typeof toPath>[0]): string {
 
 export const CHAT_ENDPOINT = endpoint(apiRoutes.agent.chat())
 export const CHAT_APPROVAL_ENDPOINT = endpoint(apiRoutes.agent.chatApproval())
+export const CHAT_RESUME_ENDPOINT = endpoint(apiRoutes.agent.chatResume())
 
 /** The text a user actually typed, gathered out of the message's parts. */
 function lastUserText(messages: ItineraUIMessage[]): string {
@@ -97,6 +98,62 @@ export function readApprovalAnswer(
   return { approved, toolCallId }
 }
 
+/** A traveller's answer to a tool that paused to offer them options. */
+export interface PendingSelectionAnswer {
+  toolCallId: string
+  selectedOptionId: string
+}
+
+/**
+ * The selection's twin of {@link approvalRequestBody}, and it travels the same
+ * way and for the same reason — see that function's note on why a per-request
+ * body is the only non-stale channel.
+ *
+ * `resumeData` is nested rather than flattened because that is the shape the
+ * *tool* defines: the server looks its `resumeSchema` up by the tool name from
+ * the run's snapshot and validates this object against it. Flattening here would
+ * mean the client deciding the shape of something the server owns.
+ */
+export function selectionRequestBody(
+  answer: PendingSelectionAnswer
+): Record<string, unknown> {
+  return {
+    toolCallId: answer.toolCallId,
+    resumeData: { selectedOptionId: answer.selectedOptionId },
+  }
+}
+
+/**
+ * The inverse — what makes a request a *selection* continuation rather than an
+ * approval one.
+ *
+ * The two are told apart by which field is present, never by a flag: an approval
+ * body carries `approved`, a selection carries `resumeData`. That mirrors how
+ * the *server* tells them apart — mutually exclusive fields on the suspended run
+ * — so the client cannot invent a combination the backend has no route for.
+ */
+export function readSelectionAnswer(
+  body: object | undefined
+): PendingSelectionAnswer | null {
+  if (!body) return null
+
+  const { resumeData, toolCallId } = body as {
+    resumeData?: unknown
+    toolCallId?: unknown
+  }
+
+  if (typeof toolCallId !== "string" || typeof resumeData !== "object") {
+    return null
+  }
+
+  const selectedOptionId = (resumeData as { selectedOptionId?: unknown })
+    ?.selectedOptionId
+
+  if (typeof selectedOptionId !== "string") return null
+
+  return { toolCallId, selectedOptionId }
+}
+
 export interface ChatTransportOptions {
   /** See `authThreadFetch` — not called when the header is withheld. */
   onThreadId?: (threadId: string) => void
@@ -146,6 +203,28 @@ export function createChatTransport({
      */
     prepareSendMessagesRequest: ({ messages, headers, credentials, body }) => {
       const threadId = getThreadId()
+
+      // Checked before the approval answer, though the two are structurally
+      // exclusive and the order therefore cannot matter today. Stated as an
+      // order rather than left implicit because the *server* treats them as
+      // exclusive too — answering one on the other's route is refused — so a
+      // body that somehow carried both should resolve to exactly one endpoint
+      // here rather than to whichever test happened to run first.
+      const selection = readSelectionAnswer(body)
+
+      if (selection) {
+        return {
+          headers,
+          credentials,
+          api: CHAT_RESUME_ENDPOINT,
+          body: {
+            threadId,
+            toolCallId: selection.toolCallId,
+            resumeData: { selectedOptionId: selection.selectedOptionId },
+          },
+        }
+      }
+
       const answer = readApprovalAnswer(body)
 
       if (answer) {
@@ -173,7 +252,7 @@ export function createChatTransport({
         // no pending answer — a bug in this file's callers that would otherwise
         // surface as an opaque 400 from the server's own validation.
         throw new Error(
-          "chatTransport: a turn was sent with neither a message nor an approval answer"
+          "chatTransport: a turn was sent with no message, approval answer or selection"
         )
       }
 

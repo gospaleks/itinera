@@ -5,8 +5,11 @@ import { ApprovalCard } from "@/features/chat/components/ApprovalCard"
 import { Markdown } from "@/features/chat/components/Markdown"
 import { ReasoningBlock } from "@/features/chat/components/ReasoningBlock"
 import { RefusalNotice } from "@/features/chat/components/RefusalNotice"
+import { SelectionCard } from "@/features/chat/components/SelectionCard"
 import { ToolCard } from "@/features/chat/components/ToolCard"
 import { TruncationNotice } from "@/features/chat/components/TruncationNotice"
+import type { SuspendedCall } from "@/features/chat/lib/suspendedParts"
+import type { PendingSelectionAnswer } from "@/features/chat/transport/chatTransport"
 
 /**
  * Both identifiers, because they are not interchangeable: the request is keyed
@@ -22,8 +25,18 @@ interface MessagePartProps {
   part: ItineraUIPart
   /** True while this message is the one being streamed, for shimmer states. */
   streaming: boolean
+  /**
+   * The calls in this message that are paused for the traveller.
+   *
+   * Passed in rather than derived here, because it is a property of the *message*
+   * and this component sees one part — see `suspendedParts.ts` for why a
+   * suspended call cannot be recognised from its own tool part.
+   */
+  suspended?: ReadonlyMap<string, SuspendedCall>
   /** Answers a gated tool call. Absent where nothing can be answered. */
   onAnswer?: (answer: ApprovalAnswer) => void
+  /** Answers a tool that paused to offer options. */
+  onChoose?: (answer: PendingSelectionAnswer) => void
   /** The call whose answer is in flight, if any. */
   answeringToolCallId?: string
   /** Another turn is streaming, or a rate-limit cooldown is running. */
@@ -60,7 +73,9 @@ function asArgs(input: unknown): Record<string, unknown> {
 export function MessagePart({
   part,
   streaming,
+  suspended,
   onAnswer,
+  onChoose,
   answeringToolCallId,
   answerDisabled = false,
 }: MessagePartProps) {
@@ -84,6 +99,19 @@ export function MessagePart({
   // name, so the swap is a rename.
   if (isToolUIPart(part)) {
     const toolName = "toolName" in part ? part.toolName : part.type.slice(5)
+
+    // **A suspended call renders nothing here**, because its `SelectionCard`
+    // already represents it. Nothing marks the tool part itself — a suspend
+    // never touches it and `ai@6` has no `suspended` state to write — so it
+    // would otherwise show as a call still running, underneath the very cards
+    // that are waiting for an answer. The same fact keeps `activityPhase` from
+    // shimmering "Gathering data…" for as long as the traveller takes to decide.
+    //
+    // Only the *call* is hidden. Before the suspend part arrives there is
+    // nothing in the set, so the search still renders as running while it runs.
+    if (suspended?.has(part.toolCallId)) {
+      return null
+    }
 
     // An `approval` field is the whole discriminator, and it is present in
     // every state a gated call passes through: `approval-requested` while it
@@ -151,6 +179,34 @@ export function MessagePart({
     // makes the two paths one path.
     if (part.type === "data-tool-call-approval") {
       return null
+    }
+
+    // **The one data part this project renders from**, and the exact reverse of
+    // the approval above. An approval mutates the tool part, so that part is the
+    // card's source and this one is redundant. A suspend mutates nothing — there
+    // is no `suspended` tool state in `ai@6` for it to write — so this part is
+    // the *only* thing that knows what was offered. `withPendingSelection`
+    // synthesises the same part after a reload, which is what keeps the live and
+    // restored paths one path.
+    if (part.type === "data-tool-call-suspended") {
+      const { toolCallId } = part.data
+      const call = suspended?.get(toolCallId)
+
+      return (
+        <SelectionCard
+          payload={part.data.suspendPayload}
+          // Read off the tool part's own output rather than held here: the
+          // server decides what was chosen, and it may confirm a different
+          // option from the one clicked if that one has gone in the meantime.
+          answered={call?.answered ?? false}
+          chosenOptionId={call?.chosenOptionId}
+          onChoose={(selectedOptionId) =>
+            onChoose?.({ toolCallId, selectedOptionId })
+          }
+          busy={answeringToolCallId === toolCallId}
+          disabled={answerDisabled}
+        />
+      )
     }
 
     // `data-agent-step` is transient and never arrives here — it is handled in

@@ -5,7 +5,11 @@ import type {
   AgentStepData,
   ItineraUIMessage,
 } from "@/features/chat/api/schemas"
-import { readApprovalAnswer } from "@/features/chat/transport/chatTransport"
+import {
+  readApprovalAnswer,
+  readSelectionAnswer,
+} from "@/features/chat/transport/chatTransport"
+import selectionWire from "@/features/chat/transport/__fixtures__/selection-wire.json"
 
 /**
  * A scripted chat transport, for development only.
@@ -58,6 +62,9 @@ export const SCENARIOS = [
   "model-unavailable",
   "truncate",
   "cut-short",
+  "selection",
+  "selection-resume",
+  "selection-reload",
 ] as const
 
 export type Scenario = (typeof SCENARIOS)[number]
@@ -322,6 +329,25 @@ function continuationBeats(scenario: Scenario, approved: boolean): Beat[] {
   ]
 }
 
+/**
+ * The recorded chunks, replayed rather than retyped.
+ *
+ * **This is the point of the fixture file**, and the answer to §4.8.46: the
+ * approval scenario was written by hand from a reading of the docs, and it had
+ * never worked, because nothing compared it to the wire. These come from
+ * `backend/test/selection-wire.e2e-spec.ts`, which drives the real tool through
+ * the real `toAISdkStream` with a mock model — no quota, and a standing spec
+ * asserts the shapes it records, so a change on the backend reddens *there*
+ * rather than silently rotting a fixture here.
+ *
+ * A cast is unavoidable at the JSON boundary and it is narrow: the recording is
+ * this application's own chunks, and the spec that produced it is what keeps
+ * that true.
+ */
+function recorded(key: "suspend" | "continuation"): Beat[] {
+  return (selectionWire[key] as Chunk[]).map((chunk) => ({ chunk }))
+}
+
 function scenarioBeats(scenario: Scenario): Beat[] {
   switch (scenario) {
     case "plain":
@@ -583,6 +609,33 @@ function scenarioBeats(scenario: Scenario): Beat[] {
         { chunk: { type: "finish-step" } },
         { chunk: { type: "finish", finishReason: "other" } },
       ]
+
+    /**
+     * A stay search that pauses for the traveller.
+     *
+     * Every chunk is replayed from the recording, including the fourth option
+     * flagged `over_budget` with the catalogue's own sentence — which is the
+     * card the agent has to explain and therefore the one worth having in a
+     * fixture. The stream deliberately **ends on the data part**, with no
+     * `finish`: the turn has not finished, it is waiting for a person.
+     */
+    case "selection":
+    case "selection-reload":
+      return [{ pause: CLASSIFIER_GAP_MS }, ...recorded("suspend")]
+
+    /**
+     * The same turn already answered.
+     *
+     * Not reachable by clicking — choosing a card in `?stream=selection` runs
+     * the continuation below. This exists so the *answered* state can be opened
+     * directly, which is the one a reload lands in most often.
+     */
+    case "selection-resume":
+      return [
+        { pause: CLASSIFIER_GAP_MS },
+        ...recorded("suspend"),
+        ...recorded("continuation"),
+      ]
   }
 }
 
@@ -607,9 +660,20 @@ export function createScriptedTransport(
     // stops the fixtures from drifting into testing a shape nothing sends.
     sendMessages: async ({ abortSignal, body }) => {
       const answer = readApprovalAnswer(body)
-      const beats = answer
-        ? continuationBeats(scenario, answer.approved)
-        : scenarioBeats(scenario)
+      // Read through the real transport's own reader, for the same reason the
+      // approval one is: a fixture that recognised a continuation its own way
+      // would be testing a shape nothing sends.
+      const selection = readSelectionAnswer(body)
+
+      const beats = selection
+        ? // The recorded continuation, replayed. It carries
+          // `tool-output-available` for the same `toolCallId` the suspend part
+          // named, which is what moves the card to its answered state — the
+          // client writes nothing itself, exactly as against the real backend.
+          recorded("continuation")
+        : answer
+          ? continuationBeats(scenario, answer.approved)
+          : scenarioBeats(scenario)
 
       // Thrown rather than enqueued, so it travels the same path a pre-stream
       // failure travels in `authThreadFetch` and lands in `onError` as an

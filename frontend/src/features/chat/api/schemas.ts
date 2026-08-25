@@ -116,12 +116,47 @@ export interface TurnCutShortData {
   reason: string
 }
 
+/**
+ * A tool paused to let the traveller choose between options.
+ *
+ * **The asymmetry with an approval is the whole of what this type encodes.** An
+ * approval emits *two* parts and mutates the tool part to `approval-requested`;
+ * a suspend emits exactly **one** and never touches the tool part at all —
+ * `convertMastraChunkToAISDKv6` special-cases `tool-call-approval` and lets
+ * `tool-call-suspended` fall through to its single-part switch. `ai@6`'s tool
+ * part `state` union has no `suspended` member, so this is structural rather
+ * than an omission (plan 05 §4.10.2).
+ *
+ * That is why the card is driven from **this part** and not from the tool part,
+ * the exact reverse of `ApprovalCard`. It also means the tool call itself is
+ * left looking like one still running, which `suspendedParts.ts` is what
+ * corrects.
+ *
+ * `runId` is on the wire and **deliberately unread**, exactly as on
+ * {@link ToolCallApprovalData}: `POST /agent/chat/resume` sends `toolCallId` and
+ * the server finds the run from the JWT, which is what makes answering somebody
+ * else's selection unexpressible rather than merely rejected.
+ *
+ * `suspendPayload` is typed `unknown` and parsed, because the same document also
+ * arrives from `GET …/pending-selection` — an HTTP response, where nothing but a
+ * schema stands between the wire and the render.
+ */
+export interface ToolCallSuspendedData {
+  state?: string
+  runId: string
+  toolCallId: string
+  toolName: string
+  suspendPayload: unknown
+  resumeSchema?: unknown
+}
+
 export type ItineraUIMessage = UIMessage<
   unknown,
   {
     "agent-step": AgentStepData
     tripwire: TripwireData
     "tool-call-approval": ToolCallApprovalData
+    "tool-call-suspended": ToolCallSuspendedData
     "turn-cut-short": TurnCutShortData
   }
 >
@@ -215,6 +250,75 @@ export type PendingApproval = z.infer<typeof PendingApprovalSchema>
 
 export const PendingApprovalResponseSchema = z.object({
   pending: PendingApprovalSchema.nullable(),
+})
+
+/**
+ * One stay, exactly as a card renders it.
+ *
+ * The backend's `StayOptionCardSchema`, restated rather than shared — the two
+ * projects have no code in common and the wire is the contract (§4.9.1). Kept
+ * **permissive where it can be**: `availability` is a plain string rather than
+ * an enum, so a catalogue that grows a fifth reason does not blank the card. The
+ * card shows what it is given.
+ */
+export const StayOptionCardSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.string(),
+  neighbourhood: z.string(),
+  pricePerNight: z.number(),
+  total: z.number(),
+  currency: z.string(),
+  rating: z.number(),
+  highlights: z.array(z.string()),
+  lat: z.number(),
+  lon: z.number(),
+  availability: z.string(),
+  /** One sentence saying what is wrong with this option, or `null`. */
+  note: z.string().nullable(),
+})
+
+export type StayOptionCard = z.infer<typeof StayOptionCardSchema>
+
+/**
+ * What a suspended stay search is offering.
+ *
+ * `kind` discriminates because a later tool may suspend the same way, and a
+ * client switching on the payload should not have to infer which it got from
+ * which fields are present.
+ */
+export const StaySelectionPayloadSchema = z.object({
+  kind: z.literal("stay"),
+  options: z.array(StayOptionCardSchema),
+  query: z.object({
+    destination: z.string(),
+    checkIn: z.string(),
+    nights: z.number(),
+    guests: z.number(),
+  }),
+  prompt: z.string(),
+})
+
+export type StaySelectionPayload = z.infer<typeof StaySelectionPayloadSchema>
+
+/**
+ * `GET /agent/threads/{id}/pending-selection`.
+ *
+ * 200 either way, `pending: null` when nothing waits — the same shape as the
+ * approval route, so an unanswered conversation and an ordinary one are told
+ * apart by data rather than by an error path.
+ */
+export const PendingSelectionSchema = z.object({
+  toolCallId: z.string(),
+  toolName: z.string(),
+  suspendPayload: z.unknown(),
+  suspendedAt: z.iso.datetime(),
+})
+
+export type PendingSelection = z.infer<typeof PendingSelectionSchema>
+
+export const PendingSelectionResponseSchema = z.object({
+  pending: PendingSelectionSchema.nullable(),
 })
 
 /**

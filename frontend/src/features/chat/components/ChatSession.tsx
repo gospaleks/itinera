@@ -23,6 +23,8 @@ import type { PendingAnswer } from "@/features/chat/transport/chatTransport"
 import {
   approvalRequestBody,
   createChatTransport,
+  selectionRequestBody,
+  type PendingSelectionAnswer,
 } from "@/features/chat/transport/chatTransport"
 import {
   createScriptedTransport,
@@ -63,6 +65,17 @@ const TITLE_SETTLE_MS = 2000
 interface Answer extends PendingAnswer {
   approvalId: string
 }
+
+/**
+ * The traveller's choice, in flight.
+ *
+ * Kept separate from {@link Answer} rather than folded into one nullable state,
+ * because the two answer different questions and clear differently: an approval
+ * has an `approvalId` and needs a local write in `onFinish` when it is declined,
+ * while a selection has neither — the server produces the tool output, so there
+ * is nothing for this client to write onto the part afterwards.
+ */
+type Selection = PendingSelectionAnswer
 
 /**
  * One conversation.
@@ -137,6 +150,7 @@ export function ChatSession({
    * can never be redirected to the approval endpoint twice.
    */
   const [answering, setAnswering] = useState<Answer | null>(null)
+  const [choosing, setChoosing] = useState<Selection | null>(null)
   const [oldestPage, setOldestPage] = useState(0)
   const [hasOlder, setHasOlder] = useState(initialHasOlder)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -204,6 +218,14 @@ export function ChatSession({
       // written.
       const answered = answering
       setAnswering(null)
+
+      // Cleared on every outcome for the same reason, and with **nothing to
+      // write afterwards**. A selection has no declined branch: the server ran
+      // the tool and its result is already on the part, so the equivalent of the
+      // `addToolApprovalResponse` call below would be a second output for a call
+      // that has one. A failed resume leaves the run suspended and the card
+      // answerable, which is what clearing this makes true.
+      setChoosing(null)
 
       /**
        * Writing the answer onto the tool part — **after** the request, never
@@ -424,6 +446,26 @@ export function ChatSession({
     void sendMessage(undefined, { body: approvalRequestBody(next) })
   }
 
+  /**
+   * Answers a tool that paused to offer the traveller options.
+   *
+   * The same mechanism as `answer` above — `sendMessage()` with no new user
+   * turn, the answer carried in the per-request body — and for the same reasons,
+   * which are on `approvalRequestBody`.
+   *
+   * **`addToolOutput` is deliberately not called afterwards.** The server ran
+   * the tool when it resumed the run, so its output arrives on the continuation
+   * as `tool-output-available`; writing one here would be a second output for a
+   * call that already has one.
+   */
+  function choose(next: Selection) {
+    if (choosing || answering) return
+
+    setTruncated(false)
+    setChoosing(next)
+    void sendMessage(undefined, { body: selectionRequestBody(next) })
+  }
+
   function handleLoadOlder() {
     if (loadingOlder || !hasOlder) return
 
@@ -463,7 +505,8 @@ export function ChatSession({
           loadingOlder={loadingOlder}
           onLoadOlder={handleLoadOlder}
           onAnswer={answer}
-          answeringToolCallId={answering?.toolCallId}
+          onChoose={choose}
+          answeringToolCallId={answering?.toolCallId ?? choosing?.toolCallId}
           // A turn in flight or a cooldown both mean this cannot be sent now.
           // Without the cooldown here, the composer would be disabled while the
           // approval buttons invited the user straight into another 429.

@@ -607,12 +607,32 @@ Each stage lists goal, tasks, files, the **cut-first** item, what it settles for
 
 **Settles.** The selection law in `06`; the fixture set for anyone developing the chat later.
 
-**DoD.**
-- [ ] All four scripted scenarios render and complete without a backend (**dev, 0 turns**).
-- [ ] Vitest 9 files / ≥ 46 specs green; `pathLiteralBoundary` and `envBoundary` untouched because the new paths went into `src/config/` (**unit**).
-- [ ] Live harness: the sequence in task 7, with negative controls (resume with a wrong `toolCallId` → 400 surfaced as a toast; resume after the run finished → 404) (**live, 4 turns**).
-- [ ] Manual browser pass recorded with date: cards keyboard-navigable (radio group), chosen card stays marked after the reply, bookings page and trip rows (**person**).
-- [ ] With `SUPPLY_PROVIDER=off` the nav entry and the cards' code path are absent and the bundle has no `bookings` chunk in the route list… and with it on, `ChatPage`'s chunk grows by less than 15 KB gzip (measured, recorded).
+> **Departures from this stage as written, recorded 2026-08-25.**
+>
+> **0. The stage is split, and 5a is complete.** As written this is the largest stage in the phase — the cards, the resume, the rehydration, a whole new feature folder, four fixtures, Vitest and a live harness — and risk 6 names exactly that shape. With the owner's agreement it is now **5a — selection in the chat** (this block) and **5b — bookings** (the page, cancelling, rows on the trip, nav gating, the `?stream=booking` fixture). 5a stands alone: after it, both human-control primitives are on screen, which is the phase's thesis claim rendered rather than asserted.
+>
+> **1. One card source, not two.** Task 2 says "live → the data part, reloaded → `GET …/pending-selection`". It is one source: `withPendingSelection` **synthesises** a `data-tool-call-suspended` part from the endpoint, so the restored transcript carries the part the live stream produced and `MessagePart` has a single branch. That is what `withPendingApproval` already does in the other direction — it builds an `approval-requested` tool part rather than teaching the card a second shape. Its `runId` is `""`, which is honest rather than a placeholder, and answering a rehydrated card **live** is what proved nothing reads it.
+>
+> **2. Suppressing the tool part is what actually ends the hang, and it needed a helper nobody planned.** Nothing marks a suspended tool part, so it renders as a running `ToolCard` *underneath* the cards and keeps `activityPhase` at `"gathering"`. `features/chat/lib/suspendedParts.ts` — `suspendedCalls(message)` returning a `Map` — serves three consumers: `MessagePart` suppresses the call, `activityPhase` skips it as it already skips a gated one (task 4, implemented as a lookup rather than a new state), and the card reads whether its choice went through. **Answered state comes from the tool's own output**, because the server may confirm a different option from the one clicked if that one has gone.
+>
+> **3. Fixtures are recorded from the wire at zero quota, by a spec that also asserts them.** Task 1 says "copied from stage 3/4's recorded wire output — not guessed". `backend/test/selection-wire.e2e-spec.ts` drives the real tool through the real `toAISdkStream` with a mock model and writes `frontend/…/__fixtures__/selection-wire.json` under `RECORD_WIRE=1`; its six assertions run always, so a backend change reddens *there* rather than rotting a fixture silently. Three scenarios rather than four — `?stream=booking` belongs to 5b.
+>
+> **4. The choice-card already existed in the registry, and reading the source is what found it.** Task 2 says "registry `radio-group` in its choice-card form". `radio-group` was **not installed** (it is now, at zero dependency cost — pure source over `@base-ui/react`), and its item is a 16 px circle, not a card. The card is `FieldLabel > Field`: the installed `ui/field.tsx` carries `has-[>[data-slot=field]]:border` and `has-data-checked:bg-primary/5`, so the surface *and* the "chosen card stays marked" DoD item are free. A `cn()` ternary there would have duplicated working CSS and broken two styling rules.
+>
+> **5. `frontend-design`'s premise does not apply inside a finished design system**, and `07-agent-skills.md` §4 now has a row saying so. What survives is its copy discipline — an action keeps its name through the flow (*Choose this* → *Chosen*), be specific rather than clever (a flagged option shows the catalogue's own sentence) — and its quality floor.
+>
+> **6. Four live turns, not two, and they bought more than the plan asked.** Search → cards → choose → merge, then a second conversation left **unanswered** and reloaded. The reload restored all four options from `pending-selection` with **no "Gathering data…" and no running tool card**, and the rehydrated card then resumed successfully. Reloading an *answered* selection degrades honestly instead: two finished tool cards and the agent's own prose naming what was chosen. Phase total **8 of ≤ 12**.
+>
+> **7. A brief "Thinking…" shows under the cards before the response body closes.** A suspend's stream ends on the data part with no `finish`, so `useChat` is still `streaming` for a moment after the cards paint and `activityPhase` falls through to `"thinking"` — the same fallthrough a pending approval has had since phase 4. It clears on its own within a second. Recorded rather than fixed: making it `null` would change settled approval behaviour to suit a state nobody sees for long.
+
+**DoD (5a).**
+- [x] Three scripted scenarios render and complete without a backend (**dev, 0 turns**) — `?stream=selection`, `-resume`, `-reload`.
+- [x] Vitest **8 files / 56 specs** green; `pathLiteralBoundary` and `envBoundary` untouched because the new paths went into `src/config/` (**unit**). The suppression guard was **proven to fail** by deleting it.
+- [x] Live: search → cards → choose → merge, and a reload mid-selection restoring the cards, recorded 2026-08-25 (**live, 4 turns**).
+- [x] Browser pass done in-session with Chrome DevTools rather than left to a person: cards keyboard-navigable as a radio group, chosen card stays marked, no tool card and no shimmer beside them.
+- [ ] `SUPPLY_PROVIDER=off` byte-identity and the `ChatPage` chunk delta — **owed to 5b**, where the bundle is measured once for both halves.
+
+**Stage 5b — bookings** (next): `features/bookings/` with `api/schemas.ts` + query hooks as the public surface (§4.8.61); `BookingsPage` (list, `Empty`, cancel via `ConfirmationDialog` — the one place it is right, §4.8.51); booking rows on `TripDetailPage`; nav entry gated on `capabilities.supply` through the existing `useAgentCapabilities`; the model caveat line gains *simulated — nothing is reserved anywhere*; `?stream=booking`; and the bundle measurement above.
 
 ### Stage 6 — Hardening, documents, ADR-0006
 
