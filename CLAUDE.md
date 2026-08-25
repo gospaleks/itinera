@@ -3493,7 +3493,7 @@ Facts stage 5b settled:
 73. **The frontend suite is 9 files / 70 specs**, green on 2026-08-26. The
     round-up rule was **proven to fail** by rounding down. **`ChatPage` is
     101.80 kB gzip**, up from 97 kB before phase 5 — **+4.8 KB** for the whole
-    selection feature against a 15 KB budget; `BookingsPage` is 1.18 kB gzip.
+    selection feature against a 15 KB budget; `BookingsPage` is 1.35 kB gzip.
     Stage 5b spent **zero model turns**, so the phase total stays **8 of ≤ 12**,
     and added **no npm dependency**.
 74. **`Empty` centres itself only if the page lets it, and `TripsPage` had been
@@ -3510,6 +3510,22 @@ Facts stage 5b settled:
     the composition were each individually correct.** Rule in §13.2, and it is
     page-level only — an `Empty` inside a tab panel or a card is centred in that
     region, which is why `ProfilePage` is deliberately untouched.
+75. **A skeleton is a copy of the card, and the copy is measured rather than
+    eyeballed.** `BookingCardSkeleton` was left behind when `BookingCard` was
+    rebuilt around its span and still mirrored the old `CardHeader`/`CardContent`
+    shape — **173 px against the card's 187**, a 56 px jump across a four-row
+    list, which is exactly the reflow §13.1 exists to prevent. Two rules came out
+    of fixing it, both now in `06` §13.1. **Everything that does not depend on
+    the data is drawn for real** — the ring, the two rules around the span panel,
+    its tinted ground, the dot–rule–dot connector — because those are identical
+    for every row, so a grey block in their place is *less* accurate and loses
+    the silhouette. And **each placeholder is sized to the line box it stands
+    in**, not to eye: `text-lg` → `h-7`, `text-sm` → `h-5`, an 11 px eyebrow →
+    `h-3`. Result 187 px with bands 74 / 61 / 52, identical to the card, verified
+    by holding the XHR back and sampling both states (2026-08-26). The corollary
+    is a maintenance rule nothing enforces: **a card and its skeleton change in
+    the same commit** — a stale one type-checks, lints and passes every spec,
+    because it is a valid component describing a layout that no longer exists.
 
 ---
 

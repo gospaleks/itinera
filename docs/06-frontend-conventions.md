@@ -1034,6 +1034,28 @@ renders a skeleton row, `AuthProvider` renders a centred spinner.
 A submitting button composes `Spinner` + `disabled`; there is no `isLoading`
 prop on `Button` in this generation.
 
+**A skeleton is a copy of the card, not a suggestion of one — and everything
+that does not depend on the data is drawn for real.** A card's structure — its
+ring, its rules, a tinted band, a connector — is identical for every row, so a
+grey block standing in for it is *less* accurate than the thing itself, and it
+loses the silhouette that lets a reader recognise what is arriving. Only the
+parts that differ per row are `Skeleton`, and **each is sized to the line box it
+stands in** rather than to eye: a `text-lg` total is `h-7`, a `text-sm` line is
+`h-5`, an 11 px eyebrow is `h-3`.
+
+That is measurable, so measure it. `BookingCardSkeleton` was left behind when
+`BookingCard` was rebuilt around its span (§14.12) and still mirrored the old
+`CardHeader`/`CardContent` shape; sized by eye it came out at **173 px against
+the card's 187** — a 14 px jump per row, 56 across a four-row list, which is
+precisely the reflow §13.1 exists to prevent. Sized to the line boxes it is
+**187 px with bands of 74 / 61 / 52, identical to the card's**, verified in the
+browser on 2026-08-26 by holding the response back and sampling both states.
+
+The corollary is a maintenance rule: **a card and its skeleton change in the
+same commit.** Nothing enforces it — a stale skeleton type-checks, lints and
+passes every spec, because it is a valid component that is merely describing a
+layout that no longer exists.
+
 ### 13.2 Empty states are always `Empty`, always with icon media
 
 Never a centred paragraph, never a bare "Nothing here". The full composition:
