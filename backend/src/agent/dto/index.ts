@@ -14,6 +14,16 @@ export {
   type PendingApprovalResponse,
 } from './approval.dto';
 export {
+  ChatResumeRequestDto,
+  ChatResumeRequestSchema,
+  PendingSelectionResponseDto,
+  PendingSelectionResponseSchema,
+  PendingSelectionSchema,
+  type ChatResumeRequest,
+  type PendingSelection,
+  type PendingSelectionResponse,
+} from './selection.dto';
+export {
   AgentStatusResponseDto,
   AgentStatusResponseSchema,
   toAgentStatusResponse,

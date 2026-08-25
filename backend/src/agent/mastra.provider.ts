@@ -6,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { loadConfiguration, type AppConfiguration } from '../config';
 import {
   MCP_TOOL_LOADER,
+  createSimulatedSupplySource,
   createUserProfileSource,
   createUserTripSource,
   type McpToolLoader,
@@ -207,8 +208,15 @@ export const mastraProvider: Provider = {
     users: UsersService,
     trips: TripsService,
     loadMcpTools: McpToolLoader,
-  ): Mastra =>
-    createMastra(loadConfiguration(), {
+  ): Mastra => {
+    // Read once and named, rather than called inline as it was until stage 3:
+    // the supply binding below needs two fields off it, and calling
+    // `loadConfiguration()` twice in one expression reads as though the two
+    // could differ. (They cannot — it memoises — which is exactly why the
+    // duplication would be misleading rather than wrong.)
+    const config = loadConfiguration();
+
+    return createMastra(config, {
       // The non-throwing read: a chat turn for an account deleted inside its
       // token's window plans without a profile rather than failing.
       loadPreferences: (userId) => users.findPreferences(userId),
@@ -223,28 +231,36 @@ export const mastraProvider: Provider = {
       // belong to the caller. The agent never reaches the repository, so there
       // is no path by which a tool could read a row without that check.
       tripSource: createUserTripSource(trips),
-      // **Still nothing bound, on either setting — and that is now a decision
-      // rather than a gap.** Stage 1 built the source
-      // (`createSimulatedSupplySource({ seed })`, reachable through the
-      // `mcp/travel-supply` barrel) and deliberately did *not* wire it here.
-      // **Plan 05 stage 3 does**, with
-      // `config.supply.provider === 'simulated'
-      //    ? createSimulatedSupplySource({ seed: config.supply.seed })
-      //    : undefined`.
+      // **Bound at last, in plan 05 stage 3**, which is the commit the previous
+      // comment here was waiting for. Stages 1 and 2 left this `undefined` on
+      // both settings deliberately: `travel.agent.ts` builds the tools with
+      // `selection: 'suspend'` the moment a source exists, so a source without
+      // `POST /agent/chat/resume` is an agent that pauses a real chat turn with
+      // nothing able to answer it. That route now exists.
       //
-      // The reason is that `travel.agent.ts` binds the tools with
-      // `selection: 'suspend'` the moment a source exists, so binding one now
-      // ships an agent whose `search_stays` pauses a real chat turn with nothing
-      // able to answer it: `POST /agent/chat/resume` is stage 3, and the option
-      // cards are stage 5. `SUPPLY_PROVIDER` defaults to `simulated`, so that
-      // would be the state on every developer's machine — a suspended run and a
-      // stalled reply, which is worse than the feature being absent. Stage 2
-      // reaches the source directly over stdio, where returning is the only
-      // option anyway (decision 4.4), so nothing before stage 3 needs this line.
+      // **`off` is absence and not a null object.** `undefined` means the tools
+      // are never built, so they never enter the agent's set, never ship their
+      // JSON Schema to the provider on every turn, and never make
+      // `renderToolGuidance` claim a capability the deployment lacks — the
+      // failure mode §4.6.13 exists to prevent. `travel.agent.spec.ts` → *the
+      // supply switch* asserts the tool set and prompt are byte-identical to
+      // phase 4's when it is off.
       //
-      // Written as an explicit `undefined` rather than omitted, because an
-      // omitted optional field is indistinguishable from one nobody has got to
-      // and this one is waiting on a named commit.
-      supplySource: undefined,
-    }),
+      // Built once here rather than per turn: the catalogue is seeded and
+      // stateless, holds no per-user data, and derives every value from `seed`
+      // — so one instance for the process is correct as well as cheap. This is
+      // also `config.supply.seed`'s first production reader; until now only
+      // specs read it.
+      //
+      // **A browser cannot answer one of these until stage 5.** The cards, the
+      // resume hook and the reload path are all frontend work, so a suspended
+      // turn currently renders as a tool call frozen at `input-available`. Run
+      // with `SUPPLY_PROVIDER=off`, or against the `?stream=` fixtures, while
+      // working on anything else in the chat.
+      supplySource:
+        config.supply.provider === 'simulated'
+          ? createSimulatedSupplySource({ seed: config.supply.seed })
+          : undefined,
+    });
+  },
 };

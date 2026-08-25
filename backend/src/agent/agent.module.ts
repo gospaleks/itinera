@@ -15,6 +15,8 @@ import { ApprovalsService } from './approvals.service';
 import { ChatController } from './chat.controller';
 import { ChatService } from './chat.service';
 import { MASTRA_INSTANCE, mastraProvider } from './mastra.provider';
+import { SelectionsService } from './selections.service';
+import { SuspendedRunsService } from './suspended-runs.service';
 import { ThreadsController } from './threads.controller';
 import { ThreadsService } from './threads.service';
 import { TitlesService } from './titles.service';
@@ -41,6 +43,10 @@ import { TitlesService } from './titles.service';
     AgentService,
     ApprovalsService,
     ChatService,
+    SelectionsService,
+    // The discovery both HITL services read through. One storage query, two
+    // predicates — see the service for why the predicates cannot be shared.
+    SuspendedRunsService,
     ThreadsService,
     TitlesService,
   ],

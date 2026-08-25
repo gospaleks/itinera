@@ -1239,6 +1239,62 @@
         ]
       }
     },
+    "/api/v1/agent/chat/resume": {
+      "post": {
+        "description": "Continues a turn that paused to offer a set of options — a stay search shows what it found and waits — and streams the rest of it in the same AI SDK UI message format, so a client appends it to the assistant message it was already rendering. **This is not the approval route.** An approval asks whether a change may be committed and is answered with a boolean at POST /agent/chat/approval; a selection asks which of several options the traveller wants, and is answered here with the tool’s own `resumeData`. Sending one to the other is 400. Like the approval route, the run is found from the thread and the caller, so there is no `runId` field and answering another user's selection is not expressible. The chosen option is checked against the options the run actually offered, read from its stored snapshot rather than from the request.",
+        "operationId": "ChatController_chatResume_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatResumeRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "An AI SDK UI message stream carrying the rest of the turn. `X-Thread-Id` names the conversation, always — the thread already existed and is never withdrawn here.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED — the body is malformed, the pending call wants an approval rather than a selection, `resumeData` does not fit the paused tool, or the chosen option was never among the ones offered."
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "description": "NOT_FOUND — the thread does not exist, or nothing in it is waiting for a selection (never raised, already answered, or the run has finished and its snapshot was deleted)."
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          },
+          "503": {
+            "description": "MODEL_UNAVAILABLE — the language-model provider refused or failed the resumed turn before producing anything."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Answer a tool that is waiting for the traveller to choose",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
     "/api/v1/agent/threads": {
       "get": {
         "description": "Most recently active first. Scoped to the identity in the access token, so there is no filter parameter and no way to ask for anyone else's (CLAUDE.md hard rule 4). Unpaginated: a user's conversations do not grow the way one conversation's messages do. A `title` of null means the thread has not been titled yet.",
@@ -1552,6 +1608,60 @@
           }
         ],
         "summary": "Read the tool call this conversation is waiting on",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/threads/{id}/pending-selection": {
+      "get": {
+        "description": "The twin of pending-approval, and answers 200 either way for the same reason: `pending` is null when nothing is waiting. Otherwise it carries the paused tool’s own `suspendPayload` — the options, what was searched for, and a sentence to show above them — out of the run’s stored snapshot. **A reloaded page has no other source.** The options are streamed live as a `data-tool-call-suspended` part, and no `data-*` part survives a history read, while the tool call itself stays frozen at `input-available` because nothing mutates it. So a browser that was refreshed mid-choice would otherwise show a call that never finishes. Answer it with POST /agent/chat/resume.",
+        "operationId": "ThreadsController_pendingSelection_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingSelectionResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Read the options this conversation is waiting for a choice on",
         "tags": [
           "agent"
         ]
@@ -2561,6 +2671,29 @@
         ],
         "additionalProperties": false
       },
+      "ChatResumeRequestDto": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "toolCallId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resumeData": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "threadId",
+          "resumeData"
+        ],
+        "additionalProperties": false
+      },
       "ThreadListResponseDto": {
         "type": "object",
         "properties": {
@@ -2751,6 +2884,38 @@
               "toolCallId",
               "toolName",
               "args",
+              "suspendedAt"
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "pending"
+        ]
+      },
+      "PendingSelectionResponseDto": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "object",
+            "properties": {
+              "toolCallId": {
+                "type": "string"
+              },
+              "toolName": {
+                "type": "string"
+              },
+              "suspendPayload": {},
+              "suspendedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              }
+            },
+            "required": [
+              "toolCallId",
+              "toolName",
+              "suspendPayload",
               "suspendedAt"
             ],
             "nullable": true

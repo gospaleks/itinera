@@ -27,8 +27,13 @@ import { THROTTLE_CHAT } from '../config';
 import { ACCESS_TOKEN_SECURITY } from '../swagger';
 import { ApprovalsService } from './approvals.service';
 import { ChatService } from './chat.service';
-import { ChatApprovalRequestDto, ChatRequestDto } from './dto';
+import {
+  ChatApprovalRequestDto,
+  ChatRequestDto,
+  ChatResumeRequestDto,
+} from './dto';
 import { createAgentRequestContext } from './request-context';
+import { SelectionsService } from './selections.service';
 import { prepareAgentStream, sendAgentStream } from './stream-response';
 import { ThreadsService } from './threads.service';
 import { TitlesService } from './titles.service';
@@ -46,6 +51,7 @@ export class ChatController {
     private readonly threads: ThreadsService,
     private readonly titles: TitlesService,
     private readonly approvals: ApprovalsService,
+    private readonly selections: SelectionsService,
   ) {}
 
   @Post('chat')
@@ -227,5 +233,87 @@ export class ChatController {
     // oversight: the turn that suspended already fired it with the user's
     // message, which is the text a title should come from. Firing it again
     // would be a second lite-model call for a thread that is already named.
+  }
+
+  @Post('chat/resume')
+  @Throttle({ default: THROTTLE_CHAT })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Answer a tool that is waiting for the traveller to choose',
+    description:
+      'Continues a turn that paused to offer a set of options — a stay search ' +
+      'shows what it found and waits — and streams the rest of it in the same ' +
+      'AI SDK UI message format, so a client appends it to the assistant ' +
+      'message it was already rendering. **This is not the approval route.** An ' +
+      'approval asks whether a change may be committed and is answered with a ' +
+      'boolean at POST /agent/chat/approval; a selection asks which of several ' +
+      'options the traveller wants, and is answered here with the tool’s own ' +
+      '`resumeData`. Sending one to the other is 400. Like the approval route, ' +
+      'the run is found from the thread and the caller, so there is no `runId` ' +
+      "field and answering another user's selection is not expressible. The " +
+      'chosen option is checked against the options the run actually offered, ' +
+      'read from its stored snapshot rather than from the request.',
+  })
+  @ApiOkResponse({
+    description:
+      'An AI SDK UI message stream carrying the rest of the turn. ' +
+      '`X-Thread-Id` names the conversation, always — the thread already ' +
+      'existed and is never withdrawn here.',
+    content: { 'text/event-stream': { schema: { type: 'string' } } },
+  })
+  @ApiBadRequestResponse({
+    description:
+      'VALIDATION_FAILED — the body is malformed, the pending call wants an ' +
+      'approval rather than a selection, `resumeData` does not fit the paused ' +
+      'tool, or the chosen option was never among the ones offered.',
+  })
+  @ApiForbiddenResponse({ description: 'FORBIDDEN' })
+  @ApiNotFoundResponse({
+    description:
+      'NOT_FOUND — the thread does not exist, or nothing in it is waiting for ' +
+      'a selection (never raised, already answered, or the run has finished ' +
+      'and its snapshot was deleted).',
+  })
+  @ApiServiceUnavailableResponse({
+    description:
+      'MODEL_UNAVAILABLE — the language-model provider refused or failed the ' +
+      'resumed turn before producing anything.',
+  })
+  async chatResume(
+    @CurrentUser() user: RequestUser,
+    @Body() dto: ChatResumeRequestDto,
+    @Req() request: Request,
+    @Res() response: Response,
+  ): Promise<void> {
+    // The same reason both routes above wire this: an abandoned tab must stop
+    // spending model quota, and a resumed turn is a real model call.
+    const abort = new AbortController();
+    request.on('close', () => {
+      if (!response.writableFinished) {
+        abort.abort();
+      }
+    });
+
+    const context = createAgentRequestContext(user);
+
+    const { output, cutShort } = await this.selections.resume(
+      context,
+      dto.threadId,
+      dto.toolCallId,
+      dto.resumeData,
+      abort.signal,
+    );
+
+    const stream = await prepareAgentStream(output, cutShort);
+
+    // Unconditional, for the reason the approval route's is: this thread was
+    // proven to exist and to belong to the caller before the run was looked up,
+    // and a resumed turn runs no input processors — `createPrepareMemoryStep`
+    // guards them with `if (!isResume)` — so it cannot be refused and cannot be
+    // withdrawn.
+    await sendAgentStream({ stream, response, threadId: dto.threadId });
+
+    // No `ensureTitle`, for the reason given on the approval route: the turn
+    // that suspended already named this thread from the user's own message.
   }
 }

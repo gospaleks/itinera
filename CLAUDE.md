@@ -123,6 +123,27 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 
 - **Phase:** 5 of 6 — *Travel supply, option selection and simulated booking* —
   is **IN PROGRESS** on [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md).
+  **Stage 3 is complete**, and it is the one that makes the phase's thesis claim
+  true: **two distinct human-control primitives — selection and approval — in
+  one conversation**, on separate routes, told apart by the run itself. The agent
+  now pauses a stay search with option cards, `POST /agent/chat/resume` continues
+  it with the traveller's choice, and `GET …/pending-selection` recovers the
+  options from the snapshot for a reloaded page. **The supply source is bound at
+  last** (§4.10.36) — so a stay search pauses a *real* chat turn from this
+  commit, and because the cards are stage 5, the browser shows a tool call that
+  never finishes until then: work with `SUPPLY_PROVIDER=off` or the `?stream=`
+  fixtures. Four things are worth knowing before touching it. **Three of its
+  seven planned tasks were already done** by stages 0 and 2 (§4.10.37), so read
+  the departure block before the task list. **`checkAvailability` returns a
+  sold-out option, not `null`** — the resume branch had been accepting one as a
+  confirmed choice, and it was the standing warning in this document that caught
+  it on day one (§4.10.38). **The approval and selection predicates must never be
+  merged** (§4.10.39). And **a `resumeSchema` is looked up in a static registry,
+  never through `agent.listTools()`**, which would spawn the Mapbox subprocess on
+  a resume request (§4.10.40). Verified with **two live turns** on 2026-08-25,
+  which discharged risk 4 and confirmed §4.10.5 on a live pipeline (§4.10.43).
+  Suite is **947** (714 unit + 233 e2e), `openapi.json` now **25 paths / 32
+  operations**.
   **Stage 2 is complete**: the **second custom MCP server**, `travel-supply` —
   five tools with annotations, two static resources, a booking template with
   per-booking enumeration, one prompt, its own stdio entry point, and
@@ -266,23 +287,23 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   conventions document, not this plan, is now the authority** for how the
   frontend is written.
 - **Active plan:** [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md),
-  stages 0, 1 and 2 complete, **stage 3 next** (option selection end-to-end on
-  the backend: `POST /agent/chat/resume`, `GET …/pending-selection`, and binding
-  the source in `mastra.provider.ts` at last). Read its §5 *with the
-  reconciliation note at the top of it* — stage 0 corrected five of its
-  `[verify at install]` lines and three of its file paths — and read **every
-  stage's departure block** before its stage text. Stage 1's is stale in four
-  places (the `(seed, clock)` signature, `destinationId`/`type` on the search
-  input, the memory booking store, and "§5" as the home of the GeoNames
-  attribution); **stage 2's departure 1 reverses stage 1's departure 6**, so the
-  memory booking store now exists and stage 4 is smaller than its own task list
-  says. Two things stage 3 must not rediscover: `args` and `suspendPayload` are
-  mutually exclusive on a `listSuspendedRuns` entry (§4.10.3), and
-  `checkAvailability` returns a **sold-out option** rather than `null`, so the
-  resume branch must test `availability !== 'available'` and not only `null`
-  (stage 1 departure 10).
-- **Focus:** phase 5 stage 3. §4.9 is what the phase inherited; §4.10 is what
-  stages 0, 1 and 2 settled.
+  stages 0, 1, 2 and 3 complete, **stage 4 next** (`bookings` table, holds, and
+  the approval-gated `create_booking`). Read its §5 *with the reconciliation note
+  at the top of it* — stage 0 corrected five of its `[verify at install]` lines
+  and three of its file paths — and read **every stage's departure block** before
+  its stage text; on this plan they correct the plan more often than not. Stage
+  1's is stale in four places (the `(seed, clock)` signature,
+  `destinationId`/`type` on the search input, the memory booking store, and "§5"
+  as the home of the GeoNames attribution). **Stage 2's departure 1 reverses
+  stage 1's departure 6**, so the memory booking store already exists and stage 4
+  is smaller than its own task list says — it adds `createUserBookingStore`, the
+  table and the REST, not the `BookingStore` interface. **Stage 3's departure 2
+  is the one stage 4 depends on directly**: a sold-out option is no longer
+  accepted as a confirmed selection, which is what stops `create_booking` being
+  handed one. Appendix B is now filled in and is the resume wire contract stage 5
+  renders against.
+- **Focus:** phase 5 stage 4. §4.9 is what the phase inherited; §4.10 is what
+  stages 0 through 3 settled.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -2796,8 +2817,8 @@ right.
 | 0 | Suspend/resume spine verification + `SupplySource` seam + `SUPPLY_PROVIDER` switch | **complete** |
 | 1 | Seeded deterministic catalogue | **complete** |
 | 2 | `travel-supply` MCP server + stdio entry point + Inspector | **complete** |
-| 3 | Option selection end-to-end on the backend | *next* |
-| 4 | `bookings` table, holds, approval-gated booking | |
+| 3 | Option selection end-to-end on the backend | **complete** |
+| 4 | `bookings` table, holds, approval-gated booking | *next* |
 | 5 | Frontend: option cards, resume, rehydration, bookings | |
 | 6 | Hardening, documents, ADR-0006 | |
 
@@ -2927,8 +2948,11 @@ reconciled, so read the plan *after* this table rather than instead of it.
 
 Facts stage 1 settled:
 
-14. **The provider is *still* not bound, and that is now a decision.**
-    `mastra.provider.ts` passes `supplySource: undefined` on both settings, and
+14. ~~**The provider is *still* not bound, and that is now a decision.**~~
+    **Bound in stage 3** (§4.10.36) — the marker below pointed at exactly that
+    commit and it has landed, so `config.supply.seed` now has a production
+    reader. The reasoning is kept because it is why the delay was right:
+    `mastra.provider.ts` passed `supplySource: undefined` on both settings, and
     its forward marker was retargeted from stage 1 to **stage 3**. The reason is
     mechanical: `travel.agent.ts` builds the tools with `selection: 'suspend'`
     the moment a source exists, and `SUPPLY_PROVIDER` defaults to `simulated` —
@@ -3111,6 +3135,109 @@ Facts stage 2 settled:
     still **12**. `verify:mcp-server` and `verify:supply-server` both pass. Stage
     2 added **no npm dependency** — the Inspector stays an `npx` pin and must
     never become a devDependency (§4.6.29).
+
+Facts stage 3 settled:
+
+36. **The supply source is bound, and from this commit a stay search pauses a
+    real chat turn.** `mastra.provider.ts` builds
+    `createSimulatedSupplySource({ seed: config.supply.seed })` when
+    `SUPPLY_PROVIDER` is `simulated`, which is the default — so §4.10.14's
+    forward marker is discharged and the seed has a production reader at last.
+    **The browser cannot answer one of these until stage 5**, so a suspended turn
+    renders as a tool call frozen at `input-available` there. That was accepted
+    rather than solved: this stage's live-turn DoD needs the production path.
+    Work on the chat with `SUPPLY_PROVIDER=off` or the `?stream=` fixtures until
+    stage 5.
+37. **Three of stage 3's seven planned tasks were already done**, by stages 0 and
+    2 pulling work forward — the shield allowlist, the prompt's supply sentence
+    and Honesty block, and the DoD's shield spec. Worth recording because a
+    session reading the plan's task list will otherwise redo them. What stage 3
+    actually built is the bind, two tool fixes, two services, two routes, the
+    e2e, and the documents.
+38. **`checkAvailability` returns a sold-out option rather than `null`, and the
+    resume branch had been reading it wrong since stage 2.** `null` means only
+    "this id cannot be parsed"; a parseable id comes back **re-quoted, including
+    `sold_out`**. So `if (!option)` accepted a sold-out room as the traveller's
+    confirmed choice, and stage 4's `create_booking` would have received it. Now
+    `option === null || option.availability !== 'available'`. **Stage 1's
+    departure 10 and this document both warned about it, which is why it was
+    found on day one rather than in stage 4** — that is what the warnings are
+    for. A second defect sat behind it: the failure branch returned no options
+    where the agent is instructed to "offer the remaining ones", and
+    `toModelOutput` ignored them anyway, so the agent could neither see nor offer
+    them. `gone()` now re-searches and filters out the chosen id.
+39. **There is no `ResumeService`, because the shareable part is smaller than the
+    plan assumed.** What an approval and a selection genuinely have in common is
+    only the *finding* — prove the thread is the caller's, query storage with the
+    resource id from the JWT, sort newest-first — so that is
+    `SuspendedRunsService.list()`, and each family keeps its own predicate.
+    **The predicates must not be merged**: `args` and `suspendPayload` are
+    mutually exclusive (§4.10.3), so a shared one silently skips every selection.
+    Both predicates lead with `requiresApproval` for that reason, and both say so
+    at the line.
+40. **A suspended tool's `resumeSchema` is looked up in a static registry, never
+    through `agent.listTools()`.** That call resolves the agent's *dynamic*
+    `tools` function, which awaits `loadMcpTools()` — so on a cold process a
+    resume request would spawn `npx -y @mapbox/mcp-server` and wait for a
+    registry download before it could reject a malformed body (§4.6.15), the same
+    cost that made `capabilities.maps` read configuration (§4.10.9).
+    `travel-supply/selection.ts` is the registry, and it is *more* correct as
+    well as cheaper: only tools this project wrote can suspend, so it can only
+    find right answers. It is a **`Map`, not an object literal**, because the key
+    comes from a stored snapshot — measured, `literal['constructor']`,
+    `['toString']`, `['__proto__']` and `['hasOwnProperty']` are all truthy and
+    all four are `undefined` on a `Map`.
+41. **`resumeData` is validated twice, against two different things, and the
+    second has no framework equivalent.** Against the paused tool's
+    `resumeSchema` — looked up by the tool name **from the snapshot**, never from
+    the request, so a client cannot choose which schema judges its body — and
+    against the option ids the run actually offered. Both run *before*
+    `resumeStream`, which is the only reason either can be an error envelope:
+    Mastra's own `resumeSchema` check happens inside the resumed run, past
+    `writeHead`, where `AllExceptionsFilter` returns early on `headersSent`
+    (§4.5.17), so it arrives as an error object buried in a tool result instead.
+42. **`pending-selection` answers 200 with `{ pending: null }`, not the plan's
+    404**, matching `pending-approval`: one question, one response shape
+    (§4.5.28). And **another traveller gets 403, not the plan's 404** —
+    `requireOwned` proves thread ownership before the run is looked up, and has
+    answered 403 for someone else's thread since phase 2. The unexpressibility
+    claim still holds and is simply the inner of the two checks.
+43. **Live, 2026-08-25, `google/gemini-3.6-flash`, two turns exactly as
+    budgeted.** The real model called `get_weather_forecast` and then
+    `search_stays` unprompted, and the provider **accepted the input schema** —
+    which discharges risk 4 and is the §4.6.69 failure class no mock can see. The
+    suspend stream **ends on `data-tool-call-suspended` with no `finish`**,
+    because the turn has not finished. The catalogue produced the deliberate
+    imperfect option live: a fourth card flagged `over_budget` with *"140 EUR a
+    night, above the 90 EUR you mentioned."* (§4.10.20). The continuation carried
+    **no `start` chunk** and opened on `tool-output-available` with no preceding
+    `tool-input-available` — §4.10.5 confirmed on a live pipeline. And the agent
+    volunteered that the catalogue is simulated and that a booking reserves
+    nothing, unprompted and in Serbian, which is the rewritten Honesty block
+    (§4.10.32) working on the first live turn that could exercise it. Full
+    sequences are in the plan's stage 3 block and Appendix B.
+44. **No `data-*` part is persisted, confirmed in SQL rather than inferred** —
+    `data-tool-call-suspended` appears in **zero** `mastra_messages` rows for a
+    conversation that had just streamed it. So `GET …/pending-selection` is the
+    *only* source for a reloaded page, not a convenience. One nuance the same
+    query produced: once the selection **is** answered the tool part reaches
+    `state: "result"` normally, so the frozen `input-available` is a property of
+    the pending window alone — a sharper claim than the one first written into
+    `04-api-contract.md` §6.10, corrected in the same commit.
+45. **`search_activities` multi-select is CUT**, this stage's named cut-first
+    item, with the owner's agreement. Activities return as an ordinary tool
+    result and the agent proposes them in prose. `SelectionContract.chosenIds`
+    returns an **array** anyway, so multi-select is a second registry entry
+    rather than a change to the service that consumes it. The thesis sentence is
+    in the plan's stage 3 departure 8.
+46. **The suite is 714 unit + 233 e2e = 947 specs**, green on 2026-08-25 — 16 new
+    unit and 20 new e2e. `openapi.json` is now **25 paths / 32 operations** and
+    both export scripts were run. The pre-existing `tsc` error count (§4.6.8) is
+    still **12**, in the same six files. `verify:supply-server` still passes,
+    which matters because the tool fixes in §4.10.38 touched a definition the MCP
+    server shares — including its `search_stays returns instead of suspending`
+    check, a regression that would hang rather than fail. Stage 3 added **no npm
+    dependency**.
 
 ---
 

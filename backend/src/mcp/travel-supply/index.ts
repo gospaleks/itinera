@@ -36,6 +36,11 @@ export {
   type SimulatedSupplyOptions,
 } from './simulated-supply-source';
 export {
+  isSelectionTool,
+  selectionContractFor,
+  type SelectionContract,
+} from './selection';
+export {
   ACTIVITY_TIMES_OF_DAY,
   ActivityCategorySchema,
   ActivityOptionCardSchema,

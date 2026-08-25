@@ -30,6 +30,7 @@ import { ACCESS_TOKEN_SECURITY } from '../swagger';
 import {
   CreateThreadRequestDto,
   PendingApprovalResponseDto,
+  PendingSelectionResponseDto,
   RenameThreadRequestDto,
   ThreadIdParamDto,
   ThreadListResponseDto,
@@ -40,12 +41,14 @@ import {
   toThreadMessagesResponse,
   toThreadResponse,
   type PendingApprovalResponse,
+  type PendingSelectionResponse,
   type ThreadListResponse,
   type ThreadMessagesResponse,
   type ThreadResponse,
 } from './dto';
 import { ApprovalsService } from './approvals.service';
 import { createAgentRequestContext } from './request-context';
+import { SelectionsService } from './selections.service';
 import { ThreadsService } from './threads.service';
 
 @ApiTags('agent')
@@ -60,6 +63,7 @@ export class ThreadsController {
   constructor(
     private readonly threads: ThreadsService,
     private readonly approvals: ApprovalsService,
+    private readonly selections: SelectionsService,
   ) {}
 
   @Get()
@@ -209,6 +213,45 @@ export class ThreadsController {
         toolCallId: pending.toolCallId,
         toolName: pending.toolName,
         args: pending.args,
+        suspendedAt: pending.suspendedAt.toISOString(),
+      },
+    };
+  }
+
+  @Get(':id/pending-selection')
+  @ZodSerializerDto(PendingSelectionResponseDto)
+  @ApiOperation({
+    summary: 'Read the options this conversation is waiting for a choice on',
+    description:
+      'The twin of pending-approval, and answers 200 either way for the same ' +
+      'reason: `pending` is null when nothing is waiting. Otherwise it carries ' +
+      'the paused tool’s own `suspendPayload` — the options, what was searched ' +
+      'for, and a sentence to show above them — out of the run’s stored ' +
+      'snapshot. **A reloaded page has no other source.** The options are ' +
+      'streamed live as a `data-tool-call-suspended` part, and no `data-*` part ' +
+      'survives a history read, while the tool call itself stays frozen at ' +
+      '`input-available` because nothing mutates it. So a browser that was ' +
+      'refreshed mid-choice would otherwise show a call that never finishes. ' +
+      'Answer it with POST /agent/chat/resume.',
+  })
+  @ApiOkResponse({ type: PendingSelectionResponseDto })
+  @ApiBadRequestResponse({ description: 'VALIDATION_FAILED' })
+  @ApiForbiddenResponse({ description: 'FORBIDDEN' })
+  @ApiNotFoundResponse({ description: 'NOT_FOUND' })
+  async pendingSelection(
+    @CurrentUser() user: RequestUser,
+    @Param() params: ThreadIdParamDto,
+  ): Promise<PendingSelectionResponse> {
+    const pending = await this.selections.findPending(
+      createAgentRequestContext(user),
+      params.id,
+    );
+
+    return {
+      pending: pending && {
+        toolCallId: pending.toolCallId,
+        toolName: pending.toolName,
+        suspendPayload: pending.suspendPayload,
         suspendedAt: pending.suspendedAt.toISOString(),
       },
     };

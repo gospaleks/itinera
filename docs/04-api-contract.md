@@ -544,12 +544,14 @@ covered by the global guards, the error envelope and the response serialiser.
 | `GET` | `/agent/status` | Bearer | default | Identity the agent acts under, and the registered agents |
 | `POST` | `/agent/chat` | Bearer | 10 / minute | Send a message, stream the reply |
 | `POST` | `/agent/chat/approval` | Bearer | 10 / minute | Approve or decline a pending tool call, stream the rest |
+| `POST` | `/agent/chat/resume` | Bearer | 10 / minute | Answer a tool waiting for the traveller to choose, stream the rest |
 | `GET` | `/agent/threads` | Bearer | default | List the caller's conversations |
 | `POST` | `/agent/threads` | Bearer | default | Start a conversation |
 | `PATCH` | `/agent/threads/{id}` | Bearer | default | Rename a conversation |
 | `DELETE` | `/agent/threads/{id}` | Bearer | default | Delete a conversation and its messages |
 | `GET` | `/agent/threads/{id}/messages` | Bearer | default | Read one page of a conversation |
 | `GET` | `/agent/threads/{id}/pending-approval` | Bearer | default | Read the tool call this conversation is waiting on |
+| `GET` | `/agent/threads/{id}/pending-selection` | Bearer | default | Read the options this conversation is waiting for a choice on |
 
 The chat limit is stricter than the catch-all and is sized against the **model
 provider**, not this server: one turn is up to three upstream calls — the scope
@@ -567,6 +569,23 @@ in a minute rather than 10 of both. That is deliberate: an approval is a reply t
 something the agent asked for, and making a user wait out the chat budget to
 answer a question the agent posed would be a worse failure than the extra calls.
 It costs no classifier call, because input processors do not run on a resume.
+
+`/agent/chat/resume` is the third member of that family and carries the same
+limit on its own counter, for the identical reason: it resumes a run, so it calls
+the model, and a traveller answering a question the agent asked should not be
+made to wait out the chat budget. **It is a different route from
+`/agent/chat/approval` rather than a mode of it, and that is plan 05's central
+design claim** — the two express different human decisions. An approval answers
+*may I commit this?* with a boolean and is raised by `requireApproval` before a
+tool runs; a selection answers *which of these?* with an option id and is raised
+by a tool calling `suspend()` from inside its own body. Mastra keeps them apart
+on the run itself — an approval entry carries the model's `args`, a selection
+carries the tool's `suspendPayload`, and the two are mutually exclusive — so
+folding them into one route with a discriminated body would mean re-deriving that
+distinction from the request instead of reading it from storage. Sending one to
+the other's route is refused: a selection body against a pending approval is a
+404, because from the selection route's point of view nothing in that
+conversation is waiting for a choice.
 
 **There is no `chats` table.** Conversations are Mastra memory threads in
 `mastra_threads` / `mastra_messages`, and these routes are thin
@@ -998,6 +1017,141 @@ not the pending call answers 404 rather than approving something else.
 A `NOT_FOUND` here is not necessarily a mistake: it is also what an already-
 answered approval looks like, because a finished run's snapshot is deleted. A
 client that is unsure should read §6.8 rather than retrying.
+
+### 6.10 `GET /agent/threads/{id}/pending-selection` — Bearer
+
+Reports the options this conversation is waiting for the traveller to choose
+between, if any. The twin of §6.8, and deliberately the same shape.
+
+```jsonc
+// 200 OK — PendingSelectionResponseSchema
+{
+  "pending": {
+    "toolCallId": "call_7Rk…",
+    "toolName": "search_stays",
+    "suspendPayload": {
+      "kind": "stay",                      // discriminates; activities may follow
+      "options": [                         // the card projection, at most four
+        {
+          "id": "stay_lisbon_02",
+          "name": "Casa do Castelo",
+          "kind": "apartment",
+          "neighbourhood": "Alfama",
+          "pricePerNight": 88,
+          "total": 264,
+          "currency": "EUR",
+          "rating": 4.6,
+          "highlights": ["Castle view"],
+          "lat": 38.7139,
+          "lon": -9.1334,
+          "availability": "available",     // or sold_out | minimum_stay | over_budget
+          "note": null                     // one sentence when the option is flagged
+        }
+      ],
+      "query": { "destination": "Lisbon", "checkIn": "2026-10-10",
+                 "nights": 3, "guests": 2 },
+      "prompt": "Choose where to stay in Lisbon."
+    },
+    "suspendedAt": "2026-08-25T09:12:44.318Z"
+  }
+}
+
+// 200 OK — nothing is waiting
+{ "pending": null }
+```
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
+`RATE_LIMITED`.
+
+**This route is not a convenience — for a reloaded page it is the only source.**
+A suspend puts the options on the wire once, as a `data-tool-call-suspended`
+part, and no `data-*` part survives a history read: verified against the live
+backend on 2026-08-25, where that part appears in **zero** `mastra_messages`
+rows for a conversation that had just streamed it. A suspend also never mutates
+the tool part, so **while the run is still waiting** the transcript holds a tool
+call at `input-available`, indistinguishable from one still running. A client
+that skips this route therefore does not merely lose the cards after a refresh;
+it shows a call that never finishes. (Once the selection *is* answered the part
+reaches `result` normally, so this is a property of the pending state alone.)
+
+`suspendPayload` is the paused tool's own document and is typed as opaque here on
+purpose: its shape belongs to whichever tool suspended, and a client
+discriminates on the payload's `kind`. Today `search_stays` is the only tool that
+suspends. Everything in it is the **card** projection rather than the full
+option — `distanceToCentreKm`, `minimumNights` and the resolved destination are
+source-only — because this payload is persisted in the run snapshot and replayed,
+so every field in it is paid for more than once.
+
+**`availability` and `note` are not decoration.** The catalogue deliberately
+returns an imperfect option when the budget is tight, so a client should render
+the flag rather than hide it — and the agent is instructed to say so out loud.
+See §6.11 for what happens if the traveller picks one that has since gone.
+
+A conversation has at most one pending selection in practice; when several runs
+are somehow suspended, the most recently suspended one is reported. A run waiting
+on an *approval* is reported by §6.8 and is `null` here, and the other way round.
+
+### 6.11 `POST /agent/chat/resume` — Bearer
+
+Answers a tool that paused to offer the traveller a choice, and streams the rest
+of that turn.
+
+```jsonc
+// request
+{
+  "threadId": "0199c0de-…",                        // required
+  "toolCallId": "call_7Rk…",                       // optional, verified when sent
+  "resumeData": { "selectedOptionId": "stay_lisbon_02" }   // required
+}
+```
+
+The response is the same AI SDK UI message stream `POST /agent/chat` produces,
+and for the same reason as §6.9: it is the *continuation* of the assistant
+message the client is already rendering. It carries no `start` chunk, so a client
+appends to that message rather than opening a second bubble. `X-Thread-Id` is
+always present — the thread existed before the request, a resumed turn runs no
+input processors, so it can neither be refused nor withdrawn.
+
+Errors: `VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN` (the thread belongs
+to another user), `NOT_FOUND` (no such thread, **or** nothing in it is waiting for
+a selection), `RATE_LIMITED`, `MODEL_UNAVAILABLE`.
+
+**There is no `runId` field**, exactly as in §6.9 and for the identical reason:
+the client names a conversation and the server finds the run, filtered by the
+resource id from the verified access token, so answering another traveller's
+selection is unexpressible rather than rejected.
+
+**`resumeData` is validated twice, against two different things**, and the second
+check is the one with no framework equivalent:
+
+1. against the paused tool's own `resumeSchema`, looked up by the tool name **from
+   the run's snapshot** and never from the request — so a client cannot choose
+   which schema its body is judged by;
+2. against the option ids the run actually offered, read from that same snapshot.
+   An id that is well-formed but was never on the cards is a `VALIDATION_FAILED`,
+   not a search the agent has to apologise for.
+
+Both happen *before* the run is resumed, which is what makes them error envelopes
+at all: once the stream has begun the status line is already sent, and a failure
+after that point can only truncate the response (§6.2's note on mid-stream
+failures).
+
+`toolCallId` is optional, with the same trade-off as §6.9: omitted, the most
+recently suspended call is answered; sent, it closes the window in which a client
+shows one set of options while a different call consumes the answer.
+
+**A chosen option can have gone stale, and that is a designed outcome rather than
+an error.** The tool re-checks availability on resume instead of trusting the
+payload — a traveller may have taken a while to decide, and the simulated
+catalogue has real price and availability dynamics. If the option is no longer
+available the turn still succeeds: the tool answers with the reason and the
+remaining options, and the agent explains and offers those. The HTTP status is
+200 either way, because the request was valid and the turn ran.
+
+A `NOT_FOUND` here is also what an *already answered* selection looks like, since
+a finished run's snapshot is deleted — and what a pending **approval** looks like,
+since that is not a selection. A client that is unsure should read §6.10 and §6.8
+rather than retrying.
 
 ---
 

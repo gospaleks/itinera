@@ -14,7 +14,7 @@ import {
   MAX_TURN_STEPS,
   stopOnUnactionableStep,
 } from './stop-conditions';
-import { ThreadsService } from './threads.service';
+import { SuspendedRunsService } from './suspended-runs.service';
 
 export interface ApprovalTurn {
   /** The continuation, still streaming. */
@@ -54,16 +54,18 @@ export interface PendingApprovalRun {
  * it is the *only* path, every approval exercises it; there is no rarely-taken
  * recovery branch to rot.
  *
- * Ownership is checked twice on purpose. `requireOwned` runs first because it
- * produces the right envelope — 403 for somebody else's thread, 404 for one that
- * does not exist — and the `resourceId` filter below is what makes the lookup
- * itself safe rather than merely well-behaved.
+ * Ownership is checked twice on purpose, and both checks now live in
+ * `SuspendedRunsService`: `requireOwned` runs first because it produces the
+ * right envelope — 403 for somebody else's thread, 404 for one that does not
+ * exist — and the `resourceId` filter is what makes the lookup itself safe
+ * rather than merely well-behaved. Nothing about that changed when it moved;
+ * `agent-approval.e2e-spec.ts` is the evidence, since it was not touched.
  */
 @Injectable()
 export class ApprovalsService {
   constructor(
     @Inject(MASTRA_INSTANCE) private readonly mastra: Mastra,
-    private readonly threads: ThreadsService,
+    private readonly suspended: SuspendedRunsService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(ApprovalsService.name);
@@ -79,24 +81,12 @@ export class ApprovalsService {
     threadId: string,
     toolCallId?: string,
   ): Promise<PendingApprovalRun | null> {
-    await this.threads.requireOwned(context, threadId);
-
-    const { runs } = await this.mastra
-      .getAgentById(TRAVEL_AGENT_ID)
-      .listSuspendedRuns({
-        threadId,
-        resourceId: resourceIdFrom(context),
-      });
-
-    // Newest first. `listSuspendedRuns` filters an unordered list of workflow
-    // runs in memory and promises no order of its own, so "the pending
-    // approval" would otherwise be whichever row storage happened to return
-    // first — fine while there is one, quietly wrong the moment there are two.
-    const candidates = [...runs].sort(
-      (a, b) => b.suspendedAt.getTime() - a.suspendedAt.getTime(),
-    );
-
-    for (const run of candidates) {
+    // Ownership, the storage query and the newest-first order all moved to
+    // `SuspendedRunsService` in plan 05 stage 3, when a second reader appeared.
+    // What did **not** move is the predicate below: an approval and a selection
+    // are told apart by fields that are mutually exclusive, so sharing the
+    // search while keeping the match separate is the only split that works.
+    for (const run of await this.suspended.list(context, threadId)) {
       const pending = this.pendingCallOf(run, toolCallId);
 
       if (pending) {
@@ -218,6 +208,14 @@ export class ApprovalsService {
    * other two carry no such promise — so a call missing any of them is skipped
    * rather than surfaced with a placeholder. A suspension this service cannot
    * fully describe is one the user cannot meaningfully approve.
+   *
+   * **This predicate was deliberately not extracted for `SelectionsService` to
+   * share**, which plan 05 stage 3 asked for and §5's reconciliation note then
+   * warned against. A selection carries `suspendPayload` and **no `args`**, so
+   * `isArgsRecord(call.args)` rejects every one of them — a shared predicate
+   * would have silently skipped the entire feature. `requiresApproval` leading
+   * the conjunction is what keeps this one honest: it decides the family before
+   * anything reads a field that only one family has.
    */
   private pendingCallOf(
     run: AgentRun,

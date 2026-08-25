@@ -346,9 +346,20 @@ export function createTravelSupplyTools(
         const result = parsed.data;
 
         if (!result.ok) {
+          const reason = result.reason ?? NOTHING_FOUND;
+
+          // **The reason alone is a dead end when there are alternatives.**
+          // This function is the entirety of what the model reads from this
+          // tool, so options the renderer drops are options the agent cannot
+          // offer — and `GONE` explicitly instructs it to offer them. Only the
+          // resume path populates this, since a first-pass failure genuinely
+          // has nothing to list.
           return {
             type: 'text' as const,
-            value: result.reason ?? NOTHING_FOUND,
+            value:
+              result.options.length === 0
+                ? reason
+                : [reason, ...result.options.map(describeOption)].join('\n'),
           };
         }
 
@@ -659,6 +670,20 @@ export function createTravelSupplyTools(
    * dynamics is that an answer can go stale. A gone option is reported as
    * `ok: false` with a reason, never as a throw and never as a silent
    * substitution.
+   *
+   * **`null` is not the only way an option can be gone, and reading it as
+   * though it were is the trap this branch was written into.**
+   * `checkAvailability` answers `null` only for an id it cannot resolve; for
+   * one it *can*, it returns the option re-quoted — and that includes an option
+   * whose `availability` has since become `sold_out` or `minimum_stay`
+   * (`simulated-supply-source.ts`, `quoteOption`). So the test is on the
+   * availability and not on the presence, or a sold-out room is accepted as the
+   * traveller's confirmed choice and handed on to `create_booking`.
+   *
+   * `over_budget` is deliberately in the same rejected set even though it is a
+   * property of the *question* rather than of the option: `checkAvailability`
+   * carries no budget and so can never produce it, which makes
+   * `!== 'available'` exhaustive without the reader having to know that.
    */
   async function resumeWithChoice(
     choice: StaySelectionResume,
@@ -672,8 +697,8 @@ export function createTravelSupplyTools(
         nights: input.nights,
       });
 
-      if (!option) {
-        return failure(GONE);
+      if (option === null || option.availability !== 'available') {
+        return gone(choice.selectedOptionId, input, supply);
       }
 
       const card = toStayCard(option);
@@ -681,6 +706,44 @@ export function createTravelSupplyTools(
       return { ok: true, reason: null, options: [card], selected: card };
     } catch {
       return failure(LOOKUP_FAILED);
+    }
+  }
+
+  /**
+   * The traveller's choice is not bookable, and what there is instead.
+   *
+   * A bare reason is a dead end: the prompt tells the agent to "offer the
+   * remaining ones", and on a resume it has none to offer. `execute` is
+   * re-entered with the **original** input and nothing but `agent.resumeData`
+   * — the suspend payload is not handed back — so the alternatives cannot be
+   * remembered and have to be found again. Against a seeded in-process
+   * catalogue that costs nothing; against a real provider it is one more call,
+   * which is the right trade for not stranding the conversation.
+   *
+   * A failing re-search still reports the choice as gone, because it *is* gone.
+   * Losing the alternatives is the lesser half of the answer, and swapping in
+   * `LOOKUP_FAILED` here would tell the traveller the catalogue is down when
+   * what actually happened is that their room went.
+   */
+  async function gone(
+    chosenId: string,
+    input: SearchStaysInput,
+    supply: SupplyContext,
+  ): Promise<SearchStaysOutput> {
+    try {
+      const found = await source.searchStays(supply, input);
+
+      return {
+        ok: false,
+        reason: GONE,
+        options: found
+          .filter((option) => option.id !== chosenId)
+          .slice(0, MAX_STAY_OPTIONS)
+          .map(toStayCard),
+        selected: null,
+      };
+    } catch {
+      return failure(GONE);
     }
   }
 }

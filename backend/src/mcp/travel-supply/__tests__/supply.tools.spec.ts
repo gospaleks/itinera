@@ -170,6 +170,33 @@ const searchStays = (
     execute(input, context as never);
 };
 
+/**
+ * `search_stays`'s `toModelOutput`, narrowed the same way and for the same
+ * reason.
+ *
+ * Worth driving directly, because it is the **only** thing the model ever reads
+ * from this tool. The `execute` result is an internal shape: what reaches the
+ * prompt is whatever this function renders, so a result carrying options the
+ * renderer ignores is a result the agent cannot act on.
+ */
+const describeStays = (source: SupplySource = fakeSource()) => {
+  const tool = createTravelSupplyTools(source, {
+    selection: 'suspend',
+    clock: CLOCK,
+  })[SEARCH_STAYS_TOOL_ID];
+
+  const render = tool?.toModelOutput;
+
+  if (!render) {
+    throw new Error(
+      `${SEARCH_STAYS_TOOL_ID} was built without a toModelOutput`,
+    );
+  }
+
+  return (output: unknown): string =>
+    (render(output) as { value: string }).value;
+};
+
 describe('search_stays, on the agent binding', () => {
   it('suspends with the options rather than returning them', async () => {
     const { agent, captured } = suspending();
@@ -338,6 +365,96 @@ describe('search_stays, resumed with a choice', () => {
 
     expect(result).toMatchObject({ ok: false, selected: null });
     expect((result as { reason: string }).reason).toMatch(/no longer/i);
+  });
+
+  /**
+   * **`checkAvailability` answers `null` only for an id it cannot parse.**
+   *
+   * For an id it *can* parse it returns the option re-quoted — including one
+   * whose `availability` has become `sold_out`
+   * (`simulated-supply-source.ts`, `quoteOption`). So testing `!option` alone
+   * accepts a sold-out room as the traveller's confirmed choice and hands it
+   * to `create_booking` in stage 4.
+   *
+   * The tell that this is the real contract rather than an implementation
+   * detail: `check_availability`'s own spec below asserts the two are reported
+   * *differently* — "the id names nothing" against "the room is gone" — which
+   * only makes sense because the source distinguishes them.
+   */
+  it('reports a sold-out option as gone rather than as the choice', async () => {
+    const result = await searchStays(
+      fakeSource({
+        checkAvailability: () =>
+          Promise.resolve(option({ availability: 'sold_out', note: null })),
+        searchStays: () => Promise.resolve([]),
+      }),
+      { selection: 'suspend', clock: CLOCK },
+    )(QUERY, contextFor({ resumeData: { selectedOptionId: 'stay-lis-001' } }));
+
+    expect(result).toMatchObject({ ok: false, selected: null });
+    expect((result as { reason: string }).reason).toMatch(/no longer/i);
+  });
+
+  /**
+   * A dead end is worse than a shorter list.
+   *
+   * `execute` is re-entered on resume with the **original** input and nothing
+   * but `agent.resumeData` — the suspend payload is not handed back — so the
+   * alternatives cannot be remembered and have to be found again. The
+   * catalogue is seeded and in-process, so re-searching costs nothing.
+   */
+  it('offers what is left instead of a dead end', async () => {
+    const result = await searchStays(
+      fakeSource({
+        checkAvailability: () => Promise.resolve(null),
+        searchStays: () =>
+          Promise.resolve([
+            option(),
+            option({ id: 'stay-lis-002', name: 'Pensão Rossio' }),
+            option({ id: 'stay-lis-003', name: 'Baixa Rooms' }),
+          ]),
+      }),
+      { selection: 'suspend', clock: CLOCK },
+    )(QUERY, contextFor({ resumeData: { selectedOptionId: 'stay-lis-001' } }));
+
+    // The one they picked is gone, so it is not among what is offered instead.
+    expect(
+      (result as { options: { id: string }[] }).options.map((card) => card.id),
+    ).toEqual(['stay-lis-002', 'stay-lis-003']);
+  });
+
+  /**
+   * **The options are useless unless `toModelOutput` renders them**, because
+   * that function is the whole of what the model reads. The first version of
+   * the failure branch returned the reason alone, so an agent told to "offer
+   * the remaining ones" had none to offer.
+   */
+  it('tells the model what is left, not only that the choice is gone', () => {
+    const rendered = describeStays()({
+      ok: false,
+      reason: 'That option is no longer available.',
+      options: [
+        {
+          id: 'stay-lis-002',
+          name: 'Pensão Rossio',
+          kind: 'hotel',
+          neighbourhood: 'Baixa',
+          pricePerNight: 70,
+          total: 210,
+          currency: 'EUR',
+          rating: 4.1,
+          highlights: [],
+          lat: 38.71,
+          lon: -9.14,
+          availability: 'available',
+          note: null,
+        },
+      ],
+      selected: null,
+    });
+
+    expect(rendered).toContain('no longer available');
+    expect(rendered).toContain('stay-lis-002');
   });
 
   /**

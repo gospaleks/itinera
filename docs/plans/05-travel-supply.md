@@ -468,12 +468,62 @@ Each stage lists goal, tasks, files, the **cut-first** item, what it settles for
 
 **Settles for later stages.** The resume wire contract (§4.10 for the frontend); the `pending-selection` shape; the rule that `resumeData` is validated against the tool's own `resumeSchema` on the server.
 
+> **Departures from this stage as written, recorded 2026-08-25.**
+>
+> **1. Three of the seven tasks were already done, and the stage is correspondingly smaller.** This section was written before stages 0 and 2 ran, and both pulled work forward. Task 2 (the five supply ids in `ToolResultShieldProcessor`'s allowlist) landed in stage 0; task 6 (the supply sentence in `renderToolGuidance` and the rewritten Honesty block) landed across stages 0 and 2; and the DoD's fifth box — the shield spec asserting the five ids are trusted and that a namespaced `somesupplier_search_stays` is **not** — was already green before this stage started. Task 1 was built in stage 2 apart from the two defects in departure 2. What stage 3 actually did is the bind, those two fixes, two services, two routes, the e2e and the documents.
+>
+> **2. `checkAvailability` returns a sold-out option rather than `null`, and the resume branch was reading it wrong.** `resumeWithChoice` tested `if (!option)`, but the source answers `null` only for an id it cannot parse; for one it can, it returns the option **re-quoted, including one that has become `sold_out`** (`simulated-supply-source.ts`, `quoteOption`). So a sold-out room was accepted as the traveller's confirmed choice and would have been handed to stage 4's `create_booking`. The test is now on `availability !== 'available'`. Stage 1's departure 10 and `CLAUDE.md` §4.10 both warned about exactly this, which is the reason it was found on the first day rather than in stage 4 — **the warning worked**, and it is worth noting because that is the whole point of writing them.
+>
+> A second defect sat behind it. The failure branch returned `options: []` where this section asks for "the remaining options", and `toModelOutput` ignored `options` on the `!ok` path anyway — so an agent instructed by `GONE` to "offer the remaining ones" had none to offer and no way to see them. Both were fixed together: `gone()` re-searches and filters out the chosen id, and the renderer lists what is left. All three specs were **proven to fail first**.
+>
+> **3. There is no `ResumeService`, because the shared part turned out to be smaller than the plan assumed.** Task 3 asks for `requireSuspendedCall` with `ApprovalsService` refactored onto it. What is genuinely common between an approval and a selection is only the *finding* — prove the thread is the caller's, ask storage with the resource id from the JWT, sort newest-first — so that is `SuspendedRunsService.list()`, and each family keeps its own predicate in its own service. The plan's own §5 reconciliation note is why: `args` and `suspendPayload` are mutually exclusive, so a shared predicate would have silently skipped every selection. `ApprovalsService.pendingCallOf` already led with `requiresApproval`, so it needed no correction — only the note saying it must not be merged.
+>
+> **4. `resumeData` is validated against a static registry, never against `agent.listTools()`.** The plan says the schema is "looked up by `toolCall.toolName` from the agent's tool set". Doing that literally resolves the agent's *dynamic* `tools` function, which awaits `loadMcpTools()` — so on a cold process a resume request would spawn `npx -y @mapbox/mcp-server` and wait for a registry download before it could reject a malformed body (§4.6.15), the same cost that made `capabilities.maps` read configuration (§4.10.9). `travel-supply/selection.ts` holds the contracts instead. It is also *more* correct: only tools this project wrote can suspend, so a registry can only ever find the right answer. It is a `Map` rather than an object literal because the key comes from a stored snapshot and `literal['constructor']` is truthy — measured, all four of `constructor`/`toString`/`__proto__`/`hasOwnProperty` resolve on a literal and none on a `Map`.
+>
+> **5. `pending-selection` answers 200 with `{ pending: null }`, not the 404 task 5 specifies.** Its twin `pending-approval` already does, and `approval.dto.ts` carries the argument: "is anything waiting?" is one question and deserves one response shape (§4.5.28). Two neighbouring routes with two contracts is a difference a client learns for nothing, and the client that would pay for it is this project's own frontend in stage 5.
+>
+> **6. No `resume.controller.ts`.** `POST /agent/chat/resume` joined `chat/approval` in `ChatController`, and `GET :id/pending-selection` joined `pending-approval` in `ThreadsController`. A second controller on the same `agent` prefix is legal and confusing, and each new route belongs beside its twin.
+>
+> **7. Another traveller gets 403, not the 404 task 7 predicts.** Thread ownership is proved before the run is ever looked up, and `requireOwned` has answered 403 for someone else's thread since phase 2. The unexpressibility claim is still true and is simply the *inner* of two checks: even for a thread they owned, `listSuspendedRuns` is filtered by the resource id from the caller's own JWT. The e2e asserts the 403 and says why.
+>
+> **8. `search_activities` multi-select is CUT**, as this stage's named cut-first item, with the owner's agreement. Activities return as an ordinary tool result and the agent proposes them in prose; stays alone carry the selection demonstration. The thesis sentence: *option selection is demonstrated on accommodation, where a choice between four priced alternatives is a real decision; activities are returned as a shortlist because selecting several of them is the same mechanism with a longer answer, not a different one.* `SelectionContract.chosenIds` returns an **array** precisely so multi-select is a second registry entry rather than a change to the service that consumes it.
+>
+> **9. The provider is bound, and the browser consequence is accepted rather than solved.** `mastra.provider.ts` now builds `createSimulatedSupplySource({ seed })` when `SUPPLY_PROVIDER` is `simulated`, which is the default — so from this commit a stay search pauses a real chat turn, and the cards that answer it are stage 5. Until then the frontend shows a tool call that never finishes (§4.10.2). Chosen deliberately over deferring the bind again, because this stage's live-turn DoD needs the production path; frontend work meanwhile uses `SUPPLY_PROVIDER=off` or the `?stream=` fixtures.
+
 **DoD.**
-- [ ] `agent-selection.e2e-spec.ts` green, including the four negative cases (**mock**).
-- [ ] Approval e2e unchanged and green after the `ResumeService` refactor (**mock**).
-- [ ] Two live turns against real Gemini: one search that suspends, one resume — recorded in the plan with the exact part sequence observed (**live, 2 turns**). This is the only check that proves the real model calls the tool with a portable schema and that the suspend payload survives the real pipeline.
-- [ ] `openapi.json` 25 paths / 32 operations (two new routes), both export scripts run; `04-api-contract.md` §6 gains the resume route and the pending-selection route with the 400/404 vocabulary.
-- [ ] `tool-result-shield.spec.ts` asserts the five supply tools are trusted and an unknown `supply_`-prefixed name is not (**unit**).
+- [x] `agent-selection.e2e-spec.ts` green, including the four negative cases (**mock**) — **20 specs, green first run**, and more than four negatives: an unoffered id, unreadable `resumeData`, a body naming a user, another traveller, an empty thread, a second answer, and an approval-pending run in the *same tool set*.
+- [x] Approval e2e unchanged and green after the `ResumeService` refactor (**mock**) — `agent-approval.e2e-spec.ts` was not edited at all, which is the evidence.
+- [x] Two live turns against real Gemini: one search that suspends, one resume — recorded with the exact part sequence observed (**live, 2 turns**) — 2026-08-25, see below.
+- [x] `openapi.json` 25 paths / 32 operations (two new routes), both export scripts run; `04-api-contract.md` §6 gains the resume route (§6.11) and the pending-selection route (§6.10) with the 400/404 vocabulary.
+- [x] `tool-result-shield.spec.ts` asserts the five supply tools are trusted and an unknown `supply_`-prefixed name is not (**unit**) — already green from stage 0/2; verified rather than written.
+
+> **The live run, 2026-08-25, `google/gemini-3.6-flash`. Two turns, exactly as budgeted.**
+>
+> **Turn 1** (`POST /agent/chat`, 49.9 s) — *"Putujem u Lisabon 10. oktobra, ostajem 3 noći, nas dvoje. Budžet oko 90 evra po noći. Gde da odsednem?"*
+>
+> ```
+> start → start-step → tool-input-start → tool-input-delta → tool-input-available
+>   → data-agent-step ×3 → tool-output-available → finish-step
+>   → start-step → tool-input-start → tool-input-delta → tool-input-available
+>   → data-tool-call-suspended
+> ```
+>
+> Four things in that one line are worth keeping. The model called **`get_weather_forecast` first** and `search_stays` second, unprompted — the two steps are visible, and the transcript confirms both tool names. **Risk 4 is discharged**: the real provider accepted `SearchStaysInputSchema` and called the tool, which is the failure class §4.6.69 describes and which no mock can detect. The stream **ends on the suspend part** — there is no `finish`, because the turn has not finished. And the payload is the designed one: `query` echoing the resolved `{destination: "Lisabon", checkIn: "2026-10-10", nights: 3, guests: 2}`, a prompt sentence, and four options — of which the fourth was **`over_budget`, flagged with `"140 EUR a night, above the 90 EUR you mentioned."`** That is stage 1's imperfect-option ranking rule (§4.10.20) working end to end against a live model, and it is the card the agent has to explain.
+>
+> **Between the turns, at no model cost**: `pending-selection` returned the identical option ids out of the snapshot and **no `runId`**; and all three negative controls answered **400 `VALIDATION_FAILED`** — an id that was never offered, unreadable `resumeData`, and a body carrying `userId`.
+>
+> **Turn 2** (`POST /agent/chat/resume`, 22.5 s), choosing the second card:
+>
+> ```
+> tool-output-available → finish-step → start-step
+>   → text-start → text-delta ×12 → text-end → finish-step → finish
+> ```
+>
+> **No `start` chunk**, so the continuation merges into the assistant message already on screen — §4.10.5 confirmed on a *live* pipeline rather than a mock. And it opens on `tool-output-available` with **no preceding `tool-input-available`**: Mastra #11531 is still open for ordinary tools, exactly as stage 0 measured, and still harmless because `useChat` holds the tool part from the opening turn. Afterwards `pending-selection` was `null` and a second answer was **404**.
+>
+> The reply itself is the check no assertion could make: the agent named the chosen option with its price and total, described the neighbourhood, and volunteered *"Smeštaji, cene i dostupnost dolaze iz naša simuliranog kataloga… ne pravi se stvarna rezervacija"* — the rewritten Honesty block (§4.10.32) doing its job unprompted, in Serbian, on the first live turn that could exercise it.
+>
+> **Two facts came out of the database afterwards, neither of them sought.** `data-tool-call-suspended` appears in **zero** `mastra_messages` rows for that conversation, which is the live proof that `pending-selection` is the only reload source rather than a convenience. And once the selection *was* answered the tool part reached `state: "result"` normally — so the frozen `input-available` state is a property of the **pending** window alone, which is a sharper claim than the one written into `04-api-contract.md` §6.10 first, and that sentence was corrected in the same commit.
 
 ### Stage 4 — `bookings` table, holds, approval-gated booking
 
@@ -606,6 +656,54 @@ Each stage lists goal, tasks, files, the **cut-first** item, what it settles for
 3. *"Book it and add it to my trip."* — approval card with option, dates, total. Approve. *(2 turns)*
 4. Open **Bookings**: one confirmed row; open the trip: the stay listed on day 1. Set `SUPPLY_PROVIDER=off`, restart, ask the same question: the agent says it cannot search stays — and says so because the tool is absent, not because it was told to.
 
-## Appendix B — Resume wire contract (for `CLAUDE.md` §4.11 when settled)
+## Appendix B — Resume wire contract
 
-To be filled from stage 0 and 3 recordings: chunk name, part names and `transient` flags, tool part `state` while suspended, request/response of `POST /agent/chat/resume` and `GET /agent/threads/{id}/pending-selection`, the 400/404 vocabulary, and whether the continuation carries a `start` chunk.
+**Settled.** Recorded from stage 0's mock-driven spec and stage 3's two live turns
+(2026-08-25), not from documentation. The canonical version for a client author is
+`04-api-contract.md` §6.10 and §6.11; this is the compressed form.
+
+**When the run pauses.** Mastra emits one `tool-call-suspended` chunk;
+`toAISdkStream` turns it into exactly **one** v6 part, `data-tool-call-suspended`,
+carrying `{ state, runId, toolCallId, toolName, suspendPayload, resumeSchema }`.
+There is **no second part** — the two-part treatment is special-cased for
+approvals only — and **no `transient` flag**, so it does reach `message.parts`
+live. The stream then **ends**: no `finish`, because the turn has not finished.
+
+**The tool part is never touched.** It stays at `input-available` for as long as
+the run is pending, which is indistinguishable from a call still running;
+`ai@6`'s tool-part `state` union has no `suspended` member, so this is structural
+rather than an omission. Once the selection is answered it reaches `result`
+normally.
+
+**Nothing `data-*` is persisted.** Confirmed in SQL on the live conversation:
+`data-tool-call-suspended` appears in zero `mastra_messages` rows. So a reloaded
+page has exactly two sources and they do not overlap — **live → the data part,
+reloaded → `GET /agent/threads/{id}/pending-selection`**.
+
+**Recovering it.** `GET /agent/threads/{id}/pending-selection` → **200 either
+way**, `{ pending: null }` when nothing waits, otherwise
+`{ toolCallId, toolName, suspendPayload, suspendedAt }`. No `runId`. A run waiting
+on an *approval* is `null` here and is served by `pending-approval` instead.
+
+**Answering it.** `POST /agent/chat/resume` with
+`{ threadId, toolCallId?, resumeData }` — `strictObject`, **no `runId`**, the run
+found from the thread and the caller's JWT. `resumeData` is validated twice: once
+against the paused tool's `resumeSchema`, looked up by the tool name *from the
+snapshot*, and once against the option ids the run actually offered. Both before
+the stream begins, which is what makes them envelopes.
+
+**Vocabulary.** 400 `VALIDATION_FAILED` — the pending call wants an approval,
+`resumeData` does not fit the tool, the chosen option was never offered, or the
+body carries an unknown key. 403 — the thread is another traveller's. 404 —
+no such thread, nothing waiting, already answered (the snapshot is deleted), or
+the run is waiting on an approval rather than a selection. 503
+`MODEL_UNAVAILABLE` — the provider failed the resumed turn before producing
+anything.
+
+**The continuation.** Carries **no `start` chunk**, so it merges into the
+assistant message already on screen. It opens on `tool-output-available` with
+**no preceding `tool-input-available`** (Mastra #11531, still open for ordinary
+tools) — harmless because `useChat` keeps the tool part from the opening turn,
+but it means **stage 5 must not resume from an empty transcript**. `X-Thread-Id`
+is always present: a resumed turn runs no input processors, so it can neither be
+refused nor withdrawn.

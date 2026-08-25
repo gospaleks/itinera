@@ -1091,6 +1091,58 @@
           }
         },
         {
+          "name": "Answer a tool that is waiting for the traveller to choose",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"threadId\": \"{{threadId}}\",\n  \"toolCallId\": \"{{toolCallId}}\",\n  \"resumeData\": \"{{resumeData}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/agent/chat/resume",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "chat",
+                "resume"
+              ]
+            },
+            "description": "Continues a turn that paused to offer a set of options — a stay search shows what it found and waits — and streams the rest of it in the same AI SDK UI message format, so a client appends it to the assistant message it was already rendering. **This is not the approval route.** An approval asks whether a change may be committed and is answered with a boolean at POST /agent/chat/approval; a selection asks which of several options the traveller wants, and is answered here with the tool’s own `resumeData`. Sending one to the other is 400. Like the approval route, the run is found from the thread and the caller, so there is no `runId` field and answering another user's selection is not expressible. The chosen option is checked against the options the run actually offered, read from its stored snapshot rather than from the request."
+          }
+        },
+        {
           "name": "List the caller's conversations",
           "event": [
             {
@@ -1344,6 +1396,45 @@
               ]
             },
             "description": "Answers 200 either way: `pending` is null when nothing is waiting, and otherwise carries the tool name and the exact arguments that will run if the call is approved. Those arguments come from the run’s stored snapshot rather than from the client, so a browser that was reloaded — or that reconnected to a different instance after a restart — can re-render the confirmation dialog showing the real change at stake. Answer it with POST /agent/chat/approval."
+          }
+        },
+        {
+          "name": "Read the options this conversation is waiting for a choice on",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": []
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/agent/threads/{id}/pending-selection",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "agent",
+                "threads",
+                "{id}",
+                "pending-selection"
+              ]
+            },
+            "description": "The twin of pending-approval, and answers 200 either way for the same reason: `pending` is null when nothing is waiting. Otherwise it carries the paused tool’s own `suspendPayload` — the options, what was searched for, and a sentence to show above them — out of the run’s stored snapshot. **A reloaded page has no other source.** The options are streamed live as a `data-tool-call-suspended` part, and no `data-*` part survives a history read, while the tool call itself stays frozen at `input-available` because nothing mutates it. So a browser that was refreshed mid-choice would otherwise show a call that never finishes. Answer it with POST /agent/chat/resume."
           }
         }
       ]
