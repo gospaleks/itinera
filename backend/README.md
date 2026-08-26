@@ -45,8 +45,10 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 | `npm run eval:mcp` | Measure the native REST tool against the same service over MCP |
 | `npm run demo:injection` | Run the three prompt-injection attacks against the real model |
 | `npm run verify:mapbox` | Spawn the real Mapbox MCP server and exercise it |
-| `npm run mcp:travel-profile` | Run this project's own MCP server over stdio |
+| `npm run mcp:travel-profile` | Run the `travel-profile` MCP server over stdio |
 | `npm run verify:mcp-server` | Prove that server standards-compliant with MCP Inspector |
+| `npm run mcp:travel-supply` | Run the `travel-supply` MCP server over stdio |
+| `npm run verify:supply-server` | The same proof for the second server |
 | `npm run openapi:export` | Rebuild and write `openapi.json` |
 | `npm run postman:export` | Regenerate the Postman collection from `openapi.json` |
 
@@ -108,12 +110,62 @@ from the model. `docs/adr/0003-stdio-first-custom-mcp-server.md` is the full
 argument; the short version is that the stdio process has no import path to
 `UsersService` at all, and a test walks the import graph to keep it that way.
 
-`eval:scope` calls a **real** language model. It runs 30 labelled queries through
+## The second MCP server: `travel-supply`
+
+`travel-supply` is the phase-5 server, and it exists to show that the pattern
+behind the first one generalises rather than having been a one-off. It advertises
+five tools (`search_stays`, `search_activities`, `check_availability`,
+`hold_option`, `create_booking`), two static resources, a booking template with
+per-booking enumeration, and one prompt. `npm run verify:supply-server` is its
+Inspector proof, the twin of `verify:mcp-server`.
+
+Two of its claims are only checkable there, and both would fail quietly
+elsewhere. **`search_stays` must *return* rather than suspend** over stdio — a
+regression would hang the client rather than fail it, because nothing on that
+transport can answer a paused run. And **`create_booking` goes through ungated
+with `requireApproval: true` declared**, which is not a defect but the evidence:
+an MCP `tools/call` handler never reads that field, so the approval gate is a
+property of the agent runtime and not of the tool. Declaring it anyway is what
+makes the asymmetry visible in the code.
+
+The same tool definitions serve the agent in-process, where `search_stays`
+*does* suspend and `create_booking` *is* gated, and where `create_booking`
+additionally accepts a `tripId` — a field that **does not exist in the schema
+the MCP server advertises**, because over stdio there is no caller whose trip
+ownership could be checked. One tool, two input schemas, chosen by what the
+transport can honour. That is the ADR-0003 pattern applied a third time, and
+[`docs/adr/0006`](../docs/adr/0006-two-levels-of-human-control.md) is the
+argument for the pause it cannot carry.
+
+Behind all of it is a **seeded simulation**, not a mock: ten curated
+destinations, prices that move with season, weekend, lead time and length of
+stay, and reproducible sold-out and minimum-stay cases. `SEED` fixes it, so the
+same query on the same day gives the same answer on any machine.
+`SUPPLY_PROVIDER=off` removes the tools entirely — not a null object, an absence
+— and the agent then says it cannot search stays because the tool is not there,
+rather than because it was told to say so.
+
+```bash
+npm run build
+npx @modelcontextprotocol/inspector@1.0.1 node dist/scripts/travel-supply-stdio.js
+```
+
+## Measurement scripts
+
+`eval:scope` calls a **real** language model. It runs 36 labelled queries through
 `AGENT_MODEL_LITE` and reports accuracy, the two error kinds separately, and
 whether the detected language was right. It is deliberately not part of
-`npm test`: thirty live calls per suite run would be non-deterministic and would
-exhaust the free tier. It paces itself at one request every 4.5 seconds for that
-reason and takes about two and a half minutes.
+`npm test`: thirty-six live calls per suite run would be non-deterministic and
+would exhaust the free tier. It paces itself at one request every 4.5 seconds for
+that reason and takes about three minutes.
+
+Six of those cases are about **travel supply**, and they are there because the
+classifier refused a real booking. The set was written when the agent could only
+plan a trip; when the booking tools shipped, a live request carrying an option id
+was classified out of scope and never reached the chat model, while the eval went
+on reporting a clean figure for a question nobody was asking. When a capability
+ships, the set that measures the guardrail in front of it is part of the
+capability.
 
 `eval:mcp` is the phase-3 measurement: the **same** upstream service —
 Frankfurter v2 — reached as a native REST call and over MCP, so that transport is
@@ -194,6 +246,8 @@ changes, both change.
 | Tokens | `EMAIL_VERIFICATION_TTL_HOURS`, `PASSWORD_RESET_TTL_MINUTES` |
 | Email | `MAIL_HOST`, `MAIL_PORT`, `MAIL_SECURE`, `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_FROM_NAME`, `MAIL_FROM_ADDRESS` |
 | Agent | `AGENT_MODEL`, `AGENT_MODEL_LITE`, `AGENT_MODEL_FALLBACK`, `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENROUTER_API_KEY` |
+| MCP | `MAPBOX_ACCESS_TOKEN` (optional) |
+| Travel supply | `SUPPLY_PROVIDER` (`simulated` \| `off`), `SEED` |
 
 The schema enforces security floors, not just types: JWT secrets of at least 32
 characters that must differ from each other, argon2 parameters at or above the
@@ -245,6 +299,37 @@ Every emailed link is single use, and issuing a new one retires the outstanding
 one. Unknown, expired, wrong-type and already-spent tokens are one
 indistinguishable `INVALID_TOKEN`.
 
+**A chat turn can pause, in two different ways, and each is answered on its own
+route.** `POST /agent/chat` streams a turn; if the agent proposes a write
+(`update_preferences`, `save_trip`, `create_booking`) the run suspends and the
+answer is `POST /agent/chat/approval` with a boolean. If instead it offers a
+*choice* — `search_stays` returning four options — the run suspends differently
+and the answer is `POST /agent/chat/resume` carrying the chosen id. Both stream
+the continuation back exactly as the opening turn did, and both merge into the
+assistant message already on screen.
+
+**The client never sends a run id on either.** It names a conversation; the
+server finds the pending run from storage, filtered by the id the JWT produced.
+Answering somebody else's pause has no field to travel through. A page reloaded
+mid-pause recovers through `GET /agent/threads/{id}/pending-approval` or
+`…/pending-selection`, each answering 200 with `{ pending: null }` when it is not
+the one waiting. [ADR-0006](../docs/adr/0006-two-levels-of-human-control.md) is
+why there are two primitives rather than one.
+
+**Bookings are the durable record, and the gate is the only door.**
+`create_booking` is approval-gated, so `GET /bookings` is empty while an approval
+is pending and holds a row the moment it is answered — there is no
+`POST /bookings`. A booking stores a **snapshot** of the option, so the catalogue
+can be re-seeded or replaced and a booking still says what was booked.
+`DELETE /bookings/{id}` cancels: the row survives, marked `cancelled`, because
+the record of what happened is the point.
+
+**A hold expires lazily.** Nothing sweeps the table and there is no scheduler in
+this project. A hold lapses at the moment somebody reads it, evaluated as one
+conditional `UPDATE` that decides and writes at once — so two readers at
+different clocks cannot disagree about whether it was live, and a lapsed hold is
+never quietly confirmed at a price that has since moved.
+
 ## Postman
 
 [`postman/`](postman/) holds a collection and an environment, both generated by
@@ -267,7 +352,7 @@ in the file's own header comment.
 
 | URL | |
 |---|---|
-| <http://localhost:3000/api/v1> | API — `auth`, `users`, `health`, `agent` |
+| <http://localhost:3000/api/v1> | API — `auth`, `users`, `health`, `agent`, `trips`, `bookings` |
 | <http://localhost:3000/api/docs> | Swagger UI |
 | <http://localhost:3000/api/docs-json> | OpenAPI document |
 | <http://localhost:8025> | Mailpit, captured email |

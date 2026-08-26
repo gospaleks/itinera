@@ -21,10 +21,23 @@ the numbers mean, which is the part a regenerated table cannot carry.
 | Experiment | Script | Artefacts |
 |---|---|---|
 | Native REST vs MCP, same upstream service | `npm run eval:mcp` | `native-vs-mcp.md`, `native-vs-mcp.csv` |
-| Scope-guardrail accuracy | `npm run eval:scope` | console only — 29/30, recorded in `CLAUDE.md` §4.5.54 |
+| Scope-guardrail accuracy | `npm run eval:scope` | console only — **35/36**, recorded in `CLAUDE.md` §4.10.76 |
 
 Both live outside `npm test`, for the same reason: they are network-bound,
 quota-metered, and non-deterministic day to day. `npm test` stays offline.
+
+> **An eval set written against the capabilities that existed is one that
+> expires, and this directory has an instance of it.** The scope set was written
+> in plan 02, when the agent could plan a trip and nothing else. Phase 5 gave it
+> a booking tool, and the first live booking turn was classified `out_of_scope`
+> and never reached the chat model — while the set, containing no booking or
+> selection phrasing at all, went on reporting 29/30. The figure was not wrong;
+> it was answering a question nobody was asking any more. Phase 5 stage 6 added
+> six supply cases, one line to the classifier's in-scope list, and re-measured.
+> The general rule, and it is the same shape as the static boundary spec that
+> knew only the modules that existed (`CLAUDE.md` §4.6.60): **when a capability
+> ships, the set that measures the guardrail in front of it is part of the
+> capability.**
 
 ---
 
@@ -198,7 +211,58 @@ against a deliberately uncooperative fake.
 
 ---
 
-## 3. Reproducing
+## 3. What phase 5 does not measure, and why
+
+Phase 5 added option selection through a tool suspend. The obvious thing to
+measure would be its latency, and **that number would be dishonest**, so it is
+not taken.
+
+A suspend's wall clock spans a human deciding. Between the cards appearing and
+the choice arriving there is a person reading four options, and the median of
+that is a fact about travellers rather than about the mechanism. Worse, the
+boundary ADR-0004 argues for — measure the *tool call*, not the turn — does not
+exist here: a suspending tool **returns nothing**. `execute` calls `suspend()`,
+the run ends, and the same `execute` is entered again on a later HTTP request.
+There is no interval whose two ends are both the system's.
+
+What *is* honest to state is the **storage cost**, because it is entirely the
+system's and it is paid whether or not anyone ever answers. A suspended run
+persists its payload into `mastra_workflow_snapshot`, where it sits until the
+run is resumed or abandoned:
+
+> **Measured 2026-08-26.** The option payload for a **four-option** stay search,
+> taken from wire output recorded by `backend/test/selection-wire.e2e-spec.ts`:
+> **1 211 bytes**, or about **266 bytes per option card**.
+>
+> The whole persisted run state, sampled live from `mastra_workflow_snapshot`
+> while a search was actually paused: **36 443 bytes** on the `agentic-loop` row
+> and **99 082** on `executionWorkflow`.
+
+**The interesting part is the ratio, and it is the opposite of what the design
+worried about.** §5 of the plan constrains the suspend payload to what a card
+needs, on the reasoning that it is persisted and therefore costly. It is
+persisted, and it is **not** what costs: at ~266 bytes an option, four cards are
+roughly **1 %** of the run state Mastra writes beside them. A snapshot carries
+the whole run — message history, tool calls, provider metadata — so the price of
+pausing is dominated by *pausing*, not by what is being chosen between. The
+constraint is still right, for prompt-token reasons and for what a client has to
+render; it simply is not a storage argument.
+
+Two caveats, because both figures deserve them. The two numbers are **taken at
+different boundaries and are not a subtraction** — the payload is measured in
+isolation, the snapshot totals are whole-run and depend on how long the
+conversation was. And the live sample happened to hold **one** option rather than
+four, for the reason in the walk's record below, which is why the per-option
+figure is taken from the recorded fixture instead.
+
+The row is not swept: a snapshot is deleted when its run finishes, so an
+abandoned choice holds its bytes until something clears it. At demonstration
+scale that is irrelevant; it is recorded because it is the quantity that would
+stop being irrelevant first.
+
+---
+
+## 4. Reproducing
 
 ```bash
 docker compose up -d          # from the repository root

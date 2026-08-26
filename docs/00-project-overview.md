@@ -152,23 +152,48 @@ stdio connection carries no per-request identity. The agent reads the signed-in
 caller's own rows through the same tools, bound to different data sources.
 [`docs/adr/0003`](adr/0003-stdio-first-custom-mcp-server.md) is the argument.
 
-### 4.4 Travel supply *(phase 5, in progress)*
+### 4.4 Travel supply *(phase 5 — built)*
 
 A simulated catalogue of stays and activities with deterministic pricing and
 availability, plus a booking flow that never touches real money. **Flights are
 out of scope**, by decision with the supervisor's constraints in mind: stays and
 activities carry the same demonstration at less than half the data work.
 
-Two things are true so far, and the second is the one worth stating in the
-thesis. The **seam** exists: supply reaches the agent through one interface
-(`SupplySource`) behind one environment variable, so the simulated catalogue can
-be switched off entirely or replaced by a real provider without touching a tool,
-a route, a schema or a screen. And the **selection mechanism** is proven on the
-installed framework: a search *suspends the agent run*, the interface renders the
-options, the user picks one, and the run continues with their choice — which is
-`§3.1` item 6, "where the agent is not confident, it presents options instead of
-choosing", implemented as a framework guarantee rather than a prompt instruction.
-The catalogue behind it is still to be built.
+**Three things exist, and the middle one is what the thesis argues from.** The
+**seam**: supply reaches the agent through one interface (`SupplySource`) behind
+one environment variable, so the catalogue can be switched off entirely or
+replaced by a real provider without touching a tool, a route, a schema or a
+screen. The **selection mechanism**: a search *suspends the agent run*, the
+interface renders the options as cards, the traveller picks one, and the run
+continues with their choice — which is `§3.1` item 6, *"where the agent is not
+confident, it presents options instead of choosing"*, implemented as a framework
+guarantee rather than as a prompt instruction. Together with the approval gate it
+gives the system **two distinct levels of human control**, which is the phase's
+contribution and is argued in
+[`docs/adr/0006`](adr/0006-two-levels-of-human-control.md). And the **record**: a
+`bookings` table the traveller owns, written only through the approval gate, with
+a snapshot of the option so the catalogue can be re-rolled or replaced and a
+booking still says what was booked.
+
+The catalogue is a seeded generator over ten curated destinations, reproducible
+from a single `SEED`: the same query on the same day returns the same
+prices, and it carries the four levers hotel revenue management actually uses —
+season, weekend, lead time and length of stay. A **second custom MCP server**,
+`travel-supply`, exposes the same tools over stdio.
+
+**One limitation is worth naming, because the thesis should state it rather than
+be asked about it:** a stay reported as sold out is a *seeded roll for that
+query*, not a consequence of an earlier traveller having taken the room. There is
+no capacity calendar, so holds do not deplete inventory. The simulation is
+faithful about *pricing dynamics* and deliberately not about *contention*, which
+is the right trade for a demonstration and would be the wrong one for a
+benchmark. A per-day capacity ledger is recorded as further work.
+
+A hold expires **lazily** — it lapses at the moment somebody reads it, evaluated
+as one conditional `UPDATE` — so nothing sweeps the table and there is no
+scheduler in this project. Two readers at different clocks cannot disagree about
+whether a hold was live, because the transition is written back rather than
+recomputed on the way out.
 
 A **Booking.com MCP server** is under consideration as the eventual real
 provider, and is recorded here as a candidate rather than a plan: its

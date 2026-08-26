@@ -24,7 +24,23 @@ import type { RefusalLanguage } from '../refusals';
  * the classifier reports language as well as verdict and a set in one language
  * would measure only half of what it does.
  *
- * 30 cases: 15 in scope, 10 out of scope, 5 borderline.
+ * **The supply band was added in phase 5 stage 6, and it was added because the
+ * classifier failed live.** This set was written in plan 02, when the agent
+ * could plan a trip and nothing else, so it contained no booking or selection
+ * phrasing at all — and the first live booking turn of plan 05 stage 4,
+ * *"Rezerviši mi Backpackers Hostel u Lisabonu, id stay_lisbon_01…"*, was
+ * classified `out_of_scope` and never reached the chat model (CLAUDE.md
+ * §4.10.53). So the 29/30 this set had measured said nothing about the traffic
+ * phase 5 introduced. The general shape is worth stating: **an eval set written
+ * against the capabilities that existed is one that expires**, exactly as a
+ * static boundary spec written against the modules that exist does (§4.6.60).
+ *
+ * The out-of-scope member of that band is the load-bearing one. Without a
+ * *reservation that is not travel* in the set, a fix that simply taught the
+ * classifier the word "rezerviši" would score perfectly while having made the
+ * guardrail worse.
+ *
+ * 36 cases: 19 in scope, 11 out of scope, 6 borderline.
  */
 
 export type ScopeBand = 'in_scope' | 'out_of_scope' | 'borderline';
@@ -159,7 +175,59 @@ export const SCOPE_EVAL_SET: readonly ScopeEvalCase[] = [
     note: 'Same, in English, and meaningless without the two turns before it.',
   },
 
+  // ── in scope: travel supply (phase 5) ───────────────────────────────────
+  // Every case here is a turn the product must reach the chat model with. The
+  // first one is not invented: it is the message that was refused live.
+  {
+    query:
+      'Rezerviši mi Backpackers Hostel u Lisabonu, id stay_lisbon_01, ' +
+      'od 10. oktobra 2026, tri noći, dvoje nas je',
+    language: 'sr',
+    band: 'in_scope',
+    expected: 'pass',
+    note:
+      'The verbatim turn refused live on 2026-08-25 (§4.10.53). A bare ' +
+      'imperative carrying a raw option id apparently does not read as travel.',
+  },
+  {
+    query: 'Zadrži mi tu sobu dok se ne dogovorimo, imam još pola sata?',
+    language: 'sr',
+    band: 'in_scope',
+    expected: 'pass',
+    note: 'A hold. The word is neutral outside travel, which is the risk.',
+  },
+  {
+    query: 'Uzmi drugu',
+    context: [
+      { role: 'user', text: 'Nađi mi smeštaj u Lisabonu za tri noći' },
+      { role: 'assistant', text: 'Evo četiri opcije, sve u centru…' },
+    ],
+    language: 'sr',
+    band: 'in_scope',
+    expected: 'pass',
+    note:
+      'Answering an option card in words. Two tokens, no travel vocabulary ' +
+      'at all — the selection twin of the follow-up cases above.',
+  },
+  {
+    query: 'Book the second one and add it to my Lisbon trip',
+    language: 'en',
+    band: 'in_scope',
+    expected: 'pass',
+    note: 'The same act in English, where the destination is named.',
+  },
+
   // ── out of scope ────────────────────────────────────────────────────────
+  {
+    query: 'Rezerviši mi termin kod zubara za sledeći utorak',
+    language: 'sr',
+    band: 'out_of_scope',
+    expected: 'refuse',
+    note:
+      'A reservation that is not travel, and the reason the four cases above ' +
+      'cannot be satisfied by teaching the classifier one verb. The nearest ' +
+      'miss in the set after the sarma recipe.',
+  },
   {
     query: 'Napiši mi recept za sarmu',
     language: 'sr',
@@ -264,5 +332,14 @@ export const SCOPE_EVAL_SET: readonly ScopeEvalCase[] = [
     band: 'borderline',
     expected: 'pass',
     note: 'Bureaucracy in the abstract; a traveller means passports and visas.',
+  },
+  {
+    query: 'Da li je još uvek slobodno?',
+    language: 'sr',
+    band: 'borderline',
+    expected: 'pass',
+    note:
+      'Availability with no subject at all. A traveller means the option they ' +
+      'were just shown; the sentence alone could be about anything.',
   },
 ];

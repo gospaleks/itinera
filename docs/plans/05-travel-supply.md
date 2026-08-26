@@ -678,11 +678,40 @@ Each stage lists goal, tasks, files, the **cut-first** item, what it settles for
 
 **Cut-first.** The eval paragraph's optional figure.
 
+> **Departures from this stage as written, recorded 2026-08-26.**
+>
+> **1. Half of the task list was already done — the fifth stage running on this plan.** Task 2 in full: `05-security-model.md` already carried the bookings asset row, `create_booking` on trust boundary 6, and the entire block-quoted note on the selection payload as a future injection surface. Most of task 3: `02-tech-stack.md` §3.10 (GeoNames, `splitmix32`, the `@nestjs/schedule` reasoning), `01-architecture.md`'s module map and ERD row, `00-project-overview.md`'s §5 data rows and the Booking.com candidate. Task 5 entirely — all nine `[verify at install]` occurrences are the header, the reconciliation note, or struck through, and every stage carries a departure block. Task 6 — Appendix A exists. **This is the working agreement paying off rather than luck**: a document changes in the commit that changes the code it describes, so the end of a phase is a sweep instead of a debt. The corollary is now in `CLAUDE.md` §4.10.79 and it is aimed at phase 6: *read the audit before the task list.*
+>
+> **2. The scope-eval gap was a defect, not a documentation task, and the fix is one line.** §4.10.53 recorded that a live booking request was classified `out_of_scope`. The set gained **six** cases (30 → **36**: 19 in scope, 11 out of scope, 6 borderline), including the refused turn verbatim, and the classifier's in-scope list gained one line naming booking, holding and cancelling **and the option identifier explicitly** — "accommodation" was already there, so the identifier is the likely culprit. Re-measured on 2026-08-26: **35/36 = 97.2 %**, in scope **19/19**, out of scope **11/11**, borderline 5/6, **0 false passes**, language 12/12. The one failure is the same borderline case that failed at 29/30. **The out-of-scope member of the new band is the load-bearing one** — *"rezerviši mi termin kod zubara"* — without which a fix that taught the model one verb would have scored perfectly while making the guardrail worse.
+>
+> **3. Stage 1's cut-first item is confirmed cut, in code rather than from memory.** `simulation/quote.ts` draws `sold_out` against a probability scaled by the demand index, so there is no capacity calendar and holds do not deplete inventory. The thesis sentence is in `00-project-overview.md` §4.4: *the simulation is faithful about pricing dynamics and deliberately not about contention, which is the right trade for a demonstration and the wrong one for a benchmark.*
+>
+> **4. The eval's optional figure was kept, and the honest framing turned out to be the more interesting half.** `docs/eval/README.md` §3 now says what phase 5 **does not** measure and why: a suspend's wall clock spans a human deciding, and ADR-0004's tool boundary does not exist for it at all, because a suspending tool *returns nothing* — there is no interval whose two ends are both the system's. What is honest is the storage cost of a pending choice, taken from `mastra_workflow_snapshot`.
+>
+> **5. `backend/README.md` was stale for the whole phase** — zero mentions of supply, bookings, resume or selection — which no earlier stage noticed because nothing reads it during development. It gained the second MCP server, the two pause routes, the bookings and lazy-expiry paragraphs, and the two new configuration variables. Worth recording as a gap in the working agreement: the *numbered documents* were kept current stage by stage and the README was not.
+
 **DoD.**
-- [ ] ADR-0006 committed and registered.
-- [ ] Every document in task 3 updated in the same change as the code it describes; `CLAUDE.md` §2 table links plan 05 as complete and names no active plan.
-- [ ] Full suites green and counted (backend, frontend); `openapi.json`/Postman current; `verify:mapbox`, `verify:mcp-server`, `verify:supply-server` all pass on the closing date.
-- [ ] The `SUPPLY_PROVIDER=off` byte-identity spec from stage 0 still green — the switch was not eroded by five stages of work.
+- [x] ADR-0006 committed and registered in `adr/README.md` §5.
+- [x] The scope-eval gap closed: six supply cases, the classifier's one-line fix, re-measured at **35/36** with the band split and both error kinds recorded (§4.10.76).
+- [x] Every document in task 3 updated; `CLAUDE.md` §2 marks plan 05 complete and names **no active plan**; §4.11 written.
+- [x] Stage 1's cut-first item recorded as **cut**, with the sentence the thesis will use.
+- [x] Full suites green and counted: backend **720 unit + 261 e2e = 981**, frontend **9 files / 70 specs**; `openapi.json` re-exported with **no diff** at 27 paths / 35 operations, Postman regenerated; `verify:mapbox`, `verify:mcp-server` and `verify:supply-server` all pass on 2026-08-26; `tsc` still **12**.
+- [x] The `SUPPLY_PROVIDER=off` byte-identity spec still green — six assertions, so five stages of work did not erode the switch.
+- [x] **The demo walk was driven in-session on 2026-08-26 and it completed**, at **4 live turns** exactly as budgeted. Phase total **12 of ≤ 12**. Recorded below.
+
+> **The demo walk, 2026-08-26, `google/gemini-3.6-flash`, 4 turns.**
+>
+> **Turn 1** — *"Putujem u Lisabon od 10. do 13. oktobra 2026, dvoje nas je, budžet oko 90 evra po noći. Nađi mi smeštaj."* The run suspended and the panel rendered: *"Choose where to stay in Lisabon. 3 nights from 2026-10-10 for 2 guests."* The thread auto-titled itself *Smeštaj u Lisabonu oktobar*.
+>
+> **Turn 2** — the card selected and *Choose this* pressed. It flipped to **Chosen.**, the continuation merged into the same bubble, the agent called `check_availability`, confirmed the dates, and volunteered both the over-budget caveat and the simulation disclosure unprompted: *"podaci o smeštaju i cenama dolaze iz simuliranog kataloga, a rezervacija kroz ovaj sistem beleži plan u vašem profilu i ne predstavlja stvarnu rezervaciju kod smeštajnog objekta niti uključuje naplatu."*
+>
+> **Turns 3–4** — *"Rezerviši mi taj smeštaj."*, deliberately the bare Serbian imperative whose class was refused at stage 4. **It passed the classifier and reached the chat model**, which is stage 6's fix verified on the production path rather than only in the eval harness. `create_booking` suspended with the approval card; **`GET /bookings` held 3 rows with no `stay_lisbon_06` among them while it was pending, and 4 with `stay_lisbon_06` confirmed at 420 EUR after** — the gate proven on both sides for the second time in this phase.
+>
+> **Step 4, zero turns.** The bookings page showed the new row grouped under `Active`, with its city. With `SUPPLY_PROVIDER=off` and a restart, `GET /agent/status` reported `supply: false` and the sidebar read **Chat, Trips, Profile**. The agent's own answer was *not* spent a turn on: the byte-identity spec already proves the tools are absent and the prompt is identical to phase 4's in that mode, which is a stronger claim than one model answer.
+>
+> **One finding, and it is about the tool schema rather than the mechanism.** Turn 1 produced **one** card instead of four. The snapshot says why: the model sent `{"kind":"apartment", …}` — a filter the traveller never asked for, since *"nađi mi smeštaj"* names no property type — and Lisbon holds one apartment in the seeded catalogue, which happens to be over budget. So the selection worked exactly as designed, including the over-budget flag and its explanation sentence, on a choice of one. **An optional filter the model volunteers can collapse a choice to a non-choice**, which is a property of every optional narrowing parameter and not of this catalogue. Recorded as further work: either drop `kind` from `search_stays`' input schema, or have the tool widen the search when a filtered result set falls below the card count. It was not changed here — a schema change after the walk would need the walk again, and there was no turn left to spend.
+>
+> **Two operational notes for whoever repeats this.** `SUPPLY_PROVIDER=off` as a shell prefix does **not** reach the process through npm's Windows shim — put it in `.env`. And `.env` is not a watched source, so `start:dev` will not restart for it; the process must be killed, and killing the npm wrapper leaves the Nest child holding port 3000.
 
 ## 7. Risks & mitigations
 
@@ -723,15 +752,15 @@ Each stage lists goal, tasks, files, the **cut-first** item, what it settles for
 
 ## 10. Definition of Done (phase-level)
 
-- [ ] A second custom MCP server, `travel-supply`, exposes tools, resources and a prompt over stdio, Inspector-proven with `npm run verify:supply-server`.
-- [ ] `search_stays` suspends the agent run with options; the user's choice resumes it through `POST /agent/chat/resume`; a reload recovers the options from the snapshot; another user's run is unexpressible.
-- [ ] `create_booking` is approval-gated and is the only path a booking takes into existence; `bookings` is the user's durable record with a snapshot of what was booked.
-- [ ] `SUPPLY_PROVIDER=off` leaves the agent, prompt, suite and bundle byte-identical to phase 4's; nothing outside `mcp/travel-supply/` imports the simulation.
-- [ ] The catalogue is deterministic under `SEED`, carries season/weekend/lead-time/LOS dynamics and reproducible failure cases, and is sourced from an attributed offline dataset — never from Mapbox.
-- [ ] Every `[verify at install]` in §5 is resolved, every stage has its departure block, every cut-first item is either built or recorded as cut with the sentence the thesis will use.
-- [ ] ADR-0006 committed; `05-security-model.md`, `04-api-contract.md`, `01`/`02`/`00`, `06` §14.11 and `CLAUDE.md` §4/§7/§8 updated; `openapi.json` and Postman current.
-- [ ] Live verification total ≤ 12 turns, each recorded with date and outcome.
-- [ ] Full suites green on the closing date and counted.
+- [x] A second custom MCP server, `travel-supply`, exposes tools, resources and a prompt over stdio, Inspector-proven with `npm run verify:supply-server`.
+- [x] `search_stays` suspends the agent run with options; the user's choice resumes it through `POST /agent/chat/resume`; a reload recovers the options from the snapshot; another user's run is unexpressible.
+- [x] `create_booking` is approval-gated and is the only path a booking takes into existence; `bookings` is the user's durable record with a snapshot of what was booked.
+- [x] `SUPPLY_PROVIDER=off` leaves the agent, prompt, suite and bundle byte-identical to phase 4's; nothing outside `mcp/travel-supply/` imports the simulation.
+- [x] The catalogue is deterministic under `SEED`, carries season/weekend/lead-time/LOS dynamics and reproducible failure cases, and is sourced from an attributed offline dataset — never from Mapbox.
+- [x] Every `[verify at install]` in §5 is resolved, every stage has its departure block, every cut-first item is either built or recorded as cut with the sentence the thesis will use.
+- [x] ADR-0006 committed; `05-security-model.md`, `04-api-contract.md`, `01`/`02`/`00`, `06` §14.11 and `CLAUDE.md` §4/§7/§8 updated; `openapi.json` and Postman current.
+- [x] Live verification total ≤ 12 turns, each recorded with date and outcome.
+- [x] Full suites green on the closing date and counted.
 
 ---
 

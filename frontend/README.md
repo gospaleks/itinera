@@ -91,6 +91,32 @@ Scenarios are listed in
 whose fixtures are copied from live wire output. It is **development only** —
 guarded by `import.meta.env.DEV`, and verified absent from the production bundle.
 
+`?stream=selection` covers the option cards, and the selection fixture is not
+hand-written: `backend/test/selection-wire.e2e-spec.ts` records it from the real
+tool through the real stream under `RECORD_WIRE=1`, and its assertions run on
+every backend suite. So a change to the wire reddens a spec instead of rotting a
+fixture — which is what a hand-written approval fixture did in phase 4, where it
+had never worked because nothing compared it to reality.
+
+**There is deliberately no `?stream=booking`.** `create_booking` renders through
+the same `ApprovalCard` as every other gated write, so `?stream=approval` already
+exercises the component with a different tool name in an identical shape. A third
+fixture for a covered component is one nobody opens.
+
+## Bookings
+
+`/bookings` lists what the agent reserved, grouped `Active` / `Past`, with cancel
+behind a `ConfirmationDialog`; the rows also appear on the trip they belong to.
+The nav entry is filtered on `capabilities.supply` from `GET /agent/status`,
+while **the route stays registered whatever the capability says** — a 404 would
+turn a bookmark into a dead link, and the page degrades correctly on its own.
+
+The one moving part is a **hold counting down**, and it never relabels itself.
+Expiry is the server's to declare — it settles a lapsed hold as it answers a read
+— so past the deadline the client invalidates the list and renders whatever comes
+back. A client that decided expiry itself would show an expired badge on a hold
+that is still live whenever a browser clock ran fast.
+
 ## Testing
 
 `npm run test` runs a deliberately partial suite: the application boots, the

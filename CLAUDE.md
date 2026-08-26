@@ -39,7 +39,7 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md) | **Complete.** Read it for how phase 1 was built and why — every stage records what it settled for the ones after it. |
 | [`docs/plans/02-agent-core.md`](docs/plans/02-agent-core.md) | **Complete.** Read it for how the agent was built and why — Mastra runtime, streaming chat, memory threads, native tools, scope guardrail, tracing. Every stage records its departures from the written plan, and several correct it. |
 | [`docs/plans/03-mcp-integration.md`](docs/plans/03-mcp-integration.md) | **Complete.** Read it before touching anything MCP. Its §5 records which API facts were verified against installed packages and which turned out to be drift; every stage records its departures, and several correct the plan rather than the code. Stage 7 is closed as further work with a cost assessment. |
-| [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md) | **Active.** Travel supply, option selection via tool suspend/resume, simulated booking. Written outside the repository and verified at stage 0, which **corrected five of its §5 API facts and three of its file paths** — read the reconciliation note at the top of §5 and stage 0's departure block before trusting anything else in it. |
+| [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md) | **Complete.** Travel supply, option selection via tool suspend/resume, simulated booking. Written outside the repository and verified at stage 0, which **corrected five of its §5 API facts and three of its file paths** — read the reconciliation note at the top of §5 and stage 0's departure block before trusting anything else in it. On this plan a stage's departure block corrects the plan more often than not, and a stage's task list overstated the remaining work **five times running**. |
 | [`docs/plans/04-frontend.md`](docs/plans/04-frontend.md) | **Complete.** The record of *why* the frontend is built the way it is — stack decisions D1–D8, the verified wire contract, the Design blueprint. For *how* to write frontend code, read `06` below instead; it is the finalised authority and this plan defers to it. Its §5 pins were written before installing and four were wrong; every stage carries a departure block, and several correct the plan rather than the code. |
 | [`docs/05-security-model.md`](docs/05-security-model.md) | Before touching anything an untrusted party can reach — a tool result, a tool description, an MCP server definition. The threat model for the agentic surface, what actually stops each attack, and the one mitigation that is deliberately *not* a boundary. |
 | [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) | **Finalised.** Before writing any frontend code — the way `03-backend-conventions.md` is read before backend code. Folder and naming law, the `import.meta.env` boundary and its one carve-out, the data layer, the D8 form law, the layout law, the chat law, what the smoke suite covers and what it deliberately does not, and the table of where plan 04 is wrong. Its subsection numbers are cited from source comments — **never renumber one**. |
@@ -67,10 +67,10 @@ of `frontend-design` and `vercel-react-best-practices`, are in
 [`docs/07-agent-skills.md`](docs/07-agent-skills.md) §4.
 
 Plans live in `docs/plans/`. Exactly one plan is active at a time; it is named in
-section 4 below. **The active plan is
-[`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md)** — 01, 02, 03
-and 04 are all complete. What phase 5 inherited is §4.9; what its stage 0
-settled is §4.10.
+section 4 below. **There is currently no active plan** — 01 through 05 are all
+complete, and `docs/plans/06-*.md` is written when phase 6 begins, not before
+(§5.2). What phase 5 inherited is §4.9, what its stages settled is §4.10, and
+**what phase 6 inherits is §4.11** — read that one first.
 
 ---
 
@@ -122,7 +122,24 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > the same commit that earns it.
 
 - **Phase:** 5 of 6 — *Travel supply, option selection and simulated booking* —
-  is **IN PROGRESS** on [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md).
+  is **COMPLETE**, all seven stages, on
+  [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md).
+  **What phase 6 inherits is §4.11.**
+  **Stage 6 is complete**: [ADR-0006](docs/adr/0006-two-levels-of-human-control.md)
+  — the phase's central argument, that **which kind of human control is a
+  property of the question rather than of the risk** — plus the document sweep
+  and one measured defect fixed. The defect is the one worth knowing: **the
+  scope classifier had been refusing real booking requests**, and the eval set
+  could not see it, because it was written in plan 02 when the agent could only
+  plan a trip. Six supply cases and one line in the classifier's in-scope list
+  later, it is **35/36 = 97.2 %** with in scope 19/19 and out of scope 11/11 —
+  and the single failure is the same borderline case that failed at 29/30, so
+  nothing regressed (§4.10.76). The general rule is §4.10.77: **an eval set
+  written against the capabilities that existed is one that expires.** Two more
+  things: **half of stage 6's task list was already done**, the fifth stage
+  running on this plan (§4.10.79), and **stage 1's cut-first item really was
+  cut** — `sold_out` is a seeded roll, not contention, and the thesis sentence
+  for it is §4.10.78.
   **Stage 5b is complete, and with it the whole frontend of phase 5.** Bookings
   have a page: grouped `Active`/`Past`, cancellable through a
   `ConfirmationDialog`, listed on the trip they belong to, behind a nav entry
@@ -349,13 +366,15 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   the bookings page. Its own cut-first item is rehydration after reload, and
   **stage 0 raised that item's price**: cutting it leaves a tool card stuck at
   `input-available` forever, which is a hang rather than an absence.
-- **Focus:** phase 5 stage 6 — the last one. §4.9 is what the phase inherited;
-  §4.10 is what stages 0 through 5b settled. Stage 6 owes three things the
-  earlier stages named and deferred: **ADR-0006** (two levels of human control),
-  the security model's paragraph on the selection payload as a future injection
-  surface, and the **`scope-eval-set.ts` gap from §4.10.53** — the classifier
-  refused a booking request live, and that eval set has no supply-shaped cases at
-  all, so its 29/30 says nothing about this phase's traffic.
+- **Focus:** **phase 6 — *evaluation, measurement, security demonstration,
+  thesis writing*** ([`docs/00-project-overview.md`](docs/00-project-overview.md)
+  §6). It is the last phase and it is mostly writing and measuring rather than
+  building. **Read §4.11 first** — it is what phase 6 inherits: the claims that
+  are already evidenced, the ones that are not, the three measurement scripts and
+  what each will not tell you, and the quota arithmetic that decides what can be
+  measured at all. A plan for it is written when it begins, not before (§5.2).
+  Phase 6's own security list is already named for it in
+  [`docs/05-security-model.md`](docs/05-security-model.md) §8.
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -996,10 +1015,13 @@ Facts stage 6 settled:
     created, and now withdrawn again when the refused turn is the one that
     created it.
 54. **Guardrail accuracy is measured by a script, not by the suite.**
-    `npm run eval:scope` runs 30 labelled queries
-    (`src/agent/guardrails/eval/scope-eval-set.ts`) through the **real** lite
+    `npm run eval:scope` runs the labelled queries in
+    `src/agent/guardrails/eval/scope-eval-set.ts` through the **real** lite
     model: **29/30 = 96.7%** on 2026-08-10 — in scope 15/15, out of scope 10/10,
-    borderline 4/5, **0** false passes and **1** false refusal. Deliberately
+    borderline 4/5, **0** false passes and **1** false refusal. ~~30 cases.~~
+    **Superseded by §4.10.76**, which is the current figure: phase 5 added
+    booking tools the set could not see, so it was extended to **36** and
+    re-measured at **35/36**. Deliberately
     outside `npm test`, which would otherwise be non-deterministic and
     quota-metered. The plan's stated unit-spec path
     (`backend/test/guardrails/…`) is wrong and must not be used — `test/`
@@ -2873,7 +2895,7 @@ right.
 | 4 | `bookings` table, holds, approval-gated booking | **complete** |
 | 5a | Frontend: option cards, resume, rehydration | **complete** |
 | 5b | Frontend: bookings page, cancel, trip rows, nav gating | **complete** |
-| 6 | Hardening, documents, ADR-0006 | *next* |
+| 6 | Hardening, documents, ADR-0006 | **complete** |
 
 Facts stage 0 settled — the same "not re-derivable from one file" category as
 §4.2. The first five **correct plan 05 §5**, which was written outside the
@@ -3527,6 +3549,158 @@ Facts stage 5b settled:
     the same commit** — a stale one type-checks, lints and passes every spec,
     because it is a valid component describing a layout that no longer exists.
 
+Facts stage 6 settled:
+
+76. **The scope classifier now scores 35/36 = 97.2 %, and the supply gap is
+    closed** (2026-08-26, `google/gemini-3.5-flash-lite`): in scope **19/19**,
+    out of scope **11/11**, borderline 4/5→**5/6**, **0 false passes**, 1 false
+    refusal, language 12/12. The one failure is `Koliko košta iPhone u
+    Nemačkoj?` — **the same case that failed in the 29/30 run**, so nothing
+    regressed. The fix was one line in the classifier's in-scope list naming
+    booking, holding and cancelling *and the option identifier explicitly*,
+    because "accommodation" was already there and a bare imperative carrying
+    `stay_lisbon_01` apparently reads as a technical request. **The
+    out-of-scope member of the new band is the load-bearing one** — *"rezerviši
+    mi termin kod zubara"* — without which a fix that merely taught the model
+    one verb would have scored perfectly while making the guardrail worse.
+77. **An eval set written against the capabilities that existed is one that
+    expires**, and this is the second instance of that shape after §4.6.60's
+    static boundary spec. The set was written in plan 02; phase 5 shipped
+    booking tools; the set went on reporting a clean 29/30 for a question nobody
+    was asking any more. The figure was never *wrong* — it was answering the
+    2026-08-10 product. Recorded in `docs/eval/README.md` §1 as a rule: **when a
+    capability ships, the set that measures the guardrail in front of it is part
+    of the capability.**
+78. **Stage 1's cut-first item was in fact cut, and the thesis must say so.**
+    There is no capacity calendar: `simulation/quote.ts` draws `sold_out`
+    against a probability scaled by the same demand index that raised the price,
+    so **a stay reported as sold out is a seeded roll for that query, not a
+    consequence of an earlier traveller having taken the room** — holds do not
+    deplete inventory. The sentence to use: *the simulation is faithful about
+    pricing dynamics and deliberately not about contention, which is the right
+    trade for a demonstration and the wrong one for a benchmark.* In
+    `00-project-overview.md` §4.4.
+79. **Half of stage 6's written task list was already done — the fifth stage
+    running on this plan.** `05-security-model.md` already carried the bookings
+    asset row, `create_booking` on boundary 6 and the whole selection-payload
+    note; `02-tech-stack.md` §3.10 already had GeoNames, the PRNG and the
+    `@nestjs/schedule` reasoning; §5's nine `[verify at install]` markers were
+    all reconciled; every stage had its departure block; Appendix A existed.
+    That is not luck — it is the working agreement that a document changes in
+    the commit that changes the code it describes, paying off at the end of a
+    phase instead of leaving a documentation debt nobody remembers the reason
+    for. **The corollary for phase 6: read the audit before the task list.**
+
+80. **The demo walk completed on 2026-08-26 at exactly its 4-turn budget, taking
+    the phase to 12 of ≤ 12.** Search → cards → choose → the continuation merging
+    into the same bubble → *"Rezerviši mi taj smeštaj."* → approval card →
+    approve → the row on the bookings page. Two things it proved that no spec
+    can: the **bare Serbian booking imperative passed the classifier on the
+    production path**, which is §4.10.76's fix verified where it matters rather
+    than only in the eval harness; and the gate held on **both sides** for the
+    second time in this phase — three rows with no `stay_lisbon_06` while the
+    approval was pending, four with it `confirmed` at 420 EUR after. With
+    `SUPPLY_PROVIDER=off` the sidebar read **Chat, Trips, Profile** and
+    `capabilities.supply` was `false`.
+81. **An optional filter the model volunteers can collapse a choice to a
+    non-choice, and the walk is what found it.** Turn 1 produced **one** card
+    rather than four: the snapshot shows the model sent `{"kind":"apartment"}` —
+    a narrowing the traveller never asked for, since *"nađi mi smeštaj"* names no
+    property type — and Lisbon holds one apartment in the seeded catalogue, over
+    budget. **The selection mechanism was correct throughout**, over-budget flag
+    and explanation sentence included; what is wrong is that `search_stays`
+    accepts a filter the model will use unprompted. That is a property of every
+    optional narrowing parameter and not of this catalogue. **Further work:**
+    drop `kind` from the input schema, or widen the search when a filtered result
+    set falls below the card count. Deliberately **not** changed after the walk —
+    a schema change would need the walk again and there was no turn left.
+82. **The suspend payload is not what a pause costs, which is the opposite of
+    what the design assumed.** Plan §5 constrains the payload on the reasoning
+    that it is persisted and therefore expensive. Measured: a four-option payload
+    is **1 211 bytes, ~266 per card**, against **36 443 bytes** of `agentic-loop`
+    run state sampled live while a search was actually paused — so the cards are
+    roughly **1 %** of what Mastra writes beside them. The price of pausing is
+    dominated by *pausing*. The constraint is still right for prompt tokens and
+    for what a client renders; it is not a storage argument.
+83. **Two operational traps found while flipping the switch, both Windows-shaped
+    and both silent.** `SUPPLY_PROVIDER=off npm run start:dev` **does not reach
+    the process** through npm's Windows shim — the variable must go in `.env`.
+    And `.env` is not a watched source, so `start:dev` will not restart for it;
+    the process must be killed, and killing the npm wrapper leaves the Nest child
+    holding port 3000, so the next start dies on `EADDRINUSE` while the *old*
+    configuration keeps answering. Both cost a wrong reading of `capabilities`
+    before the port was checked.
+
+### 4.11 What phase 6 inherits
+
+The same category as §4.2, §4.7 and §4.9, for the phase that is now next —
+*evaluation, measurement, security demonstration, thesis writing*
+([`docs/00-project-overview.md`](docs/00-project-overview.md) §6). Phase 6 is
+mostly **writing and measuring**, not building, so what it needs is the list of
+claims that are already evidenced, the list that are not, and the handful of
+constraints that decide what can be measured at all.
+
+**There is no active plan.** A `docs/plans/06-*.md` is written when phase 6
+begins, not before (§5.2).
+
+1. **Every number this repository publishes has a protocol beside it, and the
+   protocol is the deliverable.** `docs/eval/README.md` is the hand-written
+   companion; `native-vs-mcp.md`/`.csv` are **generated** and carry a
+   do-not-hand-edit header. Editing one instead of re-running its generator is
+   the mistake that header exists to prevent — the numbers would then disagree
+   with the script that claims to produce them, which is worse than no numbers.
+2. **Three measurement scripts exist and none is in `npm test`**:
+   `eval:scope` (36 labelled cases, lite model, ~3 min, **35/36**),
+   `eval:mcp` (three layers; layer 2 needs the chat quota), and
+   `demo:injection` (~6 chat turns, one case at a time with `--case=`). Each is
+   network-bound, quota-metered and non-deterministic, which is why `npm test`
+   stays offline.
+3. **Quota is the binding constraint on everything phase 6 wants to do.** The
+   chat tier is **5 requests/min and 20/day**; the lite tier is 15/min and is
+   effectively free by comparison. A full `demo:injection` run is ~30 % of a
+   day. Two failure modes are already documented and will recur: `agent.stream()`
+   **swallows a mid-stream 429** (§4.6.50), so counting caught exceptions
+   reports a degraded run as clean, and a fail-open guardrail scores an errored
+   case as a pass (§4.5.49). Both harnesses now count *usable* turns and
+   withhold rather than publish degraded figures — **any new harness must do the
+   same.**
+4. **`05-security-model.md` §8 names phase 6's own security list**: a labelled
+   attack set with compliance rates before and after the shield across models,
+   pinning tool descriptions to a hash at connect time so a rug pull is
+   detected, and redaction on the way out. §6's live result is a
+   **demonstration, not a measurement** — one model, one run, three hand-written
+   payloads — and is deliberately not in `docs/eval/`.
+5. **The two human-control primitives are the phase-5 thesis claim**, and
+   [`docs/adr/0006`](docs/adr/0006-two-levels-of-human-control.md) is the
+   argument. The sentence to defend is not "the system asks before it writes",
+   which is ordinary: it is that **which kind of control is a property of the
+   question, not of the risk** — selection is not a weaker approval, and
+   collapsing them would leave the traveller ratifying the model's choice while
+   believing they made their own.
+6. **What phase 5 deliberately does not measure**, so it is not asked for
+   twice: selection latency, because its wall clock spans a human deciding, and
+   because a suspending tool **returns nothing** — there is no interval whose
+   two ends are both the system's. What is honest is the *storage* cost of a
+   pending choice, in `docs/eval/README.md` §3.
+7. **Three limitations to state rather than be asked about.** `sold_out` is a
+   seeded roll, not contention (§4.10.78). A hold expires **lazily**, so nothing
+   sweeps and `@nestjs/schedule` is absent by decision. And `data-turn-cut-short`
+   and the fixed refusal are injected at the HTTP edge, so **neither survives a
+   reload** (§4.9.9).
+8. **One line stands between this project and a new injection surface.** The
+   supply tools are in `ToolResultShieldProcessor`'s **trusted** allowlist, which
+   is correct only while the catalogue is a first-party simulation. Bind
+   `SupplySource` to a real provider and option names become third-party text
+   rendered into cards and read by the model — `TRAVEL_SUPPLY_TOOL_IDS` must come
+   **out** of `TRUSTED_TOOL_IDS`. The note is at the allowlist itself and in
+   `05-security-model.md` §2.
+9. **Counts at the close of phase 5**, so a session that finds different numbers
+   is looking at its own work: backend **981** specs (720 unit + 261 e2e),
+   `openapi.json` **27 paths / 35 operations**, frontend **9 files / 70 specs**,
+   `tsc` **12** pre-existing errors in six spec files (§4.6.8), six ADRs. Live
+   model turns spent in phase 5: **12 of ≤ 12** — the budget was met exactly, so
+   **phase 6 starts with none of it left over.**
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -3658,8 +3832,12 @@ npm run mail:preview -- you@example.com   # render every template into Mailpit
 
 # agent
 npm run eval:scope                # scope-classifier accuracy over the labelled
-                                  # set, against the REAL lite model (~2.3 min,
-                                  # paced for the free tier). Not part of `npm test`.
+                                  # set — 36 cases, six of them travel supply,
+                                  # against the REAL lite model (~2.7 min, paced
+                                  # for the free tier). Not part of `npm test`.
+                                  # A capability that ships without cases here
+                                  # gets a figure that measures the old product
+                                  # (§4.10.77).
 npm run eval:mcp                  # the native-vs-MCP measurement (plan 03 stage
                                   # 4): the SAME upstream (Frankfurter v2) as a
                                   # native REST call and over MCP, so transport
@@ -3833,7 +4011,8 @@ itinera/
 │  │  ├─ 0002-first-party-agent-http-surface.md
 │  │  ├─ 0003-stdio-first-custom-mcp-server.md
 │  │  ├─ 0004-measure-mcp-overhead-at-the-tool-boundary.md
-│  │  └─ 0005-treat-mcp-tool-results-as-untrusted-input.md
+│  │  ├─ 0005-treat-mcp-tool-results-as-untrusted-input.md
+│  │  └─ 0006-two-levels-of-human-control.md
 │  ├─ eval/              # measured results — README.md is written, the rest
 │  │  ├─ README.md       #   is generated by npm run eval:mcp and not hand-edited
 │  │  ├─ native-vs-mcp.md
@@ -3843,7 +4022,7 @@ itinera/
 │     ├─ 02-agent-core.md
 │     ├─ 03-mcp-integration.md
 │     ├─ 04-frontend.md
-│     └─ 05-travel-supply.md      # active
+│     └─ 05-travel-supply.md      # complete; no plan is active — see §2
 ├─ backend/               # NestJS 11 API — see docs/01-architecture.md §3
 │  ├─ src/                #   config, common, database, agent, modules, scripts
 │  │  ├─ agent/           #     Mastra instance, identity contract, /api/v1/agent

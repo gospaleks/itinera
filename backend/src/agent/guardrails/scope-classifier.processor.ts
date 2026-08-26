@@ -94,6 +94,14 @@ type ClassifierMessage = ProcessInputArgs['messages'][number];
  * this guardrail can actually cause is refusing a real user, so the borderline
  * cases — greetings, "what can you do?", bare follow-ups — are enumerated
  * rather than left to judgement.
+ *
+ * **The supply line was added in phase 5 stage 6 because the classifier refused
+ * a real booking, live** (CLAUDE.md §4.10.53). It names the option identifier
+ * explicitly, because that is the likely culprit: "accommodation" was already
+ * in the list, so what a bare imperative carrying `stay_lisbon_01` apparently
+ * reads as is a technical request rather than a travel one. It is one line and
+ * not a paragraph for a reason that applies to every line here — this prompt is
+ * sent to the lite model on **every turn of every conversation**.
  */
 const CLASSIFIER_INSTRUCTIONS = `You are the scope router for Itinera, a travel planning assistant.
 
@@ -110,6 +118,9 @@ message: "sr" for Serbian, "en" for anything else.
 in_scope:
 - destinations, itineraries, what to see or do, when to go, how long to stay
 - transport, accommodation, packing, budgets, costs, local customs, safety
+- choosing, booking, holding or cancelling a stay the assistant has offered,
+  even when the message is a bare instruction and even when it carries an
+  option identifier such as "stay_lisbon_01"
 - weather or currency in the context of a trip
 - the user's own saved travel preferences
 - greetings, thanks, apologies, and ordinary small talk

@@ -544,6 +544,60 @@ becoming less likely. The model and instructions stay declared on the agent's
 memory config, so there is still exactly one place that says which model names a
 thread.
 
+**A turn can also pause for a *choice* rather than for permission, and that is a
+second route rather than a variant of the first.** `search_stays` suspends the
+run with a list of options; the traveller picks one and the run continues:
+
+```
+POST /agent/chat/resume { threadId, toolCallId?, resumeData }
+   → createAgentRequestContext(user)                                          the same one function
+   → ThreadsService.requireOwned(context, threadId)                           403 / 404
+   → SuspendedRunsService.list({ threadId, resourceId })                      src/agent/suspended-runs.service.ts
+        → the same storage query the approval route makes, one service
+        → branch on requiresApproval FIRST                                    src/agent/resume.service.ts
+   → resumeSchema looked up by the tool name FROM THE SNAPSHOT                src/mcp/travel-supply/selection.ts
+   → resumeData validated twice, both before the stream begins
+        → against that resumeSchema
+        → against the option ids the run actually offered
+   → agent.resumeStream(resumeData, { runId, toolCallId, requestContext })
+   → search_stays' execute() resumes, re-checks availability at the same price
+   → prepareAgentStream → sendAgentStream                                     src/agent/stream-response.ts
+```
+
+Four things about it are decisions rather than mechanics.
+
+**The branch on `requiresApproval` comes first, and merging the two predicates
+would fail silently.** On a `listSuspendedRuns` entry `args` and
+`suspendPayload` are **mutually exclusive** — an approval carries the first, a
+suspension the second — so a shared predicate written to match `args` skips
+every suspension and reports that nothing is pending. That is why there is no
+`ResumeService`-shaped abstraction over both: what the two genuinely share is
+only the *finding*, which is `SuspendedRunsService`.
+
+**`resumeData` is validated twice, and the second check has no framework
+equivalent.** Mastra validates against `resumeSchema` too, but it does so *inside*
+the resumed run — past `writeHead`, where `AllExceptionsFilter` returns early on
+`headersSent` — so its verdict arrives as an error object buried in a tool result
+rather than as an error envelope. Validating first is the only way a malformed
+body is a 400. The second check, that the chosen id is one the run actually
+offered, exists only here.
+
+**The schema is looked up in a static registry, never through
+`agent.listTools()`.** That call resolves the agent's dynamic `tools` function,
+which awaits the MCP loader — so on a cold process, rejecting a malformed body
+would first spawn `npx -y @mapbox/mcp-server` and wait for a registry download.
+The registry is also *more* correct than the alternative: only tools this project
+wrote can suspend, so it can only ever find right answers. It is a `Map` rather
+than an object literal, because the key comes from a stored snapshot and
+`literal['constructor']` is truthy.
+
+**The client never names the run here either**, and the identity argument is the
+one the approval route already makes. `pending-selection` is its recovery twin,
+and it answers **200 with `{ pending: null }`** rather than 404, for the same
+reason `pending-approval` does: one question, one response shape. A run waiting
+on an approval is `null` on the selection route and vice versa — the routes are
+told apart by the run, not by the caller.
+
 **Tools that arrive over MCP are wrapped before the model ever sees them.**
 `src/mcp/` owns *reaching* a server — the client, the stdio configuration, the
 lazy connect, the allowlist — and exports exactly one thing to the rest of the
