@@ -3602,18 +3602,27 @@ Facts stage 6 settled:
     approval was pending, four with it `confirmed` at 420 EUR after. With
     `SUPPLY_PROVIDER=off` the sidebar read **Chat, Trips, Profile** and
     `capabilities.supply` was `false`.
-81. **An optional filter the model volunteers can collapse a choice to a
-    non-choice, and the walk is what found it.** Turn 1 produced **one** card
-    rather than four: the snapshot shows the model sent `{"kind":"apartment"}` —
-    a narrowing the traveller never asked for, since *"nađi mi smeštaj"* names no
-    property type — and Lisbon holds one apartment in the seeded catalogue, over
-    budget. **The selection mechanism was correct throughout**, over-budget flag
-    and explanation sentence included; what is wrong is that `search_stays`
-    accepts a filter the model will use unprompted. That is a property of every
-    optional narrowing parameter and not of this catalogue. **Further work:**
-    drop `kind` from the input schema, or widen the search when a filtered result
-    set falls below the card count. Deliberately **not** changed after the walk —
-    a schema change would need the walk again and there was no turn left.
+81. **A stored preference can collapse a choice to a non-choice — and the first
+    diagnosis of this was wrong, which is the more useful half.** Turn 1 produced
+    **one** card rather than four; the snapshot showed `{"kind":"apartment"}`,
+    and it was recorded here as a filter *the model volunteered unprompted*,
+    with "drop `kind` from the input schema" as the proposed fix. **That was
+    wrong.** The demo account's travel profile carries
+    `accommodationType: "apartment"`, and the profile is injected into the system
+    prompt — so the model was **applying the traveller's stated preference**,
+    exactly as phase 2's personalisation is designed to do. Found by reading the
+    demo script's own profile table, not by re-running anything.
+
+    What is real is the *interaction*, and it is worth stating because nothing in
+    either feature is at fault: **a narrow preference over a small catalogue
+    yields a search whose result set is smaller than the card count.** Lisbon
+    holds one apartment. The selection mechanism was correct throughout,
+    over-budget flag and explanation included — it faithfully offered a choice of
+    one. **Further work is therefore in the catalogue or the search, not the
+    schema:** widen when a preference-filtered set falls below the card count,
+    and say that the preference was relaxed. The lesson for this document: **a
+    finding taken from a snapshot without checking what the prompt already said
+    can blame the model for obeying.**
 82. **The suspend payload is not what a pause costs, which is the opposite of
     what the design assumed.** Plan §5 constrains the payload on the reasoning
     that it is persisted and therefore expensive. Measured: a four-option payload

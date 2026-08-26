@@ -3,8 +3,15 @@
 An agentic AI travel-planning web application. A large language model plans
 personalised trips through conversation, calling tools that are supplied at
 runtime over the **Model Context Protocol (MCP)** — a third-party server
-(Mapbox) for geospatial data, and servers written as part of this project for
-the user's travel profile and simulated travel supply.
+(Mapbox) for geospatial data, and two servers written as part of this project,
+for the traveller's profile and for simulated travel supply.
+
+The agent has two distinct ways of handing control back to the person: when it
+offers options it pauses and asks *which of these*, and when it wants to write
+something durable it pauses and asks *may I*. Those are different questions with
+different answer types, and keeping them apart is what stops the traveller from
+ratifying a choice the model already made — see
+[ADR-0006](docs/adr/0006-two-levels-of-human-control.md).
 
 Itinera is the practical component of a bachelor's thesis at the Faculty of
 Electronic Engineering, University of Niš, Department of Computer Science and
@@ -21,16 +28,25 @@ demonstrating it.
 
 ## Status
 
-**Phase 1 of 6 is complete.** The backend is a running, documented, rate-limited
-NestJS API with the whole email-and-password account lifecycle — registration,
-sessions with refresh-token rotation and reuse detection, optional email
-verification, password recovery and change — behind 131 passing tests against a
-real PostgreSQL and a real SMTP server.
+**Phases 1 through 5 of 6 are complete.** The application runs end to end: a
+traveller signs in, plans a trip in conversation with an agent that calls tools
+over MCP, chooses between accommodation options the agent offers, approves what
+gets written, and sees the result on a map and in a list of bookings.
 
-**Phase 2 — the agent core — is next.** The frontend directory stays intentionally
-empty until phase 4. Current progress is tracked in [`CLAUDE.md`](CLAUDE.md) §4;
-how phase 1 was built and why is in
-[`docs/plans/01-bootstrap-and-auth.md`](docs/plans/01-bootstrap-and-auth.md).
+| Phase | Scope | State |
+|---|---|---|
+| 1 | Backend skeleton, full authentication, email, API documentation | complete |
+| 2 | Agent core: streaming chat, memory, native tools, scope guardrail | complete |
+| 3 | MCP: Mapbox client, `travel-profile` server, approval gate, measurement | complete |
+| 4 | Frontend: chat, agent steps, approval cards, map and itinerary, profile | complete |
+| 5 | `travel-supply` server, option selection via suspend/resume, bookings | complete |
+| 6 | Evaluation, measurement, security demonstration, thesis writing | next |
+
+Roughly: **27 HTTP paths / 35 operations**, **981 backend specs** and 70
+frontend ones, two custom MCP servers, and six architecture decision records.
+
+Current progress is tracked in [`CLAUDE.md`](CLAUDE.md) §4; how each phase was
+built and why is in [`docs/plans/`](docs/plans/).
 
 ---
 
@@ -59,6 +75,12 @@ npm ci
 npm run db:migrate
 npm run db:seed               # optional: two development accounts
 npm run start:dev
+
+# 3. frontend — a separate npm project; there is no root package.json
+cd ../frontend
+cp .env.example .env
+npm ci
+npm run dev
 ```
 
 Generate each JWT secret separately — they must differ, and the process refuses
@@ -68,8 +90,14 @@ to start if they do not:
 node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 ```
 
+The backend needs `GOOGLE_GENERATIVE_AI_API_KEY` to start. `MAPBOX_ACCESS_TOKEN`
+is optional: without it the agent has no map tools and its system prompt says so
+truthfully, which is the mode the entire test suite runs in.
+
 [`backend/README.md`](backend/README.md) covers the scripts, every environment
-variable, the authentication flows, and the Postman collection.
+variable, the two MCP servers, the authentication flows and the Postman
+collection. [`frontend/README.md`](frontend/README.md) covers the SPA, including
+how to develop the chat without spending model quota.
 
 The database image is built locally: no published image carries both PostGIS and
 pgvector, so [`infra/db/Dockerfile`](infra/db/Dockerfile) adds pgvector on top of
@@ -90,6 +118,7 @@ Then open Mailpit at <http://localhost:8025>.
 
 | Service | URL |
 |---|---|
+| Web application | <http://localhost:5173> |
 | API | <http://localhost:3000/api/v1> |
 | Swagger UI | <http://localhost:3000/api/docs> |
 | OpenAPI JSON | <http://localhost:3000/api/docs-json> |
@@ -121,9 +150,14 @@ updated in the same change.
 | [`docs/02-tech-stack.md`](docs/02-tech-stack.md) | Every technology, its version, and why it was chosen |
 | [`docs/03-backend-conventions.md`](docs/03-backend-conventions.md) | Coding rules, validation, errors, security, testing |
 | [`docs/04-api-contract.md`](docs/04-api-contract.md) | Canonical HTTP endpoint catalogue |
+| [`docs/05-security-model.md`](docs/05-security-model.md) | Threat model for the agentic surface: injection vectors, what actually stops each |
+| [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) | How the frontend is written — the authority, not plan 04 |
+| [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Installed agent skills, and where their generic advice is wrong here |
+| [`docs/eval/`](docs/eval/README.md) | Measured results and their protocols. The tables are generated — never hand-edited |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
-| [`docs/plans/`](docs/plans/) | Implementation plans, one active at a time |
-| [`backend/README.md`](backend/README.md) | Running the API: scripts, configuration, flows, Postman, Docker |
+| [`docs/plans/`](docs/plans/) | Implementation plans, one per phase |
+| [`backend/README.md`](backend/README.md) | Running the API: scripts, configuration, MCP servers, flows, Postman, Docker |
+| [`frontend/README.md`](frontend/README.md) | Running the SPA, and developing the chat without model quota |
 
 [`CLAUDE.md`](CLAUDE.md) is the entry point for AI-assisted sessions: hard rules,
 current state, and where new knowledge belongs.
@@ -137,11 +171,29 @@ simulated — with the supervisor's approval, and the boundary is documented
 rather than hidden.
 
 **Real:** geocoding, points of interest, routing and isochrones (Mapbox);
-weather (Open-Meteo); currency rates (Frankfurter/ECB); airports, cities and
-coordinates from open datasets.
+weather (Open-Meteo); currency rates (Frankfurter/ECB); destination coordinates
+curated from [GeoNames](https://www.geonames.org) (CC BY 4.0).
 
-**Simulated:** flight prices and availability, accommodation offers, and
-bookings — generated deterministically, so the same query always returns the same
-result, including deliberate failure cases the agent has to recover from.
+**Simulated:** accommodation and activity offers, and bookings. **Flights are
+out of scope** by decision — stays and activities carry the same demonstration
+at less than half the data work.
+
+The simulation is **seeded, not mocked**. A single `SEED` fixes the catalogue,
+so the same query on the same day returns the same answer on any machine, and
+prices move with the four levers hotel revenue management actually uses: season,
+weekend, lead time and length of stay. Sold-out and minimum-stay cases are
+reproducible, so the agent has real failures to recover from.
+
+One limitation is stated rather than hidden: **a stay reported as sold out is a
+seeded roll for that query, not a consequence of an earlier traveller having
+taken the room.** There is no capacity ledger, so holds do not deplete
+inventory. The simulation is faithful about pricing dynamics and deliberately
+not about contention.
+
+All of it sits behind one interface and one environment variable
+(`SUPPLY_PROVIDER`), so a real provider can replace it without touching a tool,
+a route, a schema or a screen. Setting it to `off` removes the capability
+entirely — and the agent then says it cannot search for stays because the tool
+is absent, not because it was told to say so.
 
 No real money and no real reservations are involved at any point.
