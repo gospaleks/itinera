@@ -3873,6 +3873,34 @@ begins, not before (§5.2).
     which fails identically, and verified at 6144, which is 24/24 and 261/261.
     **This raises a ceiling and does not explain why the suite grows across
     files** — that is pre-existing and unexamined.
+14. **An OpenRouter `:free` model 429s on somebody else's traffic, and the
+    deployed configuration must stay the pair the thesis measured.** Setting
+    `AGENT_MODEL=openrouter/z-ai/glm-5.2:free` made every turn fall through to
+    the fallback, looking like an exhausted quota. It is not one: `GET
+    /api/v1/key` reported `usage: 0`, and the 429's own body names the cause —
+    `"limit_source": "upstream_provider_shared_pool"`, provider `Decart`, with
+    `retry_after_seconds: 5`. The free tier of a model is a **shared pool**, so
+    its availability is a property of global demand rather than of this account.
+    `openrouter/minimax/minimax-m3:free` answered 200 on the same probe, so this
+    is per-model, not per-key. Both advertise `tools` in `supported_parameters`,
+    which is the other thing to check first and was not the problem.
+
+    Two consequences. **The deployed `AGENT_MODEL` stays
+    `google/gemini-3.6-flash`**, because every measured figure this repository
+    publishes — the 35/36 scope classifier, the injection demonstration, the
+    native-vs-MCP timings — was taken on that pair (§4.6.3), and a deployment
+    running a different chat model makes those numbers describe something that is
+    no longer deployed. That is §4.10.77's rule applied to the model rather than
+    to the eval set. An OpenRouter free model is a reasonable
+    `AGENT_MODEL_FALLBACK`, which is the gap that setting exists for.
+
+    And **§4.6.4's stated reason for `maxRetries: 0` on the primary is
+    incomplete**: it assumes a free-tier 429 is a quota window that will not
+    clear inside the AI SDK's backoff, and this one carries `Retry-After: 5` and
+    would. The setting is still right, for a different reason — the fallback
+    answers in roughly zero seconds where a retry would add five to every
+    affected turn — but the two kinds of 429 are not the same failure and only
+    one was written down.
 
 ---
 
