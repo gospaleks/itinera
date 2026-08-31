@@ -1,0 +1,184 @@
+# Continuous deployment for the API.
+#
+# `main` is the only branch that deploys; `dev` is where work happens
+# (CLAUDE.md §4.12). A merge into `main` builds one image, migrates the database
+# with THAT image, deploys it, and refuses to finish until the deployed instance
+# answers its own health probes.
+#
+# The ordering is the whole design. Migrations are deliberately not in the
+# container's entrypoint — a restarting replica would race every other replica
+# through the same migration, and a failed one becomes a crash loop that hides
+# its own cause (backend/Dockerfile). So they are a separate step here, run from
+# the same immutable image that is about to be deployed rather than from a fresh
+# `npm ci` on the runner, which could drift from it.
+#
+# Setup — the secrets and the one-off Azure configuration — is in
+# docs/08-deployment.md. Nothing in this file will work until that is done.
+
+name: Deploy backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/deploy-backend.yml"
+  workflow_dispatch:
+
+# Never two deploys at once, and never cancel one in flight: a cancelled run
+# could leave the database migrated and the old image serving it.
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }}/api
+  # The deployed hostnames, in one place. They are literals rather than
+  # repository variables because they are not secret, changing one is a change
+  # to the deployment topology that ADR-0007 governs, and a wrong value here
+  # should be visible in a diff rather than hidden in repository settings.
+  API_BASE_URL: https://api.gospaleks.rs
+  FRONTEND_BASE_URL: https://itinera.gospaleks.rs
+
+jobs:
+  deploy:
+    name: build, migrate, deploy
+    runs-on: ubuntu-latest
+    environment: production
+
+    permissions:
+      contents: read
+      # Lets GITHUB_TOKEN push to ghcr.io. No personal access token is needed
+      # for the push; App Service needs its own credentials to PULL, which are
+      # app settings configured once (docs/08-deployment.md §5).
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v6
+
+      # Before anything is built or written. Without this the first run on a
+      # half-configured repository builds an image, MIGRATES THE DATABASE, and
+      # only then fails inside the deploy action — leaving the schema ahead of
+      # the running container. Checking here costs a second and makes the
+      # failure a configuration error instead of a partial deployment.
+      #
+      # `vscode-github-actions` marks each `secrets.*` and `vars.*` below with
+      # "Context access might be invalid" until the value exists in the
+      # repository. That is a lint warning about GitHub's settings, not about
+      # this file — see docs/08-deployment.md §8 for what to create.
+      - name: required configuration is present
+        env:
+          WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+          PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          missing=""
+          [ -n "$WEBAPP_NAME" ]     || missing="$missing vars.AZURE_WEBAPP_NAME"
+          [ -n "$PUBLISH_PROFILE" ] || missing="$missing secrets.AZURE_WEBAPP_PUBLISH_PROFILE"
+          [ -n "$DATABASE_URL" ]    || missing="$missing secrets.DATABASE_URL"
+          if [ -n "$missing" ]; then
+            echo "Not configured:$missing"
+            echo "See docs/08-deployment.md §8."
+            exit 1
+          fi
+          echo "configuration present"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: log in to ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Two tags for two different jobs. The commit SHA is what gets deployed:
+      # it is immutable, so setting it on the Web App is a real configuration
+      # change and guarantees a fresh pull — deploying a moving `latest` can
+      # leave App Service serving the image it already has. `latest` exists so a
+      # human running `docker pull` gets the current one.
+      - name: build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+            ${{ env.IMAGE_NAME }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Runs `node dist/scripts/migrate.js` out of the image just built: the
+      # Drizzle migrations, then Mastra's own ~36 tables via storage.init(),
+      # which is idempotent after the first run.
+      #
+      # Every variable except DATABASE_URL is a placeholder, and that is
+      # deliberate rather than lazy. The script reads `config.database.url` and
+      # nothing else, but it calls loadConfiguration(), which validates the
+      # WHOLE schema at startup — so the process refuses to boot without values
+      # it will never use. Supplying real JWT secrets and a real model key to a
+      # step that only runs DDL would put them in a container for no reason.
+      # The two JWT values differ because env.schema.ts requires it.
+      - name: migrate the database
+        run: |
+          docker run --rm \
+            -e NODE_ENV=production \
+            -e DATABASE_URL='${{ secrets.DATABASE_URL }}' \
+            -e API_URL='${{ env.API_BASE_URL }}' \
+            -e FRONTEND_URL='${{ env.FRONTEND_BASE_URL }}' \
+            -e CORS_ORIGINS='${{ env.FRONTEND_BASE_URL }}' \
+            -e MAIL_HOST=placeholder.invalid \
+            -e MAIL_FROM_ADDRESS=noreply@example.com \
+            -e JWT_ACCESS_SECRET=migration-placeholder-access-secret-value \
+            -e JWT_REFRESH_SECRET=migration-placeholder-refresh-secret-value \
+            -e AGENT_MODEL=google/gemini-3.6-flash \
+            -e AGENT_MODEL_LITE=google/gemini-3.5-flash-lite \
+            -e GOOGLE_GENERATIVE_AI_API_KEY=migration-placeholder \
+            ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            node dist/scripts/migrate.js
+
+      # publish-profile rather than a service principal: an Azure for Students
+      # subscription usually sits in a university tenant where students cannot
+      # register an AAD application, and a publish profile is a file downloaded
+      # from the portal with no directory permissions involved at all
+      # (docs/08-deployment.md §5).
+      - name: deploy to App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          images: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+
+      # The deploy action returns once App Service has accepted the new image,
+      # not once a container is serving it — pulling and booting takes tens of
+      # seconds, and a NestJS boot that fails validation exits with the old
+      # container already gone. Without this the workflow would go green on a
+      # deployment that never came up.
+      #
+      # /health/live checks no dependency, so it answers as soon as the process
+      # is listening. /health/ready checks PostgreSQL and SMTP, which is exactly
+      # the pair worth confirming ONCE after a deploy — and is deliberately not
+      # what the App Service health probe polls, because a poller on it would
+      # keep Neon awake around the clock and exhaust its monthly compute
+      # allowance (docs/08-deployment.md §6).
+      - name: wait for the new container to serve
+        run: |
+          for attempt in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' \
+              "${API_BASE_URL}/api/v1/health/live" || echo 000)
+            if [ "$code" = "200" ]; then
+              echo "live after ${attempt} attempt(s)"
+              exit 0
+            fi
+            echo "attempt ${attempt}: ${code}"
+            sleep 10
+          done
+          echo "the deployed container never answered /health/live"
+          exit 1
+
+      - name: dependencies are reachable
+        run: |
+          body=$(curl -s -w '\n%{http_code}' \
+            "${API_BASE_URL}/api/v1/health/ready")
+          echo "$body"
+          [ "$(echo "$body" | tail -n1)" = "200" ]

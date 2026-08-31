@@ -102,3 +102,4 @@ operational.
 | [0004](0004-measure-mcp-overhead-at-the-tool-boundary.md) | Measure MCP overhead at the tool boundary, not across an agent turn | Accepted |
 | [0005](0005-treat-mcp-tool-results-as-untrusted-input.md) | Treat MCP tool results as untrusted input, and mark them deterministically | Accepted |
 | [0006](0006-two-levels-of-human-control.md) | Give the agent two levels of human control: selection and approval | Accepted |
+| [0007](0007-one-registrable-domain-for-the-deployed-system.md) | Deploy the frontend and the API under one registrable domain | Accepted |

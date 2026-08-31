@@ -7,6 +7,7 @@ import { Logger } from 'nestjs-pino';
 
 import { AppModule } from './app.module';
 import { applyRoutingConventions } from './app.setup';
+import { forwardedForNormaliser } from './common';
 import { loadConfiguration } from './config';
 import { SWAGGER_PATH, buildOpenApiDocument } from './swagger';
 
@@ -22,6 +23,28 @@ async function bootstrap(): Promise<void> {
   const config = loadConfiguration();
 
   applyRoutingConventions(app);
+
+  // Behind a reverse proxy — Azure App Service in the deployed topology — the
+  // socket address is the proxy's, so `req.ip` is the same value for every
+  // caller. That single value is what `ThrottlerGuard` buckets on and what the
+  // audit columns on `refresh_tokens` record, so leaving this unset in
+  // production turns a per-client rate limit into one global one and files
+  // every session against the load balancer.
+  //
+  // It is equally wrong to set it where there is no proxy: `X-Forwarded-For` is
+  // then whatever the client sent, so a caller could reset its own rate-limit
+  // bucket on every request. Hence a hop count from configuration rather than a
+  // constant, defaulting to 0 — see `TRUST_PROXY` in `env.schema.ts` and
+  // `docs/08-deployment.md` §4.
+  //
+  // The normaliser is installed alongside it and only alongside it: some Azure
+  // front ends append the client's source port to `X-Forwarded-For`, which
+  // Express does not strip, and a per-connection `req.ip` disables rate
+  // limiting silently. With the header untrusted there is nothing to normalise.
+  if (config.app.trustProxy > 0) {
+    app.set('trust proxy', config.app.trustProxy);
+    app.use(forwardedForNormaliser());
+  }
 
   app.use(cookieParser());
   app.use(helmet());

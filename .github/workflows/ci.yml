@@ -1,0 +1,189 @@
+# Continuous integration.
+#
+# Runs on every push to `dev` and on every pull request that targets `dev` or
+# `main`. It does NOT deploy — that is deploy-backend.yml, on `main` alone.
+#
+# The two projects are independent npm projects with nothing shared but the wire
+# contract (CLAUDE.md §4.9.1), so they are two jobs rather than one with two
+# steps: a frontend-only change should not wait on a PostGIS image build, and a
+# backend failure should not hide a frontend one.
+
+name: CI
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+# A second push to the same branch cancels the first. `main` is excluded from
+# cancellation by never being pushed to directly — it is merged into, and the
+# deploy workflow has its own concurrency group.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+
+      # `tsc -b`, not `tsc --noEmit` — the latter resolves the solution-style
+      # tsconfig.json (files: []) and exits 0 having checked nothing (§4.8.20).
+      - name: typecheck
+        run: npm run typecheck
+
+      - name: lint
+        run: npm run lint
+
+      - name: format
+        run: npm run format:check
+
+      # 9 files / 70 specs, ~4s warm and nothing running: the one HTTP seam is
+      # an axios adapter in src/test/, so no spec reaches the network (§4.8.87).
+      # A COLD run is much slower — jsdom setup dominates — which is why the
+      # runner's default 6h timeout is left alone rather than tightened.
+      - name: test
+        run: npm run test
+
+      - name: build
+        run: npm run build
+        env:
+          # The production values live in the Vercel project, not here. This
+          # build exists to prove the bundle compiles, so it uses the defaults.
+          VITE_API_URL: /api/v1
+
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      # Both suites talk to the real PostgreSQL and the real Mailpit — including
+      # the unit specs, because rotation and single-use enforcement are
+      # properties of the SQL rather than of the TypeScript around it
+      # (docs/03-backend-conventions.md §10). So the containers are a
+      # precondition here exactly as they are locally (CLAUDE.md §4.3).
+      #
+      # `--build` is required: no published image carries both PostGIS and
+      # pgvector, so infra/db builds one (§4.4.1). That is also why this cannot
+      # be a `services:` block — those pull, they do not build.
+      - name: start infrastructure
+        working-directory: .
+        run: docker compose up -d --build --wait
+
+      - run: npm ci
+
+      # Written here rather than committed, because .env is git-ignored and
+      # .env.example carries trailing `#` comments that dotenv keeps.
+      #
+      # GOOGLE_GENERATIVE_AI_API_KEY is a placeholder and the suite still
+      # passes, which is the point worth stating: every spec drives a mock model
+      # (§4.5.14), so a real key would be an unused secret on a public-facing
+      # runner. If a spec ever starts needing one, this line fails it loudly.
+      - name: write .env
+        run: |
+          cat > .env <<'ENV'
+          NODE_ENV=development
+          PORT=3000
+          API_URL=http://localhost:3000
+          FRONTEND_URL=http://localhost:5173
+          CORS_ORIGINS=http://localhost:5173
+          TRUST_PROXY=0
+          DATABASE_URL=postgresql://itinera:itinera@localhost:5432/itinera
+          DATABASE_URL_TEST=postgresql://itinera:itinera@localhost:5432/itinera_test
+          JWT_ACCESS_TTL=15m
+          JWT_REFRESH_TTL=7d
+          MAIL_HOST=localhost
+          MAIL_PORT=1025
+          MAIL_SECURE=false
+          MAIL_FROM_NAME=Itinera
+          MAIL_FROM_ADDRESS=noreply@example.com
+          AGENT_MODEL=google/gemini-3.6-flash
+          AGENT_MODEL_LITE=google/gemini-3.5-flash-lite
+          GOOGLE_GENERATIVE_AI_API_KEY=ci-placeholder-no-spec-reaches-a-provider
+          SUPPLY_PROVIDER=simulated
+          SEED=42
+          ENV
+          # The two secrets must differ from each other or the process refuses
+          # to start — a superRefine in env.schema.ts, not a convention.
+          {
+            echo "JWT_ACCESS_SECRET=$(openssl rand -base64 48)"
+            echo "JWT_REFRESH_SECRET=$(openssl rand -base64 48)"
+          } >> .env
+
+      # Not optional and not merely faster: with a fresh database the lazy path
+      # puts ~36 tables of Mastra DDL inside the first test window, where it
+      # fails specs rather than slowing them (§4.5.10).
+      - name: migrate
+        run: |
+          npm run db:migrate
+          npm run db:migrate:test
+
+      # Without --fix: the package script carries it, which would silently
+      # rewrite source on a runner and report success.
+      - name: lint
+        run: npx eslint "{src,apps,libs,test}/**/*.ts"
+
+      - name: format
+        run: npm run format:check
+
+      - name: unit tests
+        run: npm run test
+
+      # Serial by configuration (maxWorkers: 1) and with rate limiting disabled
+      # by a DI override in test/support/test-app.ts — both deliberate.
+      - name: e2e tests
+        run: npm run test:e2e
+
+      # Enforces the working agreement in CLAUDE.md §7 — "any change to an
+      # endpoint means running BOTH export scripts and committing the result" —
+      # mechanically rather than by memory. The Postman collection is derived
+      # from openapi.json, so exporting only the first leaves it a version
+      # behind; the two ids in the export script are fixed constants precisely
+      # so this diff stays empty when nothing changed (§4.2.19).
+      #
+      # openapi:export boots the whole AppModule and therefore needs PostgreSQL,
+      # which is why it runs here and not in a job of its own (§4.5.12).
+      - name: openapi.json and the Postman collection are current
+        run: |
+          npm run openapi:export
+          npm run postman:export
+          git diff --exit-code -- openapi.json postman/
+
+      # Proves the artifact the deploy workflow will build actually builds, on
+      # every pull request rather than only on merge. Cheap: the layers are the
+      # same ones deploy-backend.yml pushes.
+      - name: build the production image
+        working-directory: .
+        run: docker build -t itinera-api:ci ./backend
+
+      - name: stop infrastructure
+        if: always()
+        working-directory: .
+        run: docker compose down -v
