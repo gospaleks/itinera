@@ -1,7 +1,9 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 
-import type { AgentStatus } from '../agent.service';
+// A deep import rather than `../services`: a DTO that took the barrel would
+// pull all seven services into its closure for one type.
+import type { AgentStatus } from '../services/agent.service';
 
 /**
  * What the agent runtime looks like to the caller asking.

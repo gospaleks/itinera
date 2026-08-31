@@ -5,8 +5,9 @@
 - **Affects:** `docs/01-architecture.md` §3 (request flows),
   `docs/04-api-contract.md` §6.10–§6.11, `docs/06-frontend-conventions.md`
   §14.11, `docs/plans/05-travel-supply.md` decisions 4.2–4.4,
-  `backend/src/agent/suspended-runs.service.ts`,
-  `backend/src/agent/resume.service.ts`,
+  `backend/src/agent/services/suspended-runs.service.ts`,
+  `backend/src/agent/services/selections.service.ts`,
+  `backend/src/agent/services/approvals.service.ts`,
   `backend/src/mcp/travel-supply/selection.ts`
 
 ## Context

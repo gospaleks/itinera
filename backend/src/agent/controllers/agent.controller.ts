@@ -9,15 +9,15 @@ import {
 } from '@nestjs/swagger';
 import { ZodSerializerDto } from 'nestjs-zod';
 
-import { CurrentUser, type RequestUser } from '../common';
-import { ACCESS_TOKEN_SECURITY } from '../swagger';
-import { AgentService } from './agent.service';
+import { CurrentUser, type RequestUser } from '../../common';
+import { ACCESS_TOKEN_SECURITY } from '../../swagger';
+import { AgentService } from '../services/agent.service';
 import {
   AgentStatusResponseDto,
   toAgentStatusResponse,
   type AgentStatusResponse,
-} from './dto';
-import { createAgentRequestContext } from './request-context';
+} from '../dto';
+import { createAgentRequestContext } from '../request-context';
 
 @ApiTags('agent')
 @ApiBearerAuth(ACCESS_TOKEN_SECURITY)

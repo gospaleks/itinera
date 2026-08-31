@@ -22,23 +22,23 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 
-import { CurrentUser, type RequestUser } from '../common';
-import { THROTTLE_CHAT } from '../config';
-import { ACCESS_TOKEN_SECURITY } from '../swagger';
-import { ApprovalsService } from './approvals.service';
-import { ChatService } from './chat.service';
+import { CurrentUser, type RequestUser } from '../../common';
+import { THROTTLE_CHAT } from '../../config';
+import { ACCESS_TOKEN_SECURITY } from '../../swagger';
+import { ApprovalsService } from '../services/approvals.service';
+import { ChatService } from '../services/chat.service';
 import {
   ChatApprovalRequestDto,
   ChatRequestDto,
   ChatResumeRequestDto,
-} from './dto';
-import { createAgentRequestContext } from './request-context';
-import { SelectionsService } from './selections.service';
-import { prepareAgentStream, sendAgentStream } from './stream-response';
-import { ThreadsService } from './threads.service';
-import { TitlesService } from './titles.service';
+} from '../dto';
+import { createAgentRequestContext } from '../request-context';
+import { SelectionsService } from '../services/selections.service';
+import { prepareAgentStream, sendAgentStream } from '../stream-response';
+import { ThreadsService } from '../services/threads.service';
+import { TitlesService } from '../services/titles.service';
 
-export { THREAD_ID_HEADER } from './stream-response';
+export { THREAD_ID_HEADER } from '../stream-response';
 
 @ApiTags('agent')
 @ApiBearerAuth(ACCESS_TOKEN_SECURITY)

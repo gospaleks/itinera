@@ -203,12 +203,22 @@ backend/
 │  │
 │  ├─ agent/                      # phase 2 — not a module under modules/, a sibling
 │  │  ├─ agent.module.ts          #   lifecycle: init at boot, flush then shutdown last
-│  │  ├─ agent.controller.ts      #   /api/v1/agent — first-party, see adr/0002
-│  │  ├─ agent.service.ts         #   the entry point into the Mastra runtime
 │  │  ├─ request-context.ts       #   the identity contract — hard rule 4 lives here
 │  │  ├─ mastra.provider.ts       #   MASTRA_INSTANCE, the single Mastra object
 │  │  ├─ model-failure.ts         #   provider 429/outage → a typed 503, before the pipe
-│  │  ├─ titles.service.ts        #   names a thread with a write that cannot resurrect it
+│  │  ├─ stream-response.ts       #   the HTTP edge: convert, peek, then pipe
+│  │  ├─ controllers/             #   /api/v1/agent — first-party, see adr/0002
+│  │  │  ├─ agent.controller.ts   #     GET /agent/status
+│  │  │  ├─ chat.controller.ts    #     chat, approval and resume — each route beside its twin
+│  │  │  └─ threads.controller.ts #     threads, history, pending-approval/-selection
+│  │  ├─ services/                #   grouped, unlike a feature module — see 03 §1
+│  │  │  ├─ index.ts              #     the seven services; there is no controllers barrel
+│  │  │  ├─ agent.service.ts      #     the entry point into the Mastra runtime
+│  │  │  ├─ chat.service.ts       #     opens a turn; threads.service.ts owns ownership
+│  │  │  ├─ approvals.service.ts  #     the two HITL services, one discovery between them
+│  │  │  ├─ selections.service.ts #     …and their predicates, which must not be merged
+│  │  │  ├─ suspended-runs.service.ts  # that shared discovery — §4.10.39
+│  │  │  └─ titles.service.ts     #     names a thread with a write that cannot resurrect it
 │  │  ├─ agents/                  #   the travel agent and its instructions
 │  │  ├─ context/                 #   what the prompt is built from — profile injection
 │  │  ├─ config/                  #   storage (PostgresStore) and observability
@@ -489,7 +499,7 @@ ChatService.run(context, message, threadId?)
    → peekUpstreamFailure(stream)                                              src/agent/model-failure.ts
         → provider rejected? ModelUnavailableException → 503 envelope
    → pipeUIMessageStreamToResponse({ response, stream })                      SSE to the client
-   → TitlesService.ensureTitle(...)  (unawaited, skipped when refused)        src/agent/titles.service.ts
+   → TitlesService.ensureTitle(...)  (unawaited, skipped when refused)        src/agent/services/titles.service.ts
 ```
 
 A turn that calls the one **write** tool does not finish there. `update_preferences`
@@ -501,7 +511,7 @@ request:
 POST /agent/chat/approval { threadId, approved, toolCallId? }
    → createAgentRequestContext(user)                                          the same one function
    → ThreadsService.requireOwned(context, threadId)                           403 / 404
-   → agent.listSuspendedRuns({ threadId, resourceId })                        src/agent/approvals.service.ts
+   → agent.listSuspendedRuns({ threadId, resourceId })                        src/agent/services/approvals.service.ts
         → read from mastra_workflow_snapshot, not from process memory
    → agent.approveToolCall | declineToolCall({ runId, toolCallId,
                                                requestContext })
@@ -552,9 +562,9 @@ run with a list of options; the traveller picks one and the run continues:
 POST /agent/chat/resume { threadId, toolCallId?, resumeData }
    → createAgentRequestContext(user)                                          the same one function
    → ThreadsService.requireOwned(context, threadId)                           403 / 404
-   → SuspendedRunsService.list({ threadId, resourceId })                      src/agent/suspended-runs.service.ts
+   → SuspendedRunsService.list({ threadId, resourceId })                      src/agent/services/suspended-runs.service.ts
         → the same storage query the approval route makes, one service
-        → branch on requiresApproval FIRST                                    src/agent/resume.service.ts
+        → branch on requiresApproval FIRST                                    src/agent/services/selections.service.ts
    → resumeSchema looked up by the tool name FROM THE SNAPSHOT                src/mcp/travel-supply/selection.ts
    → resumeData validated twice, both before the stream begins
         → against that resumeSchema

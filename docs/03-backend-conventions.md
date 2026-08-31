@@ -42,6 +42,31 @@ modules/<feature>/
 
 Every directory that exports more than two things gets an `index.ts` barrel.
 
+**A feature module stays flat, and that is not merely taste.** There is no
+`controllers/`, `services/` or `repositories/` folder under `modules/`, for two
+reasons. The first is arithmetic: seven of the eight modules have exactly one
+controller, so the folder would hold a single file. The second is a trap worth
+knowing before anybody proposes the move again —
+`src/mcp/__tests__/stdio-entrypoints.spec.ts` guards the stdio import closure
+(ADR-0003, hard rule 4) with a regex anchored to **exactly three path
+segments**:
+
+```
+^modules\/[^/]+\/[^/]+\.(service|repository|module|controller)\.ts$
+```
+
+A fourth segment makes it miss, `violations` comes back empty, and the spec
+**passes while enforcing nothing**. A security guard would be disabled with no
+red test to say so — the same decay its own comment already warns about.
+
+**`src/agent/` is the one exception, and it is a sibling rather than a feature
+module.** It carries three controllers and seven services against a module's
+one apiece, so it groups them into `controllers/` and `services/`; it sits
+outside `modules/`, so the regex above is untouched. Its `services/` has a
+barrel and its `controllers/` deliberately does not: a controller is reached
+only by `AgentModule`'s DI wiring and is never exported anywhere in this
+repository, so a barrel there would be dead code.
+
 ---
 
 ## 2. Layering

@@ -1,9 +1,9 @@
 import type { Mastra } from '@mastra/core/mastra';
 import { Inject, Injectable } from '@nestjs/common';
 
-import { loadConfiguration, type AppConfiguration } from '../config';
-import { MASTRA_INSTANCE } from './mastra.provider';
-import { resourceIdFrom, type AgentRequestContext } from './request-context';
+import { loadConfiguration, type AppConfiguration } from '../../config';
+import { MASTRA_INSTANCE } from '../mastra.provider';
+import { resourceIdFrom, type AgentRequestContext } from '../request-context';
 
 /**
  * What the deployment can do, as far as a client needs to know.

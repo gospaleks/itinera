@@ -1,6 +1,6 @@
 export * from './dto';
 export { AgentModule } from './agent.module';
-export { AgentService, type AgentStatus } from './agent.service';
+export { AgentService, type AgentStatus } from './services/agent.service';
 export {
   createTravelAgent,
   type TravelAgentDeps,
@@ -57,14 +57,17 @@ export {
   type AgentRequestContext,
   type AgentRequestContextValues,
 } from './request-context';
-export { ApprovalsService, type PendingApprovalRun } from './approvals.service';
+export {
+  ApprovalsService,
+  type PendingApprovalRun,
+} from './services/approvals.service';
 export {
   THREAD_ID_HEADER,
   prepareAgentStream,
   sendAgentStream,
   type SendAgentStreamOptions,
 } from './stream-response';
-export { ThreadsService } from './threads.service';
+export { ThreadsService } from './services/threads.service';
 export {
   CONVERT_CURRENCY_TOOL_ID,
   FORECAST_HORIZON_DAYS,

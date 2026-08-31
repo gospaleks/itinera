@@ -25,8 +25,8 @@ import {
 } from '@nestjs/swagger';
 import { ZodSerializerDto } from 'nestjs-zod';
 
-import { CurrentUser, type RequestUser } from '../common';
-import { ACCESS_TOKEN_SECURITY } from '../swagger';
+import { CurrentUser, type RequestUser } from '../../common';
+import { ACCESS_TOKEN_SECURITY } from '../../swagger';
 import {
   CreateThreadRequestDto,
   PendingApprovalResponseDto,
@@ -45,11 +45,11 @@ import {
   type ThreadListResponse,
   type ThreadMessagesResponse,
   type ThreadResponse,
-} from './dto';
-import { ApprovalsService } from './approvals.service';
-import { createAgentRequestContext } from './request-context';
-import { SelectionsService } from './selections.service';
-import { ThreadsService } from './threads.service';
+} from '../dto';
+import { ApprovalsService } from '../services/approvals.service';
+import { createAgentRequestContext } from '../request-context';
+import { SelectionsService } from '../services/selections.service';
+import { ThreadsService } from '../services/threads.service';
 
 @ApiTags('agent')
 @ApiBearerAuth(ACCESS_TOKEN_SECURITY)

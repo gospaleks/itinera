@@ -7,20 +7,20 @@ import { PinoLogger } from 'nestjs-pino';
 // Deep import rather than the `../mcp` barrel, matching `travel.agent.ts`: that
 // barrel is `McpModule`'s and would pull `MCPClient` and its transports into
 // this service's import graph for the sake of one lookup function.
-import { selectionContractFor } from '../mcp/travel-supply/selection';
-import { TRAVEL_AGENT_ID } from './agents/travel.agent';
-import { createCutShortSignal, type CutShortSignal } from './cut-short-stream';
+import { selectionContractFor } from '../../mcp/travel-supply/selection';
+import { TRAVEL_AGENT_ID } from '../agents/travel.agent';
+import { createCutShortSignal, type CutShortSignal } from '../cut-short-stream';
 import {
   InvalidSelectionException,
   NoPendingSelectionException,
-} from './exceptions';
-import { MASTRA_INSTANCE } from './mastra.provider';
-import { resourceIdFrom, type AgentRequestContext } from './request-context';
+} from '../exceptions';
+import { MASTRA_INSTANCE } from '../mastra.provider';
+import { resourceIdFrom, type AgentRequestContext } from '../request-context';
 import {
   isCutShort,
   MAX_TURN_STEPS,
   stopOnUnactionableStep,
-} from './stop-conditions';
+} from '../stop-conditions';
 import { SuspendedRunsService } from './suspended-runs.service';
 
 /** The continuation of a turn that paused for the traveller to choose. */

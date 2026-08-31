@@ -3,14 +3,14 @@ import type { MastraMemory, StorageThreadType } from '@mastra/core/memory';
 import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 
-import { TRAVEL_AGENT_ID } from './agents/travel.agent';
-import type { ThreadHistory } from './dto';
+import { TRAVEL_AGENT_ID } from '../agents/travel.agent';
+import type { ThreadHistory } from '../dto';
 import {
   ThreadAccessDeniedException,
   ThreadNotFoundException,
-} from './exceptions';
-import { MASTRA_INSTANCE } from './mastra.provider';
-import { resourceIdFrom, type AgentRequestContext } from './request-context';
+} from '../exceptions';
+import { MASTRA_INSTANCE } from '../mastra.provider';
+import { resourceIdFrom, type AgentRequestContext } from '../request-context';
 
 /**
  * Conversations, as this application owns them.

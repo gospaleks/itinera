@@ -2,9 +2,9 @@ import type { AgentRun } from '@mastra/core/agent';
 import type { Mastra } from '@mastra/core/mastra';
 import { Inject, Injectable } from '@nestjs/common';
 
-import { TRAVEL_AGENT_ID } from './agents/travel.agent';
-import { MASTRA_INSTANCE } from './mastra.provider';
-import { resourceIdFrom, type AgentRequestContext } from './request-context';
+import { TRAVEL_AGENT_ID } from '../agents/travel.agent';
+import { MASTRA_INSTANCE } from '../mastra.provider';
+import { resourceIdFrom, type AgentRequestContext } from '../request-context';
 import { ThreadsService } from './threads.service';
 
 /**

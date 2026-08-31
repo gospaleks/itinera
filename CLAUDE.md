@@ -3640,6 +3640,45 @@ Facts stage 6 settled:
     configuration keeps answering. Both cost a wrong reading of `capabilities`
     before the port was checked.
 
+Facts settled *after* plan 05 closed, by a refactor rather than by a plan:
+
+> Same convention as §4.8.98–107. Phase 5 is closed and phase 6 has no plan, so
+> work that belongs to neither keeps its own numbering — the stage log stays an
+> honest record of what each stage did.
+
+84. **`src/agent/` groups its controllers and services; `modules/` deliberately
+    does not** (2026-08-31, `docs/03-backend-conventions.md` §1). The agent
+    directory had **18 files in its root** beside 8 subfolders; it is now
+    `controllers/` (3), `services/` (7 plus a barrel) and **8 root files**, each
+    a distinct concern — module wiring, the public barrel, `mastra.provider.ts`,
+    `request-context.ts`, and the four stream/run-loop files. Nothing else
+    changed: no behaviour, no route, no dependency, and `openapi.json` was
+    regenerated to a **byte-identical** 27 paths / 35 operations, which is the
+    check that proves no controller fell out of `AgentModule`.
+
+    **The reason `modules/` was left flat is the transferable part, and it is a
+    near miss.** Grouping there would have moved
+    `modules/<feature>/<name>.service.ts` to four path segments, and
+    `stdio-entrypoints.spec.ts:218` filters on a regex anchored to **exactly
+    three** — so `violations` would come back empty and the spec would **pass
+    while enforcing nothing**, disabling an ADR-0003 / hard-rule-4 guard with no
+    red test. That spec's own comment (§4.6.60) warns of exactly this decay, one
+    layer up; this is the same shape a second time, which makes it a pattern
+    rather than an anecdote: **a static guard that encodes a path *shape* is
+    disabled by a refactor that changes the shape, and it fails green.** Also
+    against the move: seven of the eight modules have exactly one controller.
+
+85. **Two stale document pointers were found on the way, both to a file that
+    never existed.** `01-architecture.md` §3 and `adr/0006`'s *Affects* list both
+    cited `src/agent/resume.service.ts` — but §4.10.39 records that no
+    `ResumeService` was ever built, because the shareable part turned out to be
+    only the discovery. Repointed to `services/selections.service.ts`. Worth
+    noting because neither could be caught mechanically: a prose path in a
+    document is checked by nothing, and both survived the phase-5 document sweep
+    (§4.10.79). **Plans 02 and 05 still cite pre-move paths and are deliberately
+    left alone** — they are dated records of what each stage built, and this
+    entry is the single place that reconciles them.
+
 ### 4.11 What phase 6 inherits
 
 The same category as §4.2, §4.7 and §4.9, for the phase that is now next —

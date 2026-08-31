@@ -4,16 +4,16 @@ import type { MastraModelOutput } from '@mastra/core/stream';
 import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 
-import { TRAVEL_AGENT_ID } from './agents/travel.agent';
-import { NoPendingApprovalException } from './exceptions';
-import { MASTRA_INSTANCE } from './mastra.provider';
-import { createCutShortSignal, type CutShortSignal } from './cut-short-stream';
-import { resourceIdFrom, type AgentRequestContext } from './request-context';
+import { TRAVEL_AGENT_ID } from '../agents/travel.agent';
+import { NoPendingApprovalException } from '../exceptions';
+import { MASTRA_INSTANCE } from '../mastra.provider';
+import { createCutShortSignal, type CutShortSignal } from '../cut-short-stream';
+import { resourceIdFrom, type AgentRequestContext } from '../request-context';
 import {
   isCutShort,
   MAX_TURN_STEPS,
   stopOnUnactionableStep,
-} from './stop-conditions';
+} from '../stop-conditions';
 import { SuspendedRunsService } from './suspended-runs.service';
 
 export interface ApprovalTurn {

@@ -10,17 +10,19 @@ import { McpModule } from '../mcp';
 import { BookingsModule } from '../modules/bookings';
 import { TripsModule } from '../modules/trips';
 import { UsersModule } from '../modules/users';
-import { AgentController } from './agent.controller';
-import { AgentService } from './agent.service';
-import { ApprovalsService } from './approvals.service';
-import { ChatController } from './chat.controller';
-import { ChatService } from './chat.service';
+import { AgentController } from './controllers/agent.controller';
+import { ChatController } from './controllers/chat.controller';
+import { ThreadsController } from './controllers/threads.controller';
 import { MASTRA_INSTANCE, mastraProvider } from './mastra.provider';
-import { SelectionsService } from './selections.service';
-import { SuspendedRunsService } from './suspended-runs.service';
-import { ThreadsController } from './threads.controller';
-import { ThreadsService } from './threads.service';
-import { TitlesService } from './titles.service';
+import {
+  AgentService,
+  ApprovalsService,
+  ChatService,
+  SelectionsService,
+  SuspendedRunsService,
+  ThreadsService,
+  TitlesService,
+} from './services';
 
 @Module({
   // `AgentModule` still owns no table. It imports `UsersModule` and
