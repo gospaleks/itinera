@@ -38,7 +38,20 @@ WORKDIR /app
 # Copied before the sources so a change to application code does not invalidate
 # the dependency layer — the slowest step in the build.
 COPY package.json package-lock.json ./
-RUN npm ci
+# `--ignore-scripts` is REQUIRED, not an optimisation. Without it `npm ci` runs
+# this package's own `prepare`, which is `git config core.hooksPath .githooks` —
+# and there is no git repository here, because `.dockerignore` excludes `.git`
+# and should. `git config` then exits 128 and takes the whole build with it. The
+# failure is not subtle once seen, but it arrived with the pre-commit hook long
+# after this file was last built, which is why `ci.yml` now builds the image on
+# every pull request.
+#
+# It costs nothing else: the flag also skips dependency install scripts, which
+# is already what happens on the development machine — npm 12 blocks those by
+# default and nothing in this tree needs one (CLAUDE.md §4.4). `argon2`, the one
+# native dependency, resolves its prebuilt binary at require time rather than at
+# install time.
+RUN npm ci --ignore-scripts
 
 COPY . .
 RUN npm run build
@@ -50,7 +63,8 @@ RUN npm run build
 FROM node:24-bookworm AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+# `--ignore-scripts` for the same reason as the build stage above.
+RUN npm ci --omit=dev --ignore-scripts
 
 # ─── runtime ─────────────────────────────────────────────────────────────────
 # Debian rather than Alpine. `argon2` ships prebuilt binaries for both glibc and
@@ -70,6 +84,28 @@ COPY --chown=node:node package.json ./
 # The base image ships this user. Running as root inside a container is a habit
 # worth not forming, and nothing here writes to the filesystem.
 USER node
+
+# ─── warm the npx cache for the Mapbox MCP server ────────────────────────────
+# `mcp.config.ts` spawns the server as `npx -y @mapbox/mcp-server@0.14.0`, which
+# on a cold machine downloads the package before the first tool call can run —
+# minutes, paid by whoever sends the first chat turn that needs a map
+# (CLAUDE.md §4.6.15). A container starts cold every time it is replaced, so
+# without this the cost is paid again after every deploy and every restart.
+#
+# `--package=… -- node -e "0"` rather than running the server itself: the server
+# speaks MCP over stdio and would sit waiting on stdin, hanging the build. npx
+# keys its cache on the sorted package set, so this populates exactly the entry
+# `npx -y @mapbox/mcp-server@0.14.0` looks up later.
+#
+# The version is duplicated from `MAPBOX_PACKAGE` in `src/mcp/mcp.constants.ts`
+# and must be changed with it — a stale pin here is not a failure, only a cold
+# cache, which is the quiet kind. `mcp-config.spec.ts` asserts the constant is
+# pinned; nothing can assert this line agrees with it, because a Dockerfile is
+# not on any spec's path.
+#
+# Run as `node` so the cache lands in that user's HOME, which is the one the
+# process reads at runtime.
+RUN npx --yes --package=@mapbox/mcp-server@0.14.0 -- node -e "0"
 
 EXPOSE 3000
 

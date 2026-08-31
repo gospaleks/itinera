@@ -75,6 +75,26 @@ export const EnvSchema = z
     FRONTEND_URL: z.url(),
     CORS_ORIGINS: envList,
 
+    /**
+     * How many reverse proxies stand in front of this process. `0` disables
+     * Express's `trust proxy` entirely.
+     *
+     * A number rather than a boolean, because the correct value is a property of
+     * the deployment topology and gets it wrong in both directions. Set too low,
+     * `req.ip` is the proxy's address: the global throttler then buckets every
+     * caller together (`docs/04-api-contract.md` §3) and the audit columns on
+     * `refresh_tokens` record the load balancer. Set too high — or set at all
+     * with no proxy in front — a client dictates its own `X-Forwarded-For`,
+     * poisoning that audit trail and resetting its own rate-limit bucket at
+     * will. So the default is `0`, which is right for local development and for
+     * the e2e suite, and a deployment states its own hop count.
+     *
+     * Azure App Service alone is `1`. Putting a proxying CDN in front of it
+     * (Cloudflare with the orange cloud on) makes it `2`. See
+     * `docs/08-deployment.md` §4.
+     */
+    TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
+
     // ─── database ───────────────────────────────────────────────────
     DATABASE_URL: postgresUrl,
     // Required only under NODE_ENV=test; see the cross-field checks below.

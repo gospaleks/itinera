@@ -19,8 +19,14 @@
 - **Authentication:** `Authorization: Bearer <accessToken>` unless marked
   **Public**
 - **Refresh cookie:** `refresh_token`, `HttpOnly`, `Secure` (production),
-  `SameSite=Strict`, `Path=/api/v1/auth`
-- **Rate limits** are per IP address unless stated otherwise
+  `SameSite=Strict`, `Path=/api/v1/auth`. `SameSite=Strict` is a constraint on
+  **deployment**, not only on the browser: the SPA and the API must share one
+  registrable domain or the cookie is never sent and every session ends when the
+  access token does. See
+  [`adr/0007`](adr/0007-one-registrable-domain-for-the-deployed-system.md)
+- **Rate limits** are per IP address unless stated otherwise — which behind a
+  reverse proxy is true only if `TRUST_PROXY` names the right number of hops.
+  Set too low, every caller shares one bucket; see `docs/08-deployment.md` §4
 - **Errors** always use the envelope from `docs/03-backend-conventions.md` §4;
   the `code` field is the stable contract, not `message`
 

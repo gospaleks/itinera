@@ -44,6 +44,7 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/05-security-model.md`](docs/05-security-model.md) | Before touching anything an untrusted party can reach — a tool result, a tool description, an MCP server definition. The threat model for the agentic surface, what actually stops each attack, and the one mitigation that is deliberately *not* a boundary. |
 | [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) | **Finalised.** Before writing any frontend code — the way `03-backend-conventions.md` is read before backend code. Folder and naming law, the `import.meta.env` boundary and its one carve-out, the data layer, the D8 form law, the layout law, the chat law, what the smoke suite covers and what it deliberately does not, and the table of where plan 04 is wrong. Its subsection numbers are cited from source comments — **never renumber one**. |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Before adding an agent skill, and before trusting one. How they are installed and committed, and the table of where their generic advice is wrong for this repository. |
+| [`docs/08-deployment.md`](docs/08-deployment.md) | Before touching anything that runs outside a developer's machine — a workflow in `.github/`, `frontend/vercel.json`, the `Dockerfile`, `TRUST_PROXY`, a hostname. The topology, the one-off Azure setup, and the three traps that are invisible in code: the registrable-domain rule that keeps the refresh cookie alive, the health probe that must not touch the database, and the proxy hop count. |
 | [`docs/eval/README.md`](docs/eval/README.md) | Before citing any measured number, and before changing a measurement script. What has been measured, at which boundary, and what the figures do **not** support. The tables beside it are generated — never hand-edit them. |
 
 **The `mastra` skill is installed** and is the right way to look up Mastra APIs —
@@ -375,6 +376,14 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   measured at all. A plan for it is written when it begins, not before (§5.2).
   Phase 6's own security list is already named for it in
   [`docs/05-security-model.md`](docs/05-security-model.md) §8.
+- **Deployed, since 2026-08-31, outside any plan.** `dev` is the default branch
+  and where work happens; **`main` deploys and is never pushed to directly**. The
+  SPA is on Vercel and the API on Azure App Service, both under `gospaleks.rs`,
+  with PostgreSQL on Neon. **Read §4.12 before touching a workflow, the
+  `Dockerfile`, `TRUST_PROXY` or a hostname** — three of its twelve facts
+  describe failures that produce no error at all. The runbook is
+  [`docs/08-deployment.md`](docs/08-deployment.md); the decision that shapes it
+  is [`ADR-0007`](docs/adr/0007-one-registrable-domain-for-the-deployed-system.md).
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -3749,6 +3758,122 @@ begins, not before (§5.2).
    model turns spent in phase 5: **12 of ≤ 12** — the budget was met exactly, so
    **phase 6 starts with none of it left over.**
 
+### 4.12 Deployment and branching
+
+> Added 2026-08-31, outside any plan, when the repository moved to a `dev`/`main`
+> model and the application was deployed for the first time. Same category as
+> §4.2 and §4.11: facts no single file makes visible.
+>
+> **[`docs/08-deployment.md`](docs/08-deployment.md) is the runbook** and
+> [`adr/0007`](docs/adr/0007-one-registrable-domain-for-the-deployed-system.md)
+> is the decision behind it. Read the ADR before changing a hostname.
+
+1. **`dev` is the default branch and the one work happens on. `main` deploys,
+   and nothing is pushed to it directly** — it is merged into. `deploy-backend.yml`
+   fires on a push to `main` under `backend/**`; Vercel's own Git integration
+   deploys the SPA from the same branch. `ci.yml` runs on `dev` and on pull
+   requests into either branch, and deploys nothing.
+2. **Both hostnames are subdomains of one registrable domain, and that is what
+   keeps authentication working.** `itinera.gospaleks.rs` → the SPA,
+   `itinera-api.gospaleks.rs` → the API. The call between them is cross-*origin* (CORS
+   applies, and `exposedHeaders` from §4.8.21 is what makes `X-Thread-Id`
+   readable) but same-*site*, so the `sameSite: 'strict'` refresh cookie still
+   travels. Putting either half on `*.vercel.app` or `*.azurewebsites.net` —
+   two different registrable domains — breaks every session fifteen minutes
+   after sign-in, **silently**: sign-in succeeds, nothing logs, and the failure
+   looks intermittent. No auth code was changed for the deployment, and that is
+   the point of the choice.
+3. **`TRUST_PROXY` is a hop count, not a boolean, and it is wrong in both
+   directions.** `0` locally and in CI; `1` behind App Service; `2` if a
+   proxying CDN is ever put in front. Too low and `ThrottlerGuard` buckets every
+   caller together, so the global 100/min becomes a limit on the whole
+   application and `refresh_tokens.ip` records the load balancer. Too high — or
+   set with no proxy present — and a client dictates its own `X-Forwarded-For`,
+   resetting its own bucket at will. Neither failure produces an error.
+4. **`main.ts` installs `forwardedForNormaliser()` only when `TRUST_PROXY > 0`,
+   and it exists for a failure that is total and silent.** Some Azure front ends
+   append the client's *source port* to `X-Forwarded-For` (`1.2.3.4:52134`);
+   Express does not strip it, so `req.ip` becomes unique per TCP connection and
+   **the rate limits stop existing** with a 200 on every request that should
+   have been a 429. Written as a normalisation rather than a check because no
+   test here can pin somebody else's proxy — stripping is a no-op when there is
+   no port. Its spec was proven to fail first: a naive `split(':')` passes the
+   IPv4 case and reddens all five IPv6 ones.
+5. **The App Service health probe points at `/health/live`, and pointing it at
+   `/health/ready` would exhaust the database.** Neon's free plan is **100
+   CU-hours per project per month** with the compute suspending after 5 minutes
+   idle — roughly 400 hours against 744 in a month, so the database is *expected*
+   to sleep. `/health/ready` opens a connection to PostgreSQL and to SMTP, so a
+   prober on it keeps the compute awake around the clock and the project's
+   compute is suspended around the seventeenth of the month. It is still the
+   right check to run **once** after a deploy, which the workflow's last step
+   does, and it also means a mail outage cannot take the API out of rotation.
+6. **Migrations run from the image that is about to be deployed, as their own
+   workflow step.** The `Dockerfile` keeps them out of the entrypoint on purpose
+   — a restarting replica would race the others and a failed migration becomes a
+   crash loop that hides its cause. Every variable in that step except
+   `DATABASE_URL` is a placeholder: the script reads `config.database.url` alone,
+   but `loadConfiguration()` validates the whole schema at startup, so the
+   process will not boot without values it never uses. Supplying real JWT
+   secrets to a step that only runs DDL would put them in a container for
+   nothing.
+7. **Neon needs `?sslmode=verify-full`, and no code change.** Not Neon's own
+   default `?sslmode=require&channel_binding=require`: `channel_binding` is a
+   libpq parameter `pg-connection-string@2.14` does not implement, and a bare
+   `require` prints a deprecation warning on every boot. `verify-full` gives full
+   certificate verification against Node's bundled roots, which Neon's public
+   certificate satisfies. One string serves both pools — the Drizzle provider and
+   Mastra's `PostgresStore` each call `new Pool({ connectionString })`, so they
+   parse it identically.
+8. **Both DNS records stay unproxied.** A proxied CNAME stops Azure and Vercel
+   validating ownership, so neither can issue its managed certificate; it also
+   puts a third party's buffering and its 100-second response cap in front of
+   `POST /agent/chat`, which is the one route where a proxy that waits for a
+   complete body is fatal rather than slow.
+9. **The `Dockerfile` warms the npx cache for `@mapbox/mcp-server@0.14.0`.**
+   `mcp.config.ts` spawns it as `npx -y`, which on a cold machine downloads the
+   package before the first map tool call can run (§4.6.15) — and a container is
+   cold after every deploy. The version is duplicated from `MAPBOX_PACKAGE` and
+   **nothing can assert the two agree**, because a Dockerfile is on no spec's
+   path; a stale pin there is a cold cache rather than a failure, which is the
+   quiet kind.
+10. **`azure/webapps-deploy` uses a publish profile, not a service principal**,
+    because an Azure for Students subscription usually sits in a university
+    tenant where a student cannot register an AAD application. The trap is that
+    **Azure disables SCM basic authentication by default on new App Services**
+    and the publish profile does not work without it — the symptom is a 401 that
+    names nothing. `08-deployment.md` §5.5 has the two commands.
+11. **Vercel preview deployments cannot hold a session.** They are served from
+    `*.vercel.app`, a different site from the API, so the refresh cookie does not
+    travel and a preview expires with the access token. Previews are for looking
+    at a screen; authentication is tested with `npm run dev` against a local
+    backend.
+12. **CI runs both backend suites against real containers**, because the unit
+    specs need PostgreSQL as much as the e2e ones do (§4.3). It builds
+    `infra/db` rather than using a `services:` block — no published image carries
+    both PostGIS and pgvector — and it asserts `openapi.json` and the Postman
+    collection are current, which turns the §7 working agreement into something
+    mechanical rather than remembered. `GOOGLE_GENERATIVE_AI_API_KEY` is a
+    placeholder there and the suite still passes, which is worth stating: every
+    spec drives a mock model, so a real key would be an unused secret on a
+    runner.
+13. **The e2e suite needs a heap larger than a CI runner's default, and the
+    failure reads as a test failure rather than an environment one.** Twenty-four
+    spec files run through one worker (`maxWorkers: 1`), each building a whole
+    Nest application with its own Mastra instance, `PostgresStore` and pool, and
+    the peak sits between 2 GB and 4 GB. A development machine hands Node
+    **~4.3 GB** and the suite passes; the GitHub runner gave it **~2 GB** and the
+    run died with `FATAL ERROR: Reached heap limit` and exit code 134 — *after*
+    every spec had printed `PASS`, so the log reads as a passing suite that
+    crashed rather than as an environment limit. `ci.yml` sets
+    `NODE_OPTIONS: --max-old-space-size=6144` on that step. It must be
+    **`NODE_OPTIONS`, not a flag on the `node` invocation in `package.json`**:
+    command-line flags are not inherited by Jest's worker processes and an
+    environment variable is. Reproduced locally by capping the heap at 2048,
+    which fails identically, and verified at 6144, which is 24/24 and 261/261.
+    **This raises a ceiling and does not explain why the suite grows across
+    files** — that is pre-existing and unexamined.
+
 ---
 
 ## 5. Documentation map — where new knowledge goes
@@ -3788,6 +3913,7 @@ Documents already anticipated — create them when their phase begins, not befor
 | ~~`docs/plans/04-<slug>.md`~~ | **Created and complete** — [`04-frontend.md`](docs/plans/04-frontend.md) | The frontend plan, written against §4.7 |
 | ~~`docs/plans/05-<slug>.md`~~ | **Created and active** — [`05-travel-supply.md`](docs/plans/05-travel-supply.md) | Travel supply, option selection via tool suspend/resume, simulated booking. Written outside the repository; stage 0 reconciled its §5 |
 | ~~`docs/eval/`~~ | **Created** — plan 03 stage 4 | Measured results and their protocols. `README.md` is written; everything else in it is generated by an eval script and carries a "do not hand-edit" header |
+| ~~`docs/08-deployment.md`~~ | **Created** 2026-08-31, outside any plan | Deployed topology, DNS, Neon, the one-off Azure setup, `TRUST_PROXY`, health probes, Vercel, GitHub secrets, the first-deploy order, and what is deliberately not automated. Written when deployment began rather than anticipated — the trigger was moving to a `dev`/`main` branch model |
 
 Creating a document is not finished until it is **registered**: add it to §2
 above, add it to the repository map in §8, and link to it from whichever document
@@ -4037,6 +4163,12 @@ itinera/
 │                         #   either project. Committed rather than living in
 │                         #   .git/hooks, which does not survive a clone;
 │                         #   activated by `npm install` in either project — see §7
+├─ .github/workflows/     # CI on dev + pull requests; CD on main only — §4.12
+│  ├─ ci.yml              #   both backend suites against real containers, the
+│  │                      #     frontend suite, and an openapi.json drift check
+│  └─ deploy-backend.yml  #   build → migrate WITH THAT IMAGE → deploy → health
+│                         #     check. The frontend has no workflow: Vercel's own
+│                         #     Git integration deploys it, and gives previews
 ├─ .claude/skills/        # agent skills, committed — see docs/07-agent-skills.md
 │  ├─ mastra/             #   .agents/ holds the installer's copy and is ignored
 │  ├─ frontend-design/    #   consult BEFORE any styling work (phase 4)
@@ -4054,13 +4186,15 @@ itinera/
 │  ├─ 05-security-model.md   # threat model for the agentic surface — see §2
 │  ├─ 06-frontend-conventions.md  # frontend folder/naming law, env boundary — §2
 │  ├─ 07-agent-skills.md  # installing/committing skills; where they mislead
+│  ├─ 08-deployment.md    # the runbook: topology, DNS, Neon, Azure, Vercel — §2
 │  ├─ adr/                # architecture decision records — see adr/README.md
 │  │  ├─ 0001-no-database-lookup-when-verifying-an-access-token.md
 │  │  ├─ 0002-first-party-agent-http-surface.md
 │  │  ├─ 0003-stdio-first-custom-mcp-server.md
 │  │  ├─ 0004-measure-mcp-overhead-at-the-tool-boundary.md
 │  │  ├─ 0005-treat-mcp-tool-results-as-untrusted-input.md
-│  │  └─ 0006-two-levels-of-human-control.md
+│  │  ├─ 0006-two-levels-of-human-control.md
+│  │  └─ 0007-one-registrable-domain-for-the-deployed-system.md
 │  ├─ eval/              # measured results — README.md is written, the rest
 │  │  ├─ README.md       #   is generated by npm run eval:mcp and not hand-edited
 │  │  ├─ native-vs-mcp.md
@@ -4113,6 +4247,9 @@ itinera/
    │  └─ test/            #   the smoke suite + setup.ts + httpStub.ts (the ONE
    │                      #     HTTP seam: an axios adapter, never a module mock)
    ├─ public/             #   favicon set, apple-touch-icon, site.webmanifest
+   ├─ vercel.json         #   SPA fallback, immutable asset caching, security
+   │                      #     headers. Vercel's Root Directory is `frontend`,
+   │                      #     so this file must live here — docs/08 §7
    ├─ components.json     #   shadcn config: style base-vega, base "base", hugeicons
    ├─ vite.config.ts      #   @ alias + the /api/v1 dev proxy — read its comment
    ├─ vitest.config.ts    #   merges vite.config.ts, so the alias is declared once

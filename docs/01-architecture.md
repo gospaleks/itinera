@@ -910,7 +910,47 @@ CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
 This keeps the schema reproducible on any PostgreSQL that has the extensions
-available, and makes the requirement explicit in version control.
+available, and makes the requirement explicit in version control. It is also
+what makes the managed deployment work unchanged: Neon offers both extensions,
+so the same migration that builds a local database builds the deployed one.
+
+### 7.1 Deployed topology
+
+Development is one machine and one origin. The deployment is three services and
+two origins, and the difference is load-bearing rather than incidental — the
+full runbook is [`08-deployment.md`](08-deployment.md), and the one decision
+that shapes everything else is
+[`adr/0007`](adr/0007-one-registrable-domain-for-the-deployed-system.md).
+
+| Piece | Runs on | Hostname |
+|---|---|---|
+| SPA | Vercel | `itinera.gospaleks.rs` |
+| API | Azure App Service for Containers (Linux, B1) | `itinera-api.gospaleks.rs` |
+| PostgreSQL | Neon | — |
+
+Both hostnames are subdomains of **one registrable domain**, which is what keeps
+the request from the SPA to the API cross-*origin* but same-*site*. The refresh
+cookie is `sameSite: 'strict'`, so a split across two registrable domains would
+stop it being sent at all and every session would end silently fifteen minutes
+after sign-in. Nothing in `src/` changes for the deployment as a result — the
+CORS configuration phase 4 already added (`exposedHeaders`) covers the
+cross-origin half.
+
+The one genuinely new piece of configuration is `TRUST_PROXY`. App Service
+terminates TLS and forwards, so without a hop count Express reports the
+platform's address as `req.ip` and the global throttler buckets every caller
+together. It defaults to `0`, because setting it where there is no proxy lets a
+client dictate its own `X-Forwarded-For` and reset its own rate-limit bucket.
+
+Two operational properties follow from the hosting rather than from the design,
+and both are stated in `08-deployment.md` because they are invisible in code:
+the Neon compute suspends after five minutes and has a monthly allowance, so the
+App Service health probe points at `/health/live` — which touches nothing —
+rather than at `/health/ready`, which would keep the database awake around the
+clock; and migrations run as a separate step in the deployment workflow, out of
+the same image that is about to be deployed, because putting them in the
+container entrypoint would race replicas and turn a failed migration into a
+crash loop that hides its own cause.
 
 ---
 

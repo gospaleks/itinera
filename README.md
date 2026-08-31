@@ -42,8 +42,14 @@ gets written, and sees the result on a map and in a list of bookings.
 | 5 | `travel-supply` server, option selection via suspend/resume, bookings | complete |
 | 6 | Evaluation, measurement, security demonstration, thesis writing | next |
 
-Roughly: **27 HTTP paths / 35 operations**, **981 backend specs** and 70
-frontend ones, two custom MCP servers, and six architecture decision records.
+Roughly: **27 HTTP paths / 35 operations**, **995 backend specs** and 70
+frontend ones, two custom MCP servers, and seven architecture decision records.
+
+Work happens on **`dev`**, which is the default branch. **`main` is the deploy
+branch** — merging into it builds the API image, migrates the database with that
+same image, deploys it to Azure App Service and waits for its health probes,
+while Vercel deploys the SPA from the same commit. The runbook is
+[`docs/08-deployment.md`](docs/08-deployment.md).
 
 Current progress is tracked in [`CLAUDE.md`](CLAUDE.md) §4; how each phase was
 built and why is in [`docs/plans/`](docs/plans/).
@@ -153,6 +159,7 @@ updated in the same change.
 | [`docs/05-security-model.md`](docs/05-security-model.md) | Threat model for the agentic surface: injection vectors, what actually stops each |
 | [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) | How the frontend is written — the authority, not plan 04 |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Installed agent skills, and where their generic advice is wrong here |
+| [`docs/08-deployment.md`](docs/08-deployment.md) | How it is deployed — Vercel, Azure App Service, Neon — and the one-off setup to reproduce it |
 | [`docs/eval/`](docs/eval/README.md) | Measured results and their protocols. The tables are generated — never hand-edited |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
 | [`docs/plans/`](docs/plans/) | Implementation plans, one per phase |

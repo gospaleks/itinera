@@ -474,19 +474,38 @@ describe('Agent threads (e2e)', () => {
     });
 
     it('refuses an unauthenticated caller on every route', async () => {
-      const responses = await Promise.all([
-        request(server).get('/api/v1/agent/threads'),
-        request(server).post('/api/v1/agent/threads').send({}),
-        request(server)
-          .patch(`/api/v1/agent/threads/${ABSENT_THREAD_ID}`)
-          .send({ title: 'x' }),
-        request(server).delete(`/api/v1/agent/threads/${ABSENT_THREAD_ID}`),
-        request(server).get(
-          `/api/v1/agent/threads/${ABSENT_THREAD_ID}/messages`,
-        ),
-      ]);
+      // Sequential, and it must stay that way. `createTestApp` calls
+      // `app.init()` and never `listen()`, so the server this drives is not
+      // listening and supertest starts it per request — but only the FIRST
+      // `Test` does (`supertest/lib/test.js:63`, guarded by `if (!addr)`),
+      // and that same one calls `server.close()` when its response ends
+      // (`:143`). Under `Promise.all` the other four are therefore using a
+      // server the first will close out from under them: whichever has not
+      // established its socket by then fails with `read ECONNRESET`.
+      //
+      // It passes locally because five sockets opened in one tick are all in
+      // flight before the first completes. It failed on a CI runner, where they
+      // are not. There is nothing concurrent about the claim being made here —
+      // "each of these routes refuses an unauthenticated caller" — so the
+      // parallelism was only ever incidental.
+      const routes = [
+        () => request(server).get('/api/v1/agent/threads'),
+        () => request(server).post('/api/v1/agent/threads').send({}),
+        () =>
+          request(server)
+            .patch(`/api/v1/agent/threads/${ABSENT_THREAD_ID}`)
+            .send({ title: 'x' }),
+        () =>
+          request(server).delete(`/api/v1/agent/threads/${ABSENT_THREAD_ID}`),
+        () =>
+          request(server).get(
+            `/api/v1/agent/threads/${ABSENT_THREAD_ID}/messages`,
+          ),
+      ];
 
-      for (const response of responses) {
+      for (const call of routes) {
+        const response = await call();
+
         expect(response.status).toBe(401);
         expect(response.body).toMatchObject({ code: 'UNAUTHENTICATED' });
       }
