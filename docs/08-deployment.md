@@ -17,7 +17,7 @@
 | Piece | Where | Why there |
 |---|---|---|
 | SPA (`frontend/`) | Vercel, `itinera.gospaleks.rs` | Static build, global CDN, preview deployments per pull request, free |
-| API (`backend/`) | Azure App Service for Containers, Linux, **B1**, `api.gospaleks.rs` | Runs the committed `Dockerfile` unchanged; Always On keeps a warm process, which matters for a live demo |
+| API (`backend/`) | Azure App Service for Containers, Linux, **B1**, `itinera-api.gospaleks.rs` | Runs the committed `Dockerfile` unchanged; Always On keeps a warm process, which matters for a live demo |
 | PostgreSQL | Neon, `?sslmode=verify-full` | Managed, supports both `postgis` and `vector`, free tier |
 | Image registry | `ghcr.io/gospaleks/itinera/api` | Free and private; no Azure Container Registry to pay for |
 | SMTP | `gospaleks.rs` webmail, account `itinera@gospaleks.rs` | Nodemailer speaks plain SMTP; no provider SDK enters the tree |
@@ -47,8 +47,8 @@ cloud, not the orange one.**
 | Type | Name | Value | Proxy |
 |---|---|---|---|
 | `CNAME` | `itinera` | *(the value **Vercel** shows for this project, see §7)* | DNS only |
-| `CNAME` | `api` | `<app-name>.azurewebsites.net` | DNS only |
-| `TXT` | `asuid.api` | *(Azure's `customDomainVerificationId`, see §5.4)* | — |
+| `CNAME` | `itinera-api` | `<app-name>.azurewebsites.net` | DNS only |
+| `TXT` | `asuid.itinera-api` | *(Azure's `customDomainVerificationId`, see §5.4)* | — |
 
 **Two of the three values cannot be written down in advance, and one of them
 used to be guessable.** Vercel now issues a **per-project** CNAME target — a
@@ -241,7 +241,7 @@ az webapp config appsettings set --name $APP --resource-group $RG --settings \
   NODE_ENV=production \
   PORT=3000 \
   TRUST_PROXY=1 \
-  API_URL=https://api.gospaleks.rs \
+  API_URL=https://itinera-api.gospaleks.rs \
   FRONTEND_URL=https://itinera.gospaleks.rs \
   CORS_ORIGINS=https://itinera.gospaleks.rs \
   DATABASE_URL='<the Neon string from §3>' \
@@ -296,18 +296,18 @@ az webapp show --name $APP --resource-group $RG \
   --query customDomainVerificationId -o tsv
 ```
 
-Put that value in the `TXT` record at `asuid.api`, wait for propagation, then:
+Put that value in the `TXT` record at `asuid.itinera-api`, wait for propagation, then:
 
 ```bash
 az webapp config hostname add --webapp-name $APP --resource-group $RG \
-  --hostname api.gospaleks.rs
+  --hostname itinera-api.gospaleks.rs
 
 az webapp config ssl create --name $APP --resource-group $RG \
-  --hostname api.gospaleks.rs
+  --hostname itinera-api.gospaleks.rs
 
 # Bind the managed certificate the previous command created.
 THUMB=$(az webapp config ssl list --resource-group $RG \
-  --query "[?subjectName=='api.gospaleks.rs'].thumbprint" -o tsv)
+  --query "[?subjectName=='itinera-api.gospaleks.rs'].thumbprint" -o tsv)
 
 az webapp config ssl bind --name $APP --resource-group $RG \
   --certificate-thumbprint "$THUMB" --ssl-type SNI
@@ -386,7 +386,7 @@ Project settings:
 Environment variables, **Production** scope:
 
 ```
-VITE_API_URL=https://api.gospaleks.rs/api/v1
+VITE_API_URL=https://itinera-api.gospaleks.rs/api/v1
 VITE_MAPBOX_TOKEN=pk.…
 ```
 
@@ -449,7 +449,7 @@ step that cannot be moved earlier:
   the domain cannot be bound until Azure has issued a verification id — which
   exists only once the Web App does.
 - The **health check** at the end of the deploy workflow calls
-  `https://api.gospaleks.rs`, so DNS *and* the certificate must already be in
+  `https://itinera-api.gospaleks.rs`, so DNS *and* the certificate must already be in
   place the first time the workflow runs, or the deploy succeeds and the
   workflow still fails on its last step.
 - The **Vercel CNAME value** is per project and only exists after the domain is
@@ -457,7 +457,7 @@ step that cannot be moved earlier:
 
 Nothing here is a subdomain-reachability problem: Azure's "the app must be
 reachable from the internet" requirement applies to **root** domains, and
-`api.gospaleks.rs` is a subdomain. The certificate can therefore be issued
+`itinera-api.gospaleks.rs` is a subdomain. The certificate can therefore be issued
 before anything is deployed.
 
 ### Step 1 — Neon
@@ -535,12 +535,12 @@ Then set the health check path (§6) — `/api/v1/health/live`, not `/health/rea
      --query customDomainVerificationId -o tsv
    ```
 2. In Cloudflare, add **both** records, **grey cloud (DNS only)**:
-   - `CNAME` `api` → `<app-name>.azurewebsites.net`
-   - `TXT` `asuid.api` → the value from step 1
-3. Wait until they resolve (`nslookup api.gospaleks.rs`), then bind the hostname
+   - `CNAME` `itinera-api` → `<app-name>.azurewebsites.net`
+   - `TXT` `asuid.itinera-api` → the value from step 1
+3. Wait until they resolve (`nslookup itinera-api.gospaleks.rs`), then bind the hostname
    and create and bind the managed certificate — the three commands in §5.4.
 
-`https://api.gospaleks.rs` now answers 503 over a valid certificate. That is
+`https://itinera-api.gospaleks.rs` now answers 503 over a valid certificate. That is
 exactly the state the first deploy expects.
 
 ### Step 7 — Deploy the API
@@ -561,7 +561,7 @@ If it fails, read §10 — the failure is almost always one of four things.
    build and output settings come from `frontend/vercel.json`.
 3. Set **Production Branch** to `main`.
 4. Add the two Production environment variables from §7:
-   `VITE_API_URL=https://api.gospaleks.rs/api/v1` and `VITE_MAPBOX_TOKEN`.
+   `VITE_API_URL=https://itinera-api.gospaleks.rs/api/v1` and `VITE_MAPBOX_TOKEN`.
 5. Deploy once.
 6. **Settings → Domains → Add** `itinera.gospaleks.rs`, read the per-project
    CNAME target Vercel shows, and add it in Cloudflare as `CNAME` `itinera`,

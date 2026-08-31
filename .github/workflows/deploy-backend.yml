@@ -37,7 +37,7 @@ env:
   # repository variables because they are not secret, changing one is a change
   # to the deployment topology that ADR-0007 governs, and a wrong value here
   # should be visible in a diff rather than hidden in repository settings.
-  API_BASE_URL: https://api.gospaleks.rs
+  API_BASE_URL: https://itinera-api.gospaleks.rs
   FRONTEND_BASE_URL: https://itinera.gospaleks.rs
 
 jobs:

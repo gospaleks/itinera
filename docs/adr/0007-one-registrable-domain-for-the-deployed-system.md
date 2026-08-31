@@ -47,7 +47,7 @@ argues about.
 ## Decision
 
 **Serve both halves from subdomains of one registrable domain the project
-already owns: `itinera.gospaleks.rs` for the SPA and `api.gospaleks.rs` for the
+already owns: `itinera.gospaleks.rs` for the SPA and `itinera-api.gospaleks.rs` for the
 API.**
 
 This makes the browser's request to the API **cross-origin but same-site**. A

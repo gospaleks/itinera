@@ -3775,7 +3775,7 @@ begins, not before (§5.2).
    requests into either branch, and deploys nothing.
 2. **Both hostnames are subdomains of one registrable domain, and that is what
    keeps authentication working.** `itinera.gospaleks.rs` → the SPA,
-   `api.gospaleks.rs` → the API. The call between them is cross-*origin* (CORS
+   `itinera-api.gospaleks.rs` → the API. The call between them is cross-*origin* (CORS
    applies, and `exposedHeaders` from §4.8.21 is what makes `X-Thread-Id`
    readable) but same-*site*, so the `sameSite: 'strict'` refresh cookie still
    travels. Putting either half on `*.vercel.app` or `*.azurewebsites.net` —
@@ -3857,6 +3857,22 @@ begins, not before (§5.2).
     placeholder there and the suite still passes, which is worth stating: every
     spec drives a mock model, so a real key would be an unused secret on a
     runner.
+13. **The e2e suite needs a heap larger than a CI runner's default, and the
+    failure reads as a test failure rather than an environment one.** Twenty-four
+    spec files run through one worker (`maxWorkers: 1`), each building a whole
+    Nest application with its own Mastra instance, `PostgresStore` and pool, and
+    the peak sits between 2 GB and 4 GB. A development machine hands Node
+    **~4.3 GB** and the suite passes; the GitHub runner gave it **~2 GB** and the
+    run died with `FATAL ERROR: Reached heap limit` and exit code 134 — *after*
+    every spec had printed `PASS`, so the log reads as a passing suite that
+    crashed rather than as an environment limit. `ci.yml` sets
+    `NODE_OPTIONS: --max-old-space-size=6144` on that step. It must be
+    **`NODE_OPTIONS`, not a flag on the `node` invocation in `package.json`**:
+    command-line flags are not inherited by Jest's worker processes and an
+    environment variable is. Reproduced locally by capping the heap at 2048,
+    which fails identically, and verified at 6144, which is 24/24 and 261/261.
+    **This raises a ceiling and does not explain why the suite grows across
+    files** — that is pre-existing and unexamined.
 
 ---
 

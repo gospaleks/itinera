@@ -925,7 +925,7 @@ that shapes everything else is
 | Piece | Runs on | Hostname |
 |---|---|---|
 | SPA | Vercel | `itinera.gospaleks.rs` |
-| API | Azure App Service for Containers (Linux, B1) | `api.gospaleks.rs` |
+| API | Azure App Service for Containers (Linux, B1) | `itinera-api.gospaleks.rs` |
 | PostgreSQL | Neon | — |
 
 Both hostnames are subdomains of **one registrable domain**, which is what keeps

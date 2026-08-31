@@ -158,8 +158,28 @@ jobs:
 
       # Serial by configuration (maxWorkers: 1) and with rate limiting disabled
       # by a DI override in test/support/test-app.ts — both deliberate.
+      #
+      # The heap is raised because the default on this runner is not enough, and
+      # the number is stated rather than inherited on purpose. 24 spec files run
+      # through one worker, each building a whole Nest application with its own
+      # Mastra instance, PostgresStore and pool; the peak sits between 2 GB and
+      # 4 GB. A development machine hands Node ~4.3 GB and the suite passes,
+      # while this runner gave it ~2 GB and the run died with `FATAL ERROR:
+      # Reached heap limit` and exit code 134 — after every spec had printed
+      # PASS, which is what makes it read as a test failure rather than an
+      # environment one. Reproduced locally by capping the heap at 2048.
+      #
+      # NODE_OPTIONS rather than a flag on the node invocation in package.json:
+      # command-line flags are NOT inherited by Jest's worker processes, and an
+      # environment variable is. Stating it also means a change to the runner's
+      # memory cannot silently move the limit under us.
+      #
+      # This raises a ceiling; it does not fix why the suite grows across files.
+      # That is pre-existing and belongs to its own change.
       - name: e2e tests
         run: npm run test:e2e
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
 
       # Enforces the working agreement in CLAUDE.md §7 — "any change to an
       # endpoint means running BOTH export scripts and committing the result" —
