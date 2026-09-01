@@ -1,12 +1,14 @@
 import type { ReactNode } from "react"
 import {
   Calendar03Icon,
+  GithubIcon,
   MapsLocation01Icon,
   Message01Icon,
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import { Brand } from "@/components/common/Brand"
+import { cn } from "@/lib/utils"
 
 /**
  * The frame every auth screen renders into.
@@ -37,6 +39,69 @@ const CAPABILITIES = [
     description: "Nothing is written to your profile without your say-so.",
   },
 ] as const
+
+/**
+ * What the product is, and who built it.
+ *
+ * One block rather than two: a tagline and an author credit are the same
+ * category of thing — a colophon — and the credit floating somewhere else on the
+ * screen would be a third element competing with the panel's two real ones.
+ *
+ * The author's name is the only `text-foreground` token in an otherwise muted
+ * block, which is the whole of its emphasis. It needs no badge, no border and no
+ * colour, and this application has none to spend on it: the mark carries the
+ * only gradient and the only violet (see `Brand`), and everything else is drawn
+ * from the zinc-and-blue set.
+ *
+ * It is rendered twice — once in the panel, once below it — because the panel is
+ * `hidden lg:flex` and a phone would otherwise see no credit at all. That is the
+ * same two-placement pattern `<Brand />` already uses in this file, and the
+ * reason it is a component rather than markup copied twice.
+ *
+ * The GitHub URL is deliberately not in `src/config/`. That registry is for this
+ * application's own API paths and client routes — the two things the path-literal
+ * boundary exists to keep enumerable — and a third party's profile URL is
+ * neither.
+ *
+ * ## It is deliberately not repeated behind a session
+ *
+ * `AppShell` renders no colophon, and the sidebar footer — the structural
+ * counterpart of this corner — was considered and declined. The credit belongs
+ * to the covers rather than to the tool: these five screens are the whole first
+ * impression, while inside the application it would be a line seen on every
+ * screen forever, in a footer whose one job is to be the signed-in user's.
+ */
+function Colophon({ className }: { className?: string }) {
+  return (
+    <div className={cn("text-xs text-muted-foreground", className)}>
+      <p>An agentic travel planner built on the Model Context Protocol.</p>
+      <p className="mt-1.5">
+        Developed by{" "}
+        <a
+          href="https://github.com/gospaleks"
+          target="_blank"
+          // `noreferrer` implies `noopener` in every browser this project
+          // supports, but both are spelled out: the pair is what a reader
+          // recognises, and the implication is not obvious at the call site.
+          rel="noreferrer noopener"
+          className="inline-flex items-center gap-1.5 rounded-sm align-middle underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <HugeiconsIcon
+            icon={GithubIcon}
+            className="size-3.5 shrink-0"
+            aria-hidden="true"
+          />
+          gospaleks
+          {/* Real text rather than an `aria-label`, so the link announces where
+              it goes — "gospaleks on GitHub" — without overriding the name the
+              sighted reader sees. The glyph carries the same fact visually, so
+              neither audience is told less than the other. */}
+          <span className="sr-only">on GitHub</span>
+        </a>
+      </p>
+    </div>
+  )
+}
 
 export function AuthLayout({
   title,
@@ -82,13 +147,15 @@ export function AuthLayout({
           </ul>
         </div>
 
-        <p className="text-xs text-muted-foreground">
-          An agentic travel planner built on the Model Context Protocol.
-        </p>
+        <Colophon />
       </aside>
 
-      <main className="flex items-center justify-center p-6 sm:p-10">
-        <div className="flex w-full max-w-sm flex-col gap-8">
+      {/* A column rather than a centred row, so the credit can sit on the bottom
+          edge below `lg` while `m-auto` keeps the form optically centred in
+          whatever space is left. When the form outgrows the viewport the auto
+          margins collapse to zero and the content simply flows. */}
+      <main className="flex flex-col items-center p-6 sm:p-10">
+        <div className="m-auto flex w-full max-w-sm flex-col gap-8">
           <div className="flex flex-col gap-2 lg:hidden">
             <Brand size="lg" />
           </div>
@@ -110,6 +177,8 @@ export function AuthLayout({
             </div>
           )}
         </div>
+
+        <Colophon className="pt-10 text-center lg:hidden" />
       </main>
     </div>
   )
