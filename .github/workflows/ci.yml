@@ -11,15 +11,22 @@
 name: CI
 
 on:
-  push:
-    branches: [dev]
+  # Deliberately NOT on push to `dev`. The full run builds the PostGIS image and
+  # drives both backend suites against real containers, which is minutes — too
+  # long to pay on every push to a working branch. The gate that matters is the
+  # pull request into `main`, because that is the only branch that deploys.
+  #
+  # The cost is that a broken `dev` stays undetected until its pull request.
+  # That is the intended trade: `dev` is a working branch, `main` is the one
+  # nothing reaches unchecked.
   pull_request:
     branches: [dev, main]
   workflow_dispatch:
 
-# A second push to the same branch cancels the first. `main` is excluded from
-# cancellation by never being pushed to directly — it is merged into, and the
-# deploy workflow has its own concurrency group.
+# A new commit on an open pull request cancels the run still checking the
+# previous one — `github.ref` is the pull request's merge ref, so the group is
+# per pull request. Deploys are unaffected: they never run from here and
+# `deploy-backend.yml` has its own group, which does not cancel.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
