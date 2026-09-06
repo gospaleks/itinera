@@ -14,9 +14,9 @@ package "backend — NestJS" {
 
   package "AgentModule" as pkgAgent {
     [Контролери агента] as agentCtrl
-    [Сервиси туре] as agentSvc
+    [Сервиси разговора] as agentSvc
     [Mastra instance] as mastra
-    [Заштитне ограде] as guards
+    [Guardrail механизми] as guards
     [Нативни алати] as ntools
   }
 
@@ -64,7 +64,7 @@ users --> db
 trips --> db
 bookings --> db
 auth --> db
-mastra --> db : "нити, снимци"
+mastra --> db : "нити, стања"
 
 
 @enduml

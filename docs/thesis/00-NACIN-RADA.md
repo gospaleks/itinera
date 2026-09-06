@@ -112,7 +112,9 @@ Stanja poglavlja u `STATUS.md`: `skica` → `nacrt` → `pregledano` → `zaklju
 
 ### 2.6 Reference, termini, slike — kako se ne gubi sinhronizacija
 
-- **Reference**: u tekstu se piše ključ, npr. `[@mcp-spec-2025-11]`. Pri montaži
+- **Reference**: u tekstu se piše ključ, npr. `[@mcp-spec-2025-11]`. Grupa
+  citata mora stati **u jedan red** u .md izvoru — `build.py` to sada i sam
+  ispravlja, ali prelomljen citat je nekad završavao doslovno u dokumentu. Pri montaži
   skripta numeriše po **redosledu prvog pojavljivanja** i generiše spisak
   „Литература" u IEEE stilu (svi autori, prezime + inicijal, pun naslov, URL sa
   datumom pristupa). Nikad ručno prenumerisanje. Reference koje nisu citirane ne
@@ -168,6 +170,22 @@ Stanja poglavlja u `STATUS.md`: `skica` → `nacrt` → `pregledano` → `zaklju
   tehnologija i proizvoda (Mastra, NestJS, PostgreSQL), nazivi paketa i
   identifikatori iz koda (`requireApproval`, `travel-profile`), URL-ovi, sve u
   kod-blokovima, i engleski originali termina u zagradi.
+- **Jezik je srpski, ne hrvatski.** „interfejs", ne „sučelje". Ovo je lako
+  prevideti jer su hrvatski oblici česti u tehničkim tekstovima na internetu.
+- **Termin koji se ne prevodi lepo se ne prevodi nasilno.** Doslovan prevod koji
+  zvuči nespretno („zaštitna ograda" za *guardrail*, „snimak" za *snapshot*)
+  gori je od engleskog naziva. Postupak: pri prvom pominjanju objasniti opisno
+  šta stvar radi, pa dalje koristiti engleski naziv latinicom — ili naći srpski
+  izraz koji stvarno opisuje funkciju („sačuvano stanje izvršenja", „provera
+  odobrenja"). Odluka se upisuje u `terminologija.md` sa napomenom šta se **ne**
+  koristi, da se sledeća sesija ne vrati na staro.
+- **Kad prevod nije očigledan — pitati Aleksandra**, ne improvizovati.
+- **Odbrana se ne pominje u tekstu rada.** Nalaz se navodi zato što je tačan, a
+  ne zato što bi ga neko mogao pitati; rad ne argumentuje protiv zamišljenog
+  prigovora. „Uz to ide i nalaz…", a ne „…jer bi ga inače neko na odbrani pitao".
+- **Izbegavati izmišljene prideve i metafore** („identitetska osobina",
+  „kapija koja piše unapred"). Umesto toga: „Treće svojstvo se tiče identiteta",
+  „mehanizam koji upiše pa onda pita ne kontroliše ništa".
 - **Naslov rada** (konačan, od mentora):
   „Агентски АИ систем заснован на великим језичким моделима и Model Context
   Protocol-у за интелигентно планирање путовања".

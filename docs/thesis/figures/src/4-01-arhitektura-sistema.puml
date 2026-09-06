@@ -11,7 +11,7 @@ node "Прегледач" as browser {
 node "Azure App Service" as azure {
   rectangle "**API** — NestJS 11 / Express 5\nitinera-api.gospaleks.rs\n\nREST површина · агентска површина\nMastra извршно окружење\nMCP клијенти · сопствени MCP сервери" as api
 }
-database "**PostgreSQL 18** · Neon\nPostGIS · pgvector\n\nкорисници, профили, планови,\nрезервације, нити разговора,\nснимци извршења" as db
+database "**PostgreSQL 18** · Neon\nPostGIS · pgvector\n\nкорисници, профили, планови,\nрезервације, нити разговора,\nсачувана стања извршења" as db
 rectangle "Спољни MCP клијент\nMCP Inspector, треће стране" as inspector
 
 rectangle "Спољни сервиси" as ext {

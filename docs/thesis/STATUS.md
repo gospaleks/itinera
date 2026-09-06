@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-06** (sesija 1: poglavlje 4, sekcije 4.1 i 4.2).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-06** (sesija 1: poglavlje 4, sekcije 4.1 i 4.2 + jezičke ispravke po Aleksandrovom pregledu).
 
 ## Poglavlja
 
@@ -15,7 +15,7 @@ Stanja: `skica` (samo naslovi) → `nacrt` (tekst napisan) → `pregledano`
 | `01-uvod.md` | 1. Увод | 2 | skica | 0 | piše se pretposlednje |
 | `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | skica | 0 | plan: `research/02-istrazivanje.md` |
 | `03-tehnologije.md` | 3. Технологије | 6–7 | skica | 0 | |
-| `04-itinera.md` | 4. Itinera | 13–14 | **4.1 i 4.2 nacrt**, 4.3 skica | 2875 | 8 slika u `figures/`; sledeće: 4.3 |
+| `04-itinera.md` | 4. Itinera | 13–14 | **4.1 i 4.2 pregledano**, 4.3 skica | 3081 | 8 slika; jezik ispravljen 06.09.; sledeće: 4.3 |
 | `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | skica | 0 | brojke iz `00-NACIN-RADA.md` §6, proveriti u repou |
 | `06-zakljucak.md` | 6. Закључак | 1 | skica | 0 | piše se poslednje |
 | `literatura.json` | Литература | 2 | u toku | 55 izvora | u spisak ulaze samo citirani |
@@ -57,6 +57,10 @@ proveren, Word još nije.
 | 06.09. | **Dijagram se drži u odnosu širina : visina oko 1,4 : 1.** Na 16 cm širine to daje ~11 cm visine i tekst ≥ 8 pt. Uži dijagram ima krupniji tekst ali pojede celu stranu; širi je nečitljiv. Sadržaj se smanjuje, ne razmera |
 | 06.09. | Zahtevi se numerišu ФЗ-1 … ФЗ-21; nefunkcionalni se pišu tako da ih neki test ili merenje mogu oboriti |
 | 06.09. | „Itinera" ostaje latinicom i ne deklinira se ćirilicom — piše se „систем Itinera", „у Itinera-и" izbegavati |
+| 06.09. | **Jezik: srpski, ne hrvatski** („интерфејс", ne „сучеље"). Termin koji ne trpi doslovan prevod se objasni opisno pa koristi engleski naziv. Kad prevod nije očigledan — pitati Aleksandra. Detaljno u `00-NACIN-RADA.md` §3.1 |
+| 06.09. | **Odbrana se ne pominje u tekstu rada.** Nalaz se navodi zato što je tačan, ne zato što bi ga neko mogao pitati |
+| 06.09. | *guardrail* ostaje **guardrail** (ne „заштитна ограда“); *snapshot* → „сачувано стање извршења“ (ne „снимак“); *turn* → „итерација разговора“ (ne „тура“); *approval gate* → „провера одобрења“ (ne „капија“) |
+| 06.09. | Ispravljena greška u `build.py`: grupa citata prelomljena preko dva reda (`[@a;\n@b]`) ostajala je doslovno u dokumentu, jer markdown-it deli tekst na softbreak-u. Sada se citat spaja pre parsiranja |
 
 ## Otvorena pitanja
 
@@ -77,14 +81,17 @@ Provereno u PDF-u: slike centrirane sa natpisom ispod, tabele sa natpisom iznad,
 citati `[n]` po redosledu pojavljivanja, obostrano ravnanje, uvučen prvi red.
 XSD validacija prolazi.
 
-**Za Aleksandra, pre sledeće sesije:** pročitati 4.1 i 4.2 i ispraviti direktno u
-`04-itinera.md`. Posebno pogledati:
+**Pregledano 06.09.** Aleksandar je pročitao 4.1 i 4.2 i uneo sitne ispravke;
+jezičke primedbe su sprovedene kroz tekst i kroz svih osam dijagrama, a pravila
+su upisana u `00-NACIN-RADA.md` §3.1 i u `terminologija.md` da se ne ponove.
 
-1. Tabelu 4.1 — da li nešto nedostaje ili je opisano preširoko/preusko.
-2. Formulacije u 4.2.2 o dva nivoa ljudske kontrole — to je centralna tvrdnja rada
-   i mora da zvuči tačno kad je budeš branio.
-3. Slike 4.1–4.8 — da li dijagram prikazuje ono što bi ti prikazao. Izvor je
-   `figures/src/*.puml`, menja se tekst dijagrama pa se ponovo renderuje.
+Otvoreno posle pregleda:
+
+1. **„итерација разговора" za engl. *turn*** — reč je Aleksandrov predlog i
+   sprovedena je kroz ceo tekst, ali vredi je potvrditi pre nego što je poglavlje
+   5 preuzme (tamo se meri „po iteraciji").
+2. Slike 4.1–4.8 još nisu izričito potvrđene — izvor je `figures/src/*.puml`,
+   menja se tekst dijagrama pa `bash tools/render-figures.sh`.
 
 ## Sledeća sesija
 

@@ -12,16 +12,16 @@ participant "Агент\n(Mastra)" as agent
 participant "Алат\nsearch_stays" as tool
 database "БП" as db
 
-== Прва тура ==
+== Прва итерација ==
 user -> spa : „нађи смештај у Риму”
 spa -> ctrl : POST /agent/chat
 ctrl -> agent : stream(…, контекст)
 agent -> tool : search_stays(…)
 tool -> agent : suspend(4 опције)
-agent -> db : снимак извршења + опције
+agent -> db : сачувано стање + опције
 agent --> spa : картице опција
 
-== Друга тура ==
+== Друга итерација ==
 user -> spa : бира опцију
 spa -> ctrl : POST …/chat/resume\n{ threadId, избор }
 ctrl -> db : суспендована извршења,\nфилтрирана идентитетом

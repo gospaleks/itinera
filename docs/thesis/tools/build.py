@@ -372,6 +372,11 @@ class Renderer:
     def render_file(self, path: Path, chapter: int | None):
         src = path.read_text(encoding="utf-8")
         src = re.sub(r"<!--.*?-->", "", src, flags=re.S)
+        # Citat prelomljen preko dva reda mora u jedan red PRE parsiranja:
+        # markdown-it pravi softbreak na prelomu i deli tekst u dva tokena, pa
+        # `[@a;\n@b]` ne pogodi CITE_RE i ostane doslovno u dokumentu.
+        src = re.sub(r"\[@[^\]]*\]",
+                     lambda m: re.sub(r"\s+", " ", m.group(0)), src)
         self.footnote_defs = dict(FOOTNOTE_DEF_RE.findall(src))
         src = FOOTNOTE_DEF_RE.sub("", src)
         self.chapter = chapter or 0

@@ -11,15 +11,15 @@ participant "Агент\n(Mastra)" as agent
 participant "Алат\nsave_trip" as tool
 database "БП" as db
 
-== Прва тура ==
+== Прва итерација ==
 user -> spa : „сачувај овај план”
 spa -> ctrl : POST /agent/chat
 ctrl -> agent : stream(…, контекст)
 agent -> agent : модел тражи save_trip;\nrequireApproval → пауза **пре** execute
-agent -> db : снимак извршења
+agent -> db : сачувано стање извршења
 agent --> spa : картица одобрења\n(у бази још нема новог реда)
 
-== Друга тура ==
+== Друга итерација ==
 user -> spa : Одобри
 spa -> ctrl : POST …/chat/approval\n{ threadId, approved }
 ctrl -> db : суспендована извршења,\nфилтрирана идентитетом

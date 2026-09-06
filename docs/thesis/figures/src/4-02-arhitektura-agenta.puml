@@ -8,7 +8,7 @@ skinparam nodesep 16
 skinparam ranksep 32
 
 rectangle "**Идентитет**\ncreateAgentRequestContext(user)\nједини улаз · MASTRA_RESOURCE_ID_KEY" as ctx #E8EEF7
-rectangle "**Улазна контрола**\nкласификатор опсега\n(мали модел, 3 поруке)\nван опсега → прекид туре" as classifier #F7EFE8
+rectangle "**Улазна контрола**\nкласификатор опсега\n(мали модел, 3 поруке)\nван опсега → прекид итерације" as classifier #F7EFE8
 
 rectangle "**Агентска петља**" as loop #EFF7EF {
   rectangle "Системски промпт\nупутства + профил путника\n+ описи доступних алата" as prompt
@@ -25,7 +25,7 @@ rectangle "**Алати**" as tools {
 
 rectangle "**Заштита резултата**\nрезултат туђег алата\nсе означава као\nнепоуздан садржај" as shield #F7EFE8
 rectangle "**Људска контрола**\nодобрење: пауза пре уписа\nизбор: suspend → resume" as hitl #F7E8E8
-database "**Меморија и стање**\nнити и поруке\nснимци извршења\nпрофил · планови · резервације" as store
+database "**Меморија и стање**\nнити и поруке\nсачувана стања извршења\nпрофил · планови · резервације" as store
 
 ctx --> classifier
 ctx --> prompt
