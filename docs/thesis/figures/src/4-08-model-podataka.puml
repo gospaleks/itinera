@@ -75,7 +75,7 @@ entity "verification_tokens" as vtokens {
 }
 
 entity "mastra_threads\nmastra_messages\nmastra_workflow_snapshot" as mastra #EFEFEF {
-  ..у власништву оквира..
+  ..у власништву Mastra..
   resourceId : text
   --
   нити разговора, поруке,

@@ -7,7 +7,7 @@ autonumber "<b>[0]"
 
 actor "Путник" as user
 participant "SPA" as spa
-participant "Агентска\nповршина" as ctrl
+participant "Агентски\nAPI" as ctrl
 participant "Агент\n(Mastra)" as agent
 participant "Алат\nsearch_stays" as tool
 database "БП" as db

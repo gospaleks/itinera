@@ -172,13 +172,26 @@ Stanja poglavlja u `STATUS.md`: `skica` → `nacrt` → `pregledano` → `zaklju
   kod-blokovima, i engleski originali termina u zagradi.
 - **Jezik je srpski, ne hrvatski.** „interfejs", ne „sučelje". Ovo je lako
   prevideti jer su hrvatski oblici česti u tehničkim tekstovima na internetu.
+- **Oblik pri prvom pominjanju je `превод (енгл. *original*)`.** Tako, sa
+  skraćenicom „енгл." i originalom u kurzivu — jedan oblik kroz ceo rad, da
+  čitalac ne pogađa šta zagrada znači. Dalje se koristi prevod, original ili
+  skraćenica, kako je zapisano u `terminologija.md`.
 - **Termin koji se ne prevodi lepo se ne prevodi nasilno.** Doslovan prevod koji
-  zvuči nespretno („zaštitna ograda" za *guardrail*, „snimak" za *snapshot*)
-  gori je od engleskog naziva. Postupak: pri prvom pominjanju objasniti opisno
-  šta stvar radi, pa dalje koristiti engleski naziv latinicom — ili naći srpski
-  izraz koji stvarno opisuje funkciju („sačuvano stanje izvršenja", „provera
-  odobrenja"). Odluka se upisuje u `terminologija.md` sa napomenom šta se **ne**
-  koristi, da se sledeća sesija ne vrati na staro.
+  zvuči nespretno („zaštitna ograda" za *guardrail*, „snimak" za *snapshot*,
+  „kuka" za *hook*, „iscrtavanje na serveru" za *SSR*) gori je od engleskog
+  naziva. Postupak: pri prvom pominjanju objasniti **opisno šta stvar radi**, pa
+  dalje koristiti engleski naziv latinicom — ili naći srpski izraz koji stvarno
+  opisuje funkciju („sačuvano stanje izvršenja", „provera odobrenja", „funkcija
+  za pristup podacima"). Odluka se upisuje u `terminologija.md` sa napomenom šta
+  se **ne** koristi, da se sledeća sesija ne vrati na staro.
+- **Ne kalkirati englesku reč po reč.** „fail open" nije „otkazuje ka
+  puštanju" nego „pri sopstvenoj grešci propušta pitanje dalje"; „pinned" nije
+  „zakovan" nego „fiksiran"; „surface" nije „površina" nego ono što ta površina
+  konkretno jeste — API, interfejs, skup ruta. Ako srpska rečenica ne bi bila
+  razumljiva nekome ko ne zna kako glasi engleski original, kalk je.
+- **Ime radnog okvira se piše, ne podrazumeva.** Samostalno „оквир" je nejasno:
+  piše se „Mastra" kad se misli na taj radni okvir, a „радни оквир" kad se
+  govori uopšteno. Nikad goli „оквир".
 - **Kad prevod nije očigledan — pitati Aleksandra**, ne improvizovati.
 - **Odbrana se ne pominje u tekstu rada.** Nalaz se navodi zato što je tačan, a
   ne zato što bi ga neko mogao pitati; rad ne argumentuje protiv zamišljenog

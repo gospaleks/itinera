@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-06** (sesija 2: sekcija 4.3 — poglavlje 4 kompletno).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-06** (sesija 2: sekcija 4.3 + drugi jezički pregled).
 
 ## Poglavlja
 
@@ -59,6 +59,10 @@ proveren, Word još nije.
 | 06.09. | „Itinera" ostaje latinicom i ne deklinira se ćirilicom — piše se „систем Itinera", „у Itinera-и" izbegavati |
 | 06.09. | **Jezik: srpski, ne hrvatski** („интерфејс", ne „сучеље"). Termin koji ne trpi doslovan prevod se objasni opisno pa koristi engleski naziv. Kad prevod nije očigledan — pitati Aleksandra. Detaljno u `00-NACIN-RADA.md` §3.1 |
 | 06.09. | **Odbrana se ne pominje u tekstu rada.** Nalaz se navodi zato što je tačan, ne zato što bi ga neko mogao pitati |
+| 06.09. | **Oblik pri prvom pominjanju je `превод (енгл. *original*)`** — jedan oblik kroz ceo rad |
+| 06.09. | **Ne kalkirati reč po reč**: „fail open" nije „отказује ка пропуштању" nego „при сопственој грешци пропушта питање даље"; „pinned" nije „закован" nego „фиксиран"; „surface" nije „површина" nego ono što jeste — API, interfejs, skup ruta |
+| 06.09. | **Ime radnog okvira se piše, ne podrazumeva**: „Mastra" za taj radni okvir, „радни оквир" uopšteno, nikad goli „оквир" |
+| 06.09. | Dalje odbačeni prevodi: *hook* → „функција за приступ подацима (енгл. *hooks*)", ne „кука"; *SSR* → „генерисање страница на серверу", ne „исцртавање"; *dependency injection* → „уградња зависности", ne „убризгавање"; *flag* → „поље", ne „заставица"; *trace* → „запис о извршењу", ne „траг" |
 | 06.09. | *guardrail* ostaje **guardrail** (ne „заштитна ограда“); *snapshot* → „сачувано стање извршења“ (ne „снимак“); *turn* → „итерација разговора“ (ne „тура“); *approval gate* → „провера одобрења“ (ne „капија“) |
 | 06.09. | Segment koda u tekstu: skraćen na potpis, polje ili granu koja nosi odluku — ne cela funkcija; ispod svakog ide rečenica „Сегмент је из фајла …" |
 | 06.09. | Poglavlje 4 je ispalo 19 strana umesto planiranih 13–14. Odluka: **ostaje**, jer je centralno poglavlje i ništa u njemu nije popuna. Ako se ukupan obim pokaže kao problem, prvo se skraćuje 2, ne 4 |
@@ -107,9 +111,17 @@ tekstom.
 
 Poglavlje 4 je time kompletan nacrt: 19 strana (10–28 u probnoj montaži).
 
+**Pregledano 06.09. (drugi prolaz).** Aleksandrove primedbe na 4.3 sprovedene su
+kroz celo poglavlje, ne samo na prijavljenim mestima — „оквир" samostalno, „кука",
+„заставица", „површина", „неизрециво", „отказује ка пропуштању", „закован",
+„исцртавање", „опсежена", „међусобно доделиви", „траг извршења". Konvencija
+`превод (енгл. *original*)` je upisana u `00-NACIN-RADA.md` §3.1 i u
+`terminologija.md`, a obaveza da se `guardrail` uvede u poglavlju 2 u
+`research/02-istrazivanje.md` §2.1.
+
 **Za Aleksandra:**
 
-1. Pročitati 4.3 i ispraviti direktno u `04-itinera.md`.
+1. Pročitati 4.3 još jednom posle jezičkih ispravki.
 2. **Snimiti ekrane po `research/05-screenshot-lista.md`** — 14 obaveznih
    snimaka, u `figures/screenshots/`. To je blokirajući ulaz za 5.1; sve ostalo
    u poglavlju 5 može bez njih.
