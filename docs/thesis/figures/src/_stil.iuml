@@ -1,0 +1,63 @@
+' Заједнички стил за све дијаграме рада.
+' Ћирилица захтева фонт који је има — DejaVu Sans је присутан и у контејнеру
+' и у Word-у преко PNG-а, па се натписи не преламају у квадратиће.
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 13
+skinparam dpi 200
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam ArrowColor #333333
+skinparam ArrowFontSize 12
+skinparam BackgroundColor white
+
+skinparam rectangle {
+  BackgroundColor #F7F7F7
+  BorderColor #555555
+  FontColor #111111
+}
+skinparam component {
+  BackgroundColor #F7F7F7
+  BorderColor #555555
+  FontColor #111111
+}
+skinparam database {
+  BackgroundColor #EFEFEF
+  BorderColor #555555
+}
+skinparam node {
+  BackgroundColor #FFFFFF
+  BorderColor #555555
+}
+skinparam usecase {
+  BackgroundColor #F7F7F7
+  BorderColor #555555
+}
+skinparam actor {
+  BackgroundColor #FFFFFF
+  BorderColor #333333
+}
+skinparam sequence {
+  ArrowColor #333333
+  LifeLineBorderColor #777777
+  LifeLineBackgroundColor #EFEFEF
+  ParticipantBorderColor #555555
+  ParticipantBackgroundColor #F7F7F7
+  ParticipantFontSize 13
+  ActorBorderColor #333333
+  ActorBackgroundColor #FFFFFF
+  BoxBorderColor #999999
+  BoxFontSize 12
+  GroupBorderColor #777777
+  GroupBackgroundColor #FFFFFF
+  DividerBackgroundColor #EFEFEF
+}
+skinparam note {
+  BackgroundColor #FBFBEA
+  BorderColor #999999
+  FontSize 11
+}
+skinparam class {
+  BackgroundColor #F7F7F7
+  BorderColor #555555
+  AttributeFontSize 11
+}

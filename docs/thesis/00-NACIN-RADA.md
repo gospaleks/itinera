@@ -333,9 +333,28 @@ Sve brojke se **pre citiranja proveravaju u repou** — ovo je indeks, ne izvor.
    2025-11-25, promena se obrađuje u jednom pasusu u 2.5 i kao dalji rad u 5.4.
 5. `STATUS.md` napravljen. Grana u repou: `docs/thesis`.
 
+### Sesija 1 — 06.09.2026 (urađeno)
+
+Poglavlje 4, sekcije 4.1 (zahtevi, obim i granice) i 4.2 (arhitektura i dizajn),
+sa osam PlantUML dijagrama. Ustanovljeno usput:
+
+- **Dijagrami se pišu kao PlantUML**, uz zajednički `figures/src/_stil.iuml`
+  (DejaVu Sans, jer podrazumevani font PlantUML-a nema ćirilicu). Renderuje se
+  `java -jar plantuml.jar -tpng -charset UTF-8 -o ../rendered src/*.puml`;
+  PlantUML za dijagrame komponenti i slučajeva korišćenja traži Graphviz.
+- **Odnos stranica dijagrama je ograničenje, ne estetika.** Na 16 cm širine
+  (cela širina sloga) natpis od 13 pt u PlantUML-u ispadne ~8 pt kad je slika
+  široka 1 900 px. Uži dijagram ima krupniji tekst, ali visok dijagram pojede
+  celu stranu i ostavi pola strane prazno. Cilj je odnos oko **1,4 : 1**, što
+  daje ~11 cm visine. Kad je dijagram previsok, **smanjuje se sadržaj** (manje
+  čvorova, kraći natpisi, spojeni koraci sekvence) — razmera ne pomaže.
+- `tools/lint.py` proveru termina radi nad **svim** poglavljima i kad mu se
+  prosledi jedan fajl, jer termin uveden u poglavlju 2 nije greška poglavlja 4.
+  Obične reči u `terminologija.md` nose napomenu „опште" i preskaču proveru.
+
 ### Sledeća sesija
 
-Poglavlje 4: sekcija 4.1 (zahtevi) i 4.2 (arhitektura + dijagrami kao kod u
-`figures/src/`). Pre pisanja: pročitati `docs/01-architecture.md`, planove 01–05,
-ADR 0001–0007. Aleksandar pre sesije: pregled `research/02-istrazivanje.md` i
-`terminologija.md`, odgovori na §7.
+Poglavlje 4, sekcija 4.3 (implementacija). Pre pisanja: `docs/03-backend-conventions.md`,
+`docs/04-api-contract.md`, `docs/06-frontend-conventions.md` i kod u `backend/src`
+i `frontend/src`. Aleksandar pre sesije: pregled 4.1 i 4.2 u `04-itinera.md`,
+pregled `research/02-istrazivanje.md` i `terminologija.md`, odgovori na §7.

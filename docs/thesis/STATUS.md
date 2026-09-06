@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-06**.
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-06** (sesija 1: poglavlje 4, sekcije 4.1 i 4.2).
 
 ## Poglavlja
 
@@ -15,7 +15,7 @@ Stanja: `skica` (samo naslovi) → `nacrt` (tekst napisan) → `pregledano`
 | `01-uvod.md` | 1. Увод | 2 | skica | 0 | piše se pretposlednje |
 | `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | skica | 0 | plan: `research/02-istrazivanje.md` |
 | `03-tehnologije.md` | 3. Технологије | 6–7 | skica | 0 | |
-| `04-itinera.md` | 4. Itinera | 13–14 | skica | 0 | **sledeća sesija: 4.1 + 4.2** |
+| `04-itinera.md` | 4. Itinera | 13–14 | **4.1 i 4.2 nacrt**, 4.3 skica | 2875 | 8 slika u `figures/`; sledeće: 4.3 |
 | `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | skica | 0 | brojke iz `00-NACIN-RADA.md` §6, proveriti u repou |
 | `06-zakljucak.md` | 6. Закључак | 1 | skica | 0 | piše se poslednje |
 | `literatura.json` | Литература | 2 | u toku | 55 izvora | u spisak ulaze samo citirani |
@@ -29,7 +29,7 @@ Redosled pisanja: **4 → 5 → 3 → 2 → 1 → 6 → sažetak**.
 | `template/zavrsni-rad-template.docx` | gotov (06.09.); sadržaj naslovne/komisije menja Aleksandar u Wordu |
 | `tools/build.py` | radi: naslovi sa brojevima, pasusi, slike, tabele, kod, liste, fusnote, citati, literatura, sadržaj, numeracija strana, PDF |
 | `tools/lint.py` | radi: pismo, slike/tabele + reference u tekstu, citati ↔ literatura, nivoi naslova, termini, interpunkcija |
-| `figures/src/` | prazno — dijagrami se prave uz poglavlje 4 |
+| `figures/src/` | 8 PlantUML dijagrama za poglavlje 4 (4-01 … 4-08) + `_stil.iuml`; render u `figures/rendered/` |
 | `figures/screenshots/` | prazno — lista za snimanje se daje uz poglavlje 5 |
 
 Provera montaže (06.09.): probno poglavlje sa svim elementima → PDF; naslovna =
@@ -53,17 +53,45 @@ proveren, Word još nije.
 | 06.09. | Pasus posle bloka koda/liste bez uvlačenja (nastavak misli); posle slike/tabele sa uvlačenjem |
 | 06.09. | Sekcija „Ознаке“ se ne prikazuje dok nema stavki (build je uklanja) |
 | 06.09. | Montažni izlaz u `docs/thesis/build/` (gitignore-ovan); skripte u `tools/` |
+| 06.09. | Dijagrami se pišu kao PlantUML u `figures/src/`, renderuju u `figures/rendered/`. Zajednički stil je `_stil.iuml` (DejaVu Sans zbog ćirilice). Render: `java -jar plantuml.jar -tpng -charset UTF-8 -o ../rendered src/*.puml` |
+| 06.09. | **Dijagram se drži u odnosu širina : visina oko 1,4 : 1.** Na 16 cm širine to daje ~11 cm visine i tekst ≥ 8 pt. Uži dijagram ima krupniji tekst ali pojede celu stranu; širi je nečitljiv. Sadržaj se smanjuje, ne razmera |
+| 06.09. | Zahtevi se numerišu ФЗ-1 … ФЗ-21; nefunkcionalni se pišu tako da ih neki test ili merenje mogu oboriti |
+| 06.09. | „Itinera" ostaje latinicom i ne deklinira se ćirilicom — piše se „систем Itinera", „у Itinera-и" izbegavati |
 
 ## Otvorena pitanja
 
 Vidi `00-NACIN-RADA.md` §7 i `research/02-istrazivanje.md` (kraj).
 
+## Urađeno u sesiji 1 (06.09.)
+
+Poglavlje 4, sekcije 4.1 i 4.2 — nacrt, 2 875 reči, 8 slika, 3 tabele, 14
+citiranih referenci. Sadržaj:
+
+- 4.1.1 funkcionalni zahtevi (ФЗ-1 … ФЗ-21, sedam oblasti), 4.1.2 nefunkcionalni
+  (15 zahteva sa načinom ispunjenja), 4.1.3 obim i granice + tabela stvarno/simulirano.
+- 4.2.1 arhitektura aplikacije, 4.2.2 arhitektura agentskog sistema, 4.2.3 use case,
+  4.2.4 komponente, 4.2.5 tri sekvence (tura sa MCP alatom, odobrenje, izbor),
+  4.2.6 model podataka.
+
+Provereno u PDF-u: slike centrirane sa natpisom ispod, tabele sa natpisom iznad,
+citati `[n]` po redosledu pojavljivanja, obostrano ravnanje, uvučen prvi red.
+XSD validacija prolazi.
+
+**Za Aleksandra, pre sledeće sesije:** pročitati 4.1 i 4.2 i ispraviti direktno u
+`04-itinera.md`. Posebno pogledati:
+
+1. Tabelu 4.1 — da li nešto nedostaje ili je opisano preširoko/preusko.
+2. Formulacije u 4.2.2 o dva nivoa ljudske kontrole — to je centralna tvrdnja rada
+   i mora da zvuči tačno kad je budeš branio.
+3. Slike 4.1–4.8 — da li dijagram prikazuje ono što bi ti prikazao. Izvor je
+   `figures/src/*.puml`, menja se tekst dijagrama pa se ponovo renderuje.
+
 ## Sledeća sesija
 
-Poglavlje 4, sekcije 4.1 (zahtevi: funkcionalni, nefunkcionalni; letovi van
-opsega; tabela real/simulated) i 4.2 (arhitektura aplikacije i agentskog
-sistema; use case, komponente, sekvence, model podataka — kao kod u
-`figures/src/`, render u `figures/rendered/`). Početak poruke:
+Poglavlje 4, sekcija 4.3 (implementacija): veb aplikacija, agentski sistem,
+jezički model i promptovi, alati i MCP integracija, memorija i kontekst, baza,
+biblioteke, značajni segmenti koda (≤ 15 redova po segmentu, sa uvodom šta
+pokazuje i iz kog fajla je). Početak poruke:
 
 > Radimo diplomski. Pročitaj `docs/thesis/00-NACIN-RADA.md` i `docs/thesis/STATUS.md`.
-> Danas: poglavlje 4, sekcije 4.1 i 4.2.
+> Danas: poglavlje 4, sekcija 4.3.

@@ -51,9 +51,10 @@ def strip_code(src: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    files = [Path(a) for a in argv] or sorted(
+    all_chapters = sorted(
         p for p in THESIS.glob("*.md") if CHAPTER_FILE_RE.match(p.name)
         and not p.name.startswith("00-"))
+    files = [Path(a) for a in argv] or all_chapters
     errors: list[str] = []
     warns: list[str] = []
 
@@ -69,7 +70,10 @@ def main(argv: list[str]) -> int:
         for line in term_path.read_text(encoding="utf-8").splitlines():
             if line.startswith("|") and not line.startswith("|--") and not line.startswith("| ---"):
                 cells = [c.strip() for c in line.strip("|").split("|")]
-                if len(cells) >= 2 and cells[0] and cells[1] and cells[0] != "Енглески":
+                # „опште" u napomeni = obična reč, ne traži engleski original
+                note = cells[-1] if len(cells) >= 4 else ""
+                if (len(cells) >= 2 and cells[0] and cells[1]
+                        and cells[0] != "Енглески" and "опште" not in note):
                     terms.append((cells[0], cells[1]))
 
     all_text = ""
@@ -78,8 +82,6 @@ def main(argv: list[str]) -> int:
         m = CHAPTER_FILE_RE.match(path.name)
         chapter = int(m.group(1)) if m else None
         text = strip_code(raw)
-        # naslovi ne računaju kao „prvo pominjanje" termina (original ide u telo)
-        all_text += "\n" + HEADING_RE.sub("", text)
         loc = path.name
 
         # 5. naslovi
@@ -161,6 +163,11 @@ def main(argv: list[str]) -> int:
         warns.append(f"literatura.json: {len(uncited)} od {len(bib_keys)} referenci još nije "
                      f"citirano (neće ući u spisak): {', '.join(uncited)}")
 
+    # 6. termini: prvo pominjanje sa originalom — uvek preko celog rada, jer
+    #    termin uveden u poglavlju 2 ne sme da se prijavljuje pri lintu poglavlja 4
+    for path in all_chapters:
+        all_text += "\n" + HEADING_RE.sub(
+            "", strip_code(path.read_text(encoding="utf-8")))
     # 6. termini: prvo pominjanje sa originalom
     for eng, srp in terms:
         srp_base = srp.split("(")[0].strip()

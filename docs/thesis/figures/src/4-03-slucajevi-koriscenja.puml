@@ -1,0 +1,56 @@
+@startuml
+' Слика 4.3 — Дијаграм случајева коришћења.
+' Само оно што систем стварно ради (фазе 1–5); резервација је симулирана.
+' Веза <<include>> исцртана само тамо где је обавезна — читљивост пре потпуности;
+' остале зависности су описане у тексту.
+!include _stil.iuml
+left to right direction
+skinparam nodesep 8
+skinparam ranksep 55
+
+actor "Путник" as user
+
+rectangle "Itinera" {
+
+    usecase "Регистрација\nи пријава" as UC1
+    usecase "Подешавање\nпреференција путовања" as UC2
+
+    usecase "Вођење разговора\nса агентом" as UC3
+    usecase "Планирање\nпутовања" as UC4
+    usecase "Претрага смештаја\nи активности" as UC5
+    usecase "Употреба алата\nи спољних сервиса" as UC12
+
+    usecase "Избор једне од\nпонуђених опција" as UC6
+    usecase "Одобрење радње\nкоја мења податке" as UC7
+
+    usecase "Чување\nплана путовања" as UC8
+    usecase "Преглед планова и\nотказивање резервација" as UC9
+    usecase "Резервација смештаја\n(симулирана)" as UC10
+
+    usecase "Читање профила и планова\nпреко сопственог\nMCP сервера" as UC13
+}
+
+actor "Спољни\nMCP клијент" as client
+actor "Провајдер\nмодела" as llm
+actor "Mapbox\nMCP сервер" as mapbox
+actor "Open-Meteo,\nFrankfurter" as apis
+
+user --> UC1
+user --> UC2
+user --> UC3
+user --> UC4
+user --> UC6
+user --> UC7
+user --> UC9
+client --> UC13
+
+UC4 ..> UC12 : <<include>>
+UC5 ..> UC6 : <<include>>
+UC8 ..> UC7 : <<include>>
+UC10 ..> UC7 : <<include>>
+
+UC3 --> llm
+UC12 --> mapbox
+UC12 --> apis
+
+@enduml

@@ -1,0 +1,33 @@
+@startuml
+' Слика 4.1 — Архитектура система Itinera и распоред у продукцији.
+' Без унутрашње поделе серверског дела — то је Слика 4.4.
+' Извор: docs/01-architecture.md §1 и §7.1, docs/08-deployment.md, ADR-0007.
+!include _stil.iuml
+
+actor "Путник" as user
+node "Прегледач" as browser {
+  rectangle "**SPA** — React 19 + Vite\nitinera.gospaleks.rs · Vercel" as spa
+}
+node "Azure App Service" as azure {
+  rectangle "**API** — NestJS 11 / Express 5\nitinera-api.gospaleks.rs\n\nREST површина · агентска површина\nMastra извршно окружење\nMCP клијенти · сопствени MCP сервери" as api
+}
+database "**PostgreSQL 18** · Neon\nPostGIS · pgvector\n\nкорисници, профили, планови,\nрезервације, нити разговора,\nснимци извршења" as db
+rectangle "Спољни MCP клијент\nMCP Inspector, треће стране" as inspector
+
+rectangle "Спољни сервиси" as ext {
+  rectangle "Провајдер модела\nGemini · OpenRouter" as llm
+  rectangle "MCP сервери\nMapbox (stdio)\nFrankfurter (Streamable HTTP)" as mcpext
+  rectangle "Нативни алати · HTTPS\nOpen-Meteo · Frankfurter\nSMTP · gospaleks.rs" as native
+  llm -[hidden]right- mcpext
+  mcpext -[hidden]right- native
+}
+
+user --> spa
+spa --> api : "HTTPS · REST + ток порука\nAuthorization: Bearer"
+inspector --> api : "MCP · stdio\n(демо подаци)"
+api --> db
+api --> llm
+api --> mcpext
+api --> native
+
+@enduml

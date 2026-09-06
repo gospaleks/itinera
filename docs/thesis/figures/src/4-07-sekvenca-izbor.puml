@@ -1,0 +1,34 @@
+@startuml
+' Слика 4.7 — Секвенца: избор једне од понуђених опција (suspend/resume).
+' Други ниво људске контроле — питање је „која од ових?”, не „смем ли?”.
+' Извор: ADR-0006.
+!include _stil.iuml
+autonumber "<b>[0]"
+
+actor "Путник" as user
+participant "SPA" as spa
+participant "Агентска\nповршина" as ctrl
+participant "Агент\n(Mastra)" as agent
+participant "Алат\nsearch_stays" as tool
+database "БП" as db
+
+== Прва тура ==
+user -> spa : „нађи смештај у Риму”
+spa -> ctrl : POST /agent/chat
+ctrl -> agent : stream(…, контекст)
+agent -> tool : search_stays(…)
+tool -> agent : suspend(4 опције)
+agent -> db : снимак извршења + опције
+agent --> spa : картице опција
+
+== Друга тура ==
+user -> spa : бира опцију
+spa -> ctrl : POST …/chat/resume\n{ threadId, избор }
+ctrl -> db : суспендована извршења,\nфилтрирана идентитетом
+ctrl -> ctrl : врста паузе,\nдвострука валидација избора
+ctrl -> agent : resumeStream(…)
+agent -> tool : наставак execute()
+tool -> tool : поновна провера цене
+agent --> spa : ток наставка
+
+@enduml

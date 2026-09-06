@@ -19,7 +19,7 @@
 | agent | агент | — | 1 | |
 | autonomous agent | аутономни агент | — | 2 | |
 | intelligent agent | интелигентни агент | — | 2 | класична дефиниција (Russell–Norvig, Wooldridge) |
-| environment | окружење | — | 2 | |
+| environment | окружење | — | 2 | опште |
 | large language model | велики језички модел | LLM | 1 | скраћеница LLM латиницом |
 | transformer | трансформер | — | 2 | архитектура |
 | token | токен | — | 2 | |
@@ -31,7 +31,7 @@
 | reasoning | расуђивање | — | 2 | |
 | agent loop / agentic loop | агентска петља | — | 2 | reason → act → observe |
 | ReAct | ReAct (расуђивање и деловање) | — | 2 | назив методе остаје |
-| planning | планирање | — | 2 | |
+| planning | планирање | — | 2 | опште |
 | orchestration | оркестрација | — | 2 | |
 | workflow | ток рада | — | 2 | Anthropic: workflow vs agent |
 | multi-agent system | вишеагентски систем | — | 2 | |
@@ -94,9 +94,9 @@
 | travel profile | профил путника | — | 1 | назив MCP сервера `travel-profile` остаје |
 | travel supply | туристичка понуда | — | 4 | назив сервера `travel-supply` |
 | itinerary | план путовања | — | 1 | |
-| stay | смештај | — | 4 | |
-| activity | активност | — | 4 | |
-| booking | резервација | — | 4 | |
+| stay | смештај | — | 4 | опште |
+| activity | активност | — | 4 | опште |
+| booking | резервација | — | 4 | опште |
 | hold | привремена резервација (hold) | — | 4 | |
 | option selection | избор опције | — | 4 | |
 | suspend / resume | суспендовање / наставак (извршења) | — | 4 | Mastra suspend/resume |

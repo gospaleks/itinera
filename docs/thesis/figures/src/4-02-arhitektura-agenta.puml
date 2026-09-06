@@ -1,0 +1,41 @@
+@startuml
+' Слика 4.2 — Архитектура агентског система Itinera.
+' Прати распоред Слике 2.1 (општа архитектура LLM агента), да се види шта је
+' у Itinera-и попуњено на ком месту.
+' Извор: docs/01-architecture.md §3.3, ADR-0002, ADR-0005, ADR-0006.
+!include _stil.iuml
+skinparam nodesep 16
+skinparam ranksep 32
+
+rectangle "**Идентитет**\ncreateAgentRequestContext(user)\nједини улаз · MASTRA_RESOURCE_ID_KEY" as ctx #E8EEF7
+rectangle "**Улазна контрола**\nкласификатор опсега\n(мали модел, 3 поруке)\nван опсега → прекид туре" as classifier #F7EFE8
+
+rectangle "**Агентска петља**" as loop #EFF7EF {
+  rectangle "Системски промпт\nупутства + профил путника\n+ описи доступних алата" as prompt
+  rectangle "Језички модел\nрасуђивање, избор алата,\nограничење корака" as model
+}
+
+rectangle "**Алати**" as tools {
+  rectangle "Нативни\nget_weather_forecast\nconvert_currency" as nativetools
+  rectangle "Преко MCP клијента\nmapbox_* · frankfurter_convert\nлиста дозвољених · буџет · рок" as mcptools
+  rectangle "Сопствени, у процесу\nget_traveler_profile · save_trip\nsearch_stays · create_booking …" as owntools
+  nativetools -[hidden]down- mcptools
+  mcptools -[hidden]down- owntools
+}
+
+rectangle "**Заштита резултата**\nрезултат туђег алата\nсе означава као\nнепоуздан садржај" as shield #F7EFE8
+rectangle "**Људска контрола**\nодобрење: пауза пре уписа\nизбор: suspend → resume" as hitl #F7E8E8
+database "**Меморија и стање**\nнити и поруке\nснимци извршења\nпрофил · планови · резервације" as store
+
+ctx --> classifier
+ctx --> prompt
+classifier --> model : "у опсегу"
+prompt --> model
+model --> tools
+tools --> shield
+shield --> model
+owntools --> hitl
+hitl --> store
+model --> store
+
+@enduml
