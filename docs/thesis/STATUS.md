@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-06** (sesija 1: poglavlje 4, sekcije 4.1 i 4.2 + jezičke ispravke po Aleksandrovom pregledu).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-06** (sesija 2: sekcija 4.3 — poglavlje 4 kompletno).
 
 ## Poglavlja
 
@@ -15,7 +15,7 @@ Stanja: `skica` (samo naslovi) → `nacrt` (tekst napisan) → `pregledano`
 | `01-uvod.md` | 1. Увод | 2 | skica | 0 | piše se pretposlednje |
 | `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | skica | 0 | plan: `research/02-istrazivanje.md` |
 | `03-tehnologije.md` | 3. Технологије | 6–7 | skica | 0 | |
-| `04-itinera.md` | 4. Itinera | 13–14 | **4.1 i 4.2 pregledano**, 4.3 skica | 3081 | 8 slika; jezik ispravljen 06.09.; sledeće: 4.3 |
+| `04-itinera.md` | 4. Itinera | 13–14 | **kompletan nacrt** (4.1, 4.2 pregledano; 4.3 nacrt) | 5044 | 8 slika, 4 tabele, 8 segmenata koda; 19 strana |
 | `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | skica | 0 | brojke iz `00-NACIN-RADA.md` §6, proveriti u repou |
 | `06-zakljucak.md` | 6. Закључак | 1 | skica | 0 | piše se poslednje |
 | `literatura.json` | Литература | 2 | u toku | 55 izvora | u spisak ulaze samo citirani |
@@ -30,7 +30,7 @@ Redosled pisanja: **4 → 5 → 3 → 2 → 1 → 6 → sažetak**.
 | `tools/build.py` | radi: naslovi sa brojevima, pasusi, slike, tabele, kod, liste, fusnote, citati, literatura, sadržaj, numeracija strana, PDF |
 | `tools/lint.py` | radi: pismo, slike/tabele + reference u tekstu, citati ↔ literatura, nivoi naslova, termini, interpunkcija |
 | `figures/src/` | 8 PlantUML dijagrama za poglavlje 4 (4-01 … 4-08) + `_stil.iuml`; render u `figures/rendered/` |
-| `figures/screenshots/` | prazno — lista za snimanje se daje uz poglavlje 5 |
+| `figures/screenshots/` | prazno — **lista za snimanje je spremna**: `research/05-screenshot-lista.md`, 14 obaveznih + 2 opciona snimka |
 
 Provera montaže (06.09.): probno poglavlje sa svim elementima → PDF; naslovna =
 strana 0, brojevi od uvoda, sadržaj tačan posle 2 prolaza, XSD validacija prošla.
@@ -60,6 +60,8 @@ proveren, Word još nije.
 | 06.09. | **Jezik: srpski, ne hrvatski** („интерфејс", ne „сучеље"). Termin koji ne trpi doslovan prevod se objasni opisno pa koristi engleski naziv. Kad prevod nije očigledan — pitati Aleksandra. Detaljno u `00-NACIN-RADA.md` §3.1 |
 | 06.09. | **Odbrana se ne pominje u tekstu rada.** Nalaz se navodi zato što je tačan, ne zato što bi ga neko mogao pitati |
 | 06.09. | *guardrail* ostaje **guardrail** (ne „заштитна ограда“); *snapshot* → „сачувано стање извршења“ (ne „снимак“); *turn* → „итерација разговора“ (ne „тура“); *approval gate* → „провера одобрења“ (ne „капија“) |
+| 06.09. | Segment koda u tekstu: skraćen na potpis, polje ili granu koja nosi odluku — ne cela funkcija; ispod svakog ide rečenica „Сегмент је из фајла …" |
+| 06.09. | Poglavlje 4 je ispalo 19 strana umesto planiranih 13–14. Odluka: **ostaje**, jer je centralno poglavlje i ništa u njemu nije popuna. Ako se ukupan obim pokaže kao problem, prvo se skraćuje 2, ne 4 |
 | 06.09. | Ispravljena greška u `build.py`: grupa citata prelomljena preko dva reda (`[@a;\n@b]`) ostajala je doslovno u dokumentu, jer markdown-it deli tekst na softbreak-u. Sada se citat spaja pre parsiranja |
 
 ## Otvorena pitanja
@@ -93,12 +95,33 @@ Otvoreno posle pregleda:
 2. Slike 4.1–4.8 još nisu izričito potvrđene — izvor je `figures/src/*.puml`,
    menja se tekst dijagrama pa `bash tools/render-figures.sh`.
 
+## Urađeno u sesiji 2 (06.09.)
+
+Sekcija 4.3 — implementacija, 1 963 reči, 8 segmenata koda, jedna tabela.
+Devet potpoglavlja umesto mentorovih osam: struktura serverskog dela, put
+identiteta, definicija agenta, promptovi, alati, ljudska kontrola u kodu,
+memorija i baza, klijentski deo, biblioteke. **Zasebno potpoglavlje „značajni
+segmenti koda" je izostavljeno** — kod je smešten tamo gde pripada, uz odluku
+koju ilustruje, umesto u dodatak na kraju koji čitalac ne može da poveže sa
+tekstom.
+
+Poglavlje 4 je time kompletan nacrt: 19 strana (10–28 u probnoj montaži).
+
+**Za Aleksandra:**
+
+1. Pročitati 4.3 i ispraviti direktno u `04-itinera.md`.
+2. **Snimiti ekrane po `research/05-screenshot-lista.md`** — 14 obaveznih
+   snimaka, u `figures/screenshots/`. To je blokirajući ulaz za 5.1; sve ostalo
+   u poglavlju 5 može bez njih.
+3. Otvoriti `build/zavrsni-rad.docx` u Wordu i potvrditi da Word prikazuje isto
+   što i LibreOffice (i dalje neprovereno).
+
 ## Sledeća sesija
 
-Poglavlje 4, sekcija 4.3 (implementacija): veb aplikacija, agentski sistem,
-jezički model i promptovi, alati i MCP integracija, memorija i kontekst, baza,
-biblioteke, značajni segmenti koda (≤ 15 redova po segmentu, sa uvodom šta
-pokazuje i iz kog fajla je). Početak poruke:
+Poglavlje 5, sekcije 5.2 (testiranje) i 5.3 (evaluacija i analiza rezultata) —
+one ne zavise od snimaka ekrana, pa mogu i pre njih. Brojke se **proveravaju u
+repou pre citiranja**, `00-NACIN-RADA.md` §6 je indeks a ne izvor. Ako snimci
+budu gotovi, ide 5.1 prvo. Početak poruke:
 
 > Radimo diplomski. Pročitaj `docs/thesis/00-NACIN-RADA.md` i `docs/thesis/STATUS.md`.
-> Danas: poglavlje 4, sekcija 4.3.
+> Danas: poglavlje 5, sekcije 5.2 i 5.3.
