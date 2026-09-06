@@ -1,0 +1,561 @@
+[
+  {
+    "key": "mcp-spec-2025-11",
+    "type": "online",
+    "authors": [],
+    "title": "Model Context Protocol Specification, revision 2025-11-25",
+    "container": "Model Context Protocol",
+    "year": 2025,
+    "month": "Nov.",
+    "url": "https://modelcontextprotocol.io/specification/2025-11-25",
+    "accessed": "06-Sep-2026",
+    "_note": "revizija na kojoj je rad; JSON-RPC 2.0, host/client/server, tools/resources/prompts, sampling/roots/elicitation"
+  },
+  {
+    "key": "mcp-spec-2026-07",
+    "type": "online",
+    "authors": [],
+    "title": "Model Context Protocol Specification, revision 2026-07-28 — Key Changes",
+    "container": "Model Context Protocol",
+    "year": 2026,
+    "month": "Jul.",
+    "url": "https://modelcontextprotocol.io/specification/2026-07-28/changelog",
+    "accessed": "06-Sep-2026",
+    "_note": "aktuelna revizija: bez sesija i initialize handshake-a, server/discover, MRTR umesto server-inicirani zahteva, Roots/Sampling/Logging deprecated — pominje se kao dalji rad"
+  },
+  {
+    "key": "mcp-architecture",
+    "type": "online",
+    "authors": [],
+    "title": "Architecture overview",
+    "container": "Model Context Protocol",
+    "year": 2025,
+    "url": "https://modelcontextprotocol.io/docs/learn/architecture",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "anthropic-mcp-2024",
+    "type": "online",
+    "authors": ["Anthropic"],
+    "title": "Introducing the Model Context Protocol",
+    "container": "Anthropic",
+    "year": 2024,
+    "month": "Nov.",
+    "url": "https://www.anthropic.com/news/model-context-protocol",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "anthropic-agents-2024",
+    "type": "online",
+    "authors": ["Anthropic"],
+    "title": "Building effective agents",
+    "container": "Anthropic Engineering",
+    "year": 2024,
+    "month": "Dec.",
+    "url": "https://www.anthropic.com/engineering/building-effective-agents",
+    "accessed": "06-Sep-2026",
+    "_note": "workflows vs agents; augmented LLM; prompt chaining, routing, parallelization, orchestrator-workers, evaluator-optimizer"
+  },
+  {
+    "key": "jsonrpc-2",
+    "type": "online",
+    "authors": ["JSON-RPC Working Group"],
+    "title": "JSON-RPC 2.0 Specification",
+    "year": 2013,
+    "month": "Jan.",
+    "url": "https://www.jsonrpc.org/specification",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "lsp",
+    "type": "online",
+    "authors": ["Microsoft"],
+    "title": "Language Server Protocol Specification, version 3.17",
+    "year": 2022,
+    "url": "https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/",
+    "accessed": "06-Sep-2026",
+    "_note": "MCP je po uzoru na LSP"
+  },
+  {
+    "key": "russell-norvig-2021",
+    "type": "book",
+    "authors": ["Russell, Stuart", "Norvig, Peter"],
+    "title": "Artificial Intelligence: A Modern Approach",
+    "edition": "4th",
+    "address": "Hoboken, NJ, USA",
+    "publisher": "Pearson",
+    "year": 2021
+  },
+  {
+    "key": "wooldridge-jennings-1995",
+    "type": "article",
+    "authors": ["Wooldridge, Michael", "Jennings, Nicholas R."],
+    "title": "Intelligent agents: theory and practice",
+    "journal": "The Knowledge Engineering Review",
+    "volume": "10",
+    "number": "2",
+    "pages": "115–152",
+    "year": 1995,
+    "doi": "10.1017/S0269888900008122"
+  },
+  {
+    "key": "vaswani-2017",
+    "type": "inproceedings",
+    "authors": ["Vaswani, Ashish", "Shazeer, Noam", "Parmar, Niki", "Uszkoreit, Jakob", "Jones, Llion", "Gomez, Aidan N.", "Kaiser, Łukasz", "Polosukhin, Illia"],
+    "title": "Attention is all you need",
+    "booktitle": "Advances in Neural Information Processing Systems 30 (NeurIPS 2017)",
+    "address": "Long Beach, CA, USA",
+    "year": 2017,
+    "pages": "5998–6008"
+  },
+  {
+    "key": "wei-cot-2022",
+    "type": "inproceedings",
+    "authors": ["Wei, Jason", "Wang, Xuezhi", "Schuurmans, Dale", "Bosma, Maarten", "Ichter, Brian", "Xia, Fei", "Chi, Ed H.", "Le, Quoc V.", "Zhou, Denny"],
+    "title": "Chain-of-thought prompting elicits reasoning in large language models",
+    "booktitle": "Advances in Neural Information Processing Systems 35 (NeurIPS 2022)",
+    "year": 2022,
+    "pages": "24824–24837"
+  },
+  {
+    "key": "yao-react-2023",
+    "type": "inproceedings",
+    "authors": ["Yao, Shunyu", "Zhao, Jeffrey", "Yu, Dian", "Du, Nan", "Shafran, Izhak", "Narasimhan, Karthik", "Cao, Yuan"],
+    "title": "ReAct: Synergizing reasoning and acting in language models",
+    "booktitle": "Proc. 11th International Conference on Learning Representations (ICLR 2023)",
+    "address": "Kigali, Rwanda",
+    "year": 2023,
+    "month": "May",
+    "url": "https://arxiv.org/abs/2210.03629"
+  },
+  {
+    "key": "yao-tot-2023",
+    "type": "inproceedings",
+    "authors": ["Yao, Shunyu", "Yu, Dian", "Zhao, Jeffrey", "Shafran, Izhak", "Griffiths, Thomas L.", "Cao, Yuan", "Narasimhan, Karthik"],
+    "title": "Tree of Thoughts: Deliberate problem solving with large language models",
+    "booktitle": "Advances in Neural Information Processing Systems 36 (NeurIPS 2023)",
+    "year": 2023,
+    "url": "https://arxiv.org/abs/2305.10601"
+  },
+  {
+    "key": "schick-toolformer-2023",
+    "type": "inproceedings",
+    "authors": ["Schick, Timo", "Dwivedi-Yu, Jane", "Dessì, Roberto", "Raileanu, Roberta", "Lomeli, Maria", "Zettlemoyer, Luke", "Cancedda, Nicola", "Scialom, Thomas"],
+    "title": "Toolformer: Language models can teach themselves to use tools",
+    "booktitle": "Advances in Neural Information Processing Systems 36 (NeurIPS 2023)",
+    "year": 2023,
+    "url": "https://arxiv.org/abs/2302.04761"
+  },
+  {
+    "key": "shinn-reflexion-2023",
+    "type": "inproceedings",
+    "authors": ["Shinn, Noah", "Cassano, Federico", "Gopinath, Ashwin", "Narasimhan, Karthik", "Yao, Shunyu"],
+    "title": "Reflexion: Language agents with verbal reinforcement learning",
+    "booktitle": "Advances in Neural Information Processing Systems 36 (NeurIPS 2023)",
+    "year": 2023,
+    "url": "https://arxiv.org/abs/2303.11366"
+  },
+  {
+    "key": "park-generative-agents-2023",
+    "type": "inproceedings",
+    "authors": ["Park, Joon Sung", "O'Brien, Joseph C.", "Cai, Carrie J.", "Morris, Meredith Ringel", "Liang, Percy", "Bernstein, Michael S."],
+    "title": "Generative agents: Interactive simulacra of human behavior",
+    "booktitle": "Proc. 36th Annual ACM Symposium on User Interface Software and Technology (UIST '23)",
+    "address": "San Francisco, CA, USA",
+    "year": 2023,
+    "doi": "10.1145/3586183.3606763"
+  },
+  {
+    "key": "sumers-coala-2024",
+    "type": "article",
+    "authors": ["Sumers, Theodore R.", "Yao, Shunyu", "Narasimhan, Karthik", "Griffiths, Thomas L."],
+    "title": "Cognitive architectures for language agents",
+    "journal": "Transactions on Machine Learning Research",
+    "year": 2024,
+    "url": "https://arxiv.org/abs/2309.02427",
+    "_note": "CoALA: memorija (working, episodic, semantic, procedural), akcioni prostor, odlučivanje"
+  },
+  {
+    "key": "wang-survey-2024",
+    "type": "article",
+    "authors": ["Wang, Lei", "Ma, Chen", "Feng, Xueyang", "Zhang, Zeyu", "Yang, Hao", "Zhang, Jingsen", "Chen, Zhiyuan", "Tang, Jiakai", "Chen, Xu", "Lin, Yankai", "Zhao, Wayne Xin", "Wei, Zhewei", "Wen, Jirong"],
+    "title": "A survey on large language model based autonomous agents",
+    "journal": "Frontiers of Computer Science",
+    "volume": "18",
+    "number": "6",
+    "pages": "186345",
+    "year": 2024,
+    "doi": "10.1007/s11704-024-40231-1",
+    "_note": "arhitektura agenta: profil, memorija, planiranje, akcija"
+  },
+  {
+    "key": "xi-survey-2025",
+    "type": "article",
+    "authors": ["Xi, Zhiheng", "Chen, Wenxiang", "Guo, Xin", "He, Wei", "Ding, Yiwen", "Hong, Boyang", "Zhang, Ming", "Wang, Junzhe", "Jin, Senjie", "Zhou, Enyu", "Zheng, Rui", "Fan, Xiaoran", "Wang, Xiao", "Xiong, Limao", "Zhou, Yuhao", "Wang, Weiran", "Jiang, Changhao", "Zou, Yicheng", "Liu, Xiangyang", "Yin, Zhangyue", "Dou, Shihan", "Weng, Rongxiang", "Qin, Wenjuan", "Zheng, Yongyan", "Qiu, Xipeng", "Huang, Xuanjing", "Zhang, Qi", "Gui, Tao"],
+    "title": "The rise and potential of large language model based agents: a survey",
+    "journal": "Science China Information Sciences",
+    "volume": "68",
+    "number": "2",
+    "pages": "121101",
+    "year": 2025,
+    "doi": "10.1007/s11432-024-4222-0",
+    "_note": "brain–perception–action okvir"
+  },
+  {
+    "key": "weng-agents-2023",
+    "type": "online",
+    "authors": ["Weng, Lilian"],
+    "title": "LLM powered autonomous agents",
+    "container": "Lil'Log",
+    "year": 2023,
+    "month": "Jun.",
+    "url": "https://lilianweng.github.io/posts/2023-06-23-agent/",
+    "accessed": "06-Sep-2026",
+    "_note": "planiranje + memorija + alati kao tri komponente"
+  },
+  {
+    "key": "lewis-rag-2020",
+    "type": "inproceedings",
+    "authors": ["Lewis, Patrick", "Perez, Ethan", "Piktus, Aleksandra", "Petroni, Fabio", "Karpukhin, Vladimir", "Goyal, Naman", "Küttler, Heinrich", "Lewis, Mike", "Yih, Wen-tau", "Rocktäschel, Tim", "Riedel, Sebastian", "Kiela, Douwe"],
+    "title": "Retrieval-augmented generation for knowledge-intensive NLP tasks",
+    "booktitle": "Advances in Neural Information Processing Systems 33 (NeurIPS 2020)",
+    "year": 2020,
+    "pages": "9459–9474"
+  },
+  {
+    "key": "gao-rag-survey-2023",
+    "type": "preprint",
+    "authors": ["Gao, Yunfan", "Xiong, Yun", "Gao, Xinyu", "Jia, Kangxiang", "Pan, Jinliu", "Bi, Yuxi", "Dai, Yi", "Sun, Jiawei", "Wang, Meng", "Wang, Haofen"],
+    "title": "Retrieval-augmented generation for large language models: A survey",
+    "archive": "arXiv",
+    "eprint": "2312.10997",
+    "year": 2023,
+    "url": "https://arxiv.org/abs/2312.10997"
+  },
+  {
+    "key": "malkov-hnsw-2020",
+    "type": "article",
+    "authors": ["Malkov, Yu. A.", "Yashunin, D. A."],
+    "title": "Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs",
+    "journal": "IEEE Transactions on Pattern Analysis and Machine Intelligence",
+    "volume": "42",
+    "number": "4",
+    "pages": "824–836",
+    "year": 2020,
+    "month": "Apr.",
+    "doi": "10.1109/TPAMI.2018.2889473"
+  },
+  {
+    "key": "liu-lost-middle-2024",
+    "type": "article",
+    "authors": ["Liu, Nelson F.", "Lin, Kevin", "Hewitt, John", "Paranjape, Ashwin", "Bevilacqua, Michele", "Petroni, Fabio", "Liang, Percy"],
+    "title": "Lost in the middle: How language models use long contexts",
+    "journal": "Transactions of the Association for Computational Linguistics",
+    "volume": "12",
+    "pages": "157–173",
+    "year": 2024,
+    "doi": "10.1162/tacl_a_00638"
+  },
+  {
+    "key": "packer-memgpt-2023",
+    "type": "preprint",
+    "authors": ["Packer, Charles", "Wooders, Sarah", "Lin, Kevin", "Fang, Vivian", "Patil, Shishir G.", "Stoica, Ion", "Gonzalez, Joseph E."],
+    "title": "MemGPT: Towards LLMs as operating systems",
+    "archive": "arXiv",
+    "eprint": "2310.08560",
+    "year": 2023,
+    "url": "https://arxiv.org/abs/2310.08560"
+  },
+  {
+    "key": "greshake-injection-2023",
+    "type": "inproceedings",
+    "authors": ["Greshake, Kai", "Abdelnabi, Sahar", "Mishra, Shailesh", "Endres, Christoph", "Holz, Thorsten", "Fritz, Mario"],
+    "title": "Not what you've signed up for: Compromising real-world LLM-integrated applications with indirect prompt injection",
+    "booktitle": "Proc. 16th ACM Workshop on Artificial Intelligence and Security (AISec '23)",
+    "address": "Copenhagen, Denmark",
+    "year": 2023,
+    "pages": "79–90",
+    "doi": "10.1145/3605764.3623985"
+  },
+  {
+    "key": "owasp-llm-2025",
+    "type": "online",
+    "authors": ["OWASP Foundation"],
+    "title": "OWASP Top 10 for LLM Applications 2025",
+    "version": "v2025",
+    "year": 2024,
+    "month": "Nov.",
+    "url": "https://genai.owasp.org/llm-top-10/",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "owasp-mcp-2025",
+    "type": "online",
+    "authors": ["OWASP Foundation"],
+    "title": "OWASP MCP Top 10 (beta release v0.1)",
+    "year": 2025,
+    "url": "https://owasp.org/www-project-mcp-top-10/",
+    "accessed": "06-Sep-2026",
+    "_note": "MCP03 Tool Poisoning, MCP06 Intent Flow Subversion, MCP07 Insufficient AuthN/AuthZ, MCP10 Context Injection"
+  },
+  {
+    "key": "invariant-tool-poisoning-2025",
+    "type": "online",
+    "authors": ["Invariant Labs"],
+    "title": "MCP security notification: Tool poisoning attacks",
+    "year": 2025,
+    "month": "Apr.",
+    "url": "https://invariantlabs.ai/blog/mcp-security-notification-tool-poisoning-attacks",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "hou-mcp-2025",
+    "type": "preprint",
+    "authors": ["Hou, Xinyi", "Zhao, Yanjie", "Wang, Shenao", "Wang, Haoyu"],
+    "title": "Model Context Protocol (MCP): Landscape, security threats, and future research directions",
+    "archive": "arXiv",
+    "eprint": "2503.23278",
+    "year": 2025,
+    "url": "https://arxiv.org/abs/2503.23278"
+  },
+  {
+    "key": "ehtesham-protocols-2025",
+    "type": "preprint",
+    "authors": ["Ehtesham, Abul", "Singh, Aditi", "Gupta, Gaurav Kumar", "Kumar, Saket"],
+    "title": "A survey of agent interoperability protocols: Model Context Protocol (MCP), Agent Communication Protocol (ACP), Agent-to-Agent Protocol (A2A), and Agent Network Protocol (ANP)",
+    "archive": "arXiv",
+    "eprint": "2505.02279",
+    "year": 2025,
+    "url": "https://arxiv.org/abs/2505.02279"
+  },
+  {
+    "key": "mastra-docs",
+    "type": "online",
+    "authors": ["Mastra"],
+    "title": "Mastra documentation",
+    "year": 2026,
+    "url": "https://mastra.ai/docs",
+    "accessed": "06-Sep-2026",
+    "_note": "agenti, alati, MCP klijent/server, memorija, suspend/resume, requireApproval, model router"
+  },
+  {
+    "key": "ai-sdk-docs",
+    "type": "online",
+    "authors": ["Vercel"],
+    "title": "AI SDK documentation",
+    "year": 2026,
+    "url": "https://ai-sdk.dev/docs",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "openrouter-docs",
+    "type": "online",
+    "authors": ["OpenRouter"],
+    "title": "OpenRouter documentation",
+    "year": 2026,
+    "url": "https://openrouter.ai/docs",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "gemini-models",
+    "type": "online",
+    "authors": ["Google"],
+    "title": "Gemini API — Models",
+    "container": "Google AI for Developers",
+    "year": 2026,
+    "url": "https://ai.google.dev/gemini-api/docs/models",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "mcp-typescript-sdk",
+    "type": "online",
+    "authors": [],
+    "title": "MCP TypeScript SDK (@modelcontextprotocol/sdk)",
+    "container": "GitHub",
+    "year": 2026,
+    "url": "https://github.com/modelcontextprotocol/typescript-sdk",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "mapbox-mcp",
+    "type": "online",
+    "authors": ["Mapbox"],
+    "title": "Mapbox MCP Server",
+    "container": "GitHub",
+    "year": 2026,
+    "url": "https://github.com/mapbox/mcp-server",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "open-meteo",
+    "type": "online",
+    "authors": ["Open-Meteo"],
+    "title": "Open-Meteo weather forecast API documentation",
+    "year": 2026,
+    "url": "https://open-meteo.com/en/docs",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "frankfurter",
+    "type": "online",
+    "authors": ["Frankfurter"],
+    "title": "Frankfurter — currency data API",
+    "year": 2026,
+    "url": "https://frankfurter.dev/",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "nestjs-docs",
+    "type": "online",
+    "authors": ["NestJS"],
+    "title": "NestJS documentation",
+    "year": 2026,
+    "url": "https://docs.nestjs.com/",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "react-docs",
+    "type": "online",
+    "authors": ["Meta"],
+    "title": "React documentation",
+    "year": 2026,
+    "url": "https://react.dev/",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "drizzle-docs",
+    "type": "online",
+    "authors": ["Drizzle Team"],
+    "title": "Drizzle ORM documentation",
+    "year": 2026,
+    "url": "https://orm.drizzle.team/docs/overview",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "postgresql-docs",
+    "type": "online",
+    "authors": ["PostgreSQL Global Development Group"],
+    "title": "PostgreSQL 18 documentation",
+    "year": 2025,
+    "url": "https://www.postgresql.org/docs/18/",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "pgvector",
+    "type": "online",
+    "authors": [],
+    "title": "pgvector: Open-source vector similarity search for Postgres",
+    "container": "GitHub",
+    "year": 2026,
+    "url": "https://github.com/pgvector/pgvector",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "postgis-docs",
+    "type": "online",
+    "authors": ["PostGIS Project"],
+    "title": "PostGIS documentation",
+    "year": 2026,
+    "url": "https://postgis.net/documentation/",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "zod-docs",
+    "type": "online",
+    "authors": [],
+    "title": "Zod documentation",
+    "year": 2026,
+    "url": "https://zod.dev/",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "rfc7519-jwt",
+    "type": "online",
+    "authors": ["Jones, Michael", "Bradley, John", "Sakimura, Nat"],
+    "title": "JSON Web Token (JWT), RFC 7519",
+    "container": "IETF",
+    "year": 2015,
+    "month": "May",
+    "url": "https://datatracker.ietf.org/doc/html/rfc7519",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "rfc9106-argon2",
+    "type": "online",
+    "authors": ["Biryukov, Alex", "Dinu, Daniel", "Khovratovich, Dmitry", "Josefsson, Simon"],
+    "title": "Argon2 memory-hard function for password hashing and proof-of-work applications, RFC 9106",
+    "container": "IETF",
+    "year": 2021,
+    "month": "Sep.",
+    "url": "https://datatracker.ietf.org/doc/html/rfc9106",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "neon-docs",
+    "type": "online",
+    "authors": ["Neon"],
+    "title": "Neon serverless Postgres documentation",
+    "year": 2026,
+    "url": "https://neon.com/docs/introduction",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "azure-app-service",
+    "type": "online",
+    "authors": ["Microsoft"],
+    "title": "Azure App Service documentation",
+    "year": 2026,
+    "url": "https://learn.microsoft.com/en-us/azure/app-service/",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "vercel-docs",
+    "type": "online",
+    "authors": ["Vercel"],
+    "title": "Vercel documentation",
+    "year": 2026,
+    "url": "https://vercel.com/docs",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "docker-compose",
+    "type": "online",
+    "authors": ["Docker"],
+    "title": "Docker Compose documentation",
+    "year": 2026,
+    "url": "https://docs.docker.com/compose/",
+    "accessed": "06-Sep-2026"
+  },
+  {
+    "key": "langgraph-docs",
+    "type": "online",
+    "authors": ["LangChain"],
+    "title": "LangGraph documentation",
+    "year": 2026,
+    "url": "https://docs.langchain.com/oss/javascript/langgraph/overview",
+    "accessed": "06-Sep-2026",
+    "_note": "alternativa Mastri"
+  },
+  {
+    "key": "openai-function-calling-2023",
+    "type": "online",
+    "authors": ["OpenAI"],
+    "title": "Function calling and other API updates",
+    "year": 2023,
+    "month": "Jun.",
+    "url": "https://openai.com/index/function-calling-and-other-api-updates/",
+    "accessed": "06-Sep-2026",
+    "_note": "početak nativnog pozivanja funkcija u LLM API-jima"
+  },
+  {
+    "key": "a2a-2025",
+    "type": "online",
+    "authors": ["Google"],
+    "title": "Announcing the Agent2Agent Protocol (A2A)",
+    "container": "Google for Developers Blog",
+    "year": 2025,
+    "month": "Apr.",
+    "url": "https://developers.googleblog.com/en/a2a-a-new-era-of-agent-interoperability/",
+    "accessed": "06-Sep-2026"
+  }
+]
