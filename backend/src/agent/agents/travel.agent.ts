@@ -24,6 +24,7 @@ import {
   createTravelSupplyTools,
   type TripLinkVerifier,
 } from '../../mcp/travel-supply/travel-supply.tools';
+import { withCurrentDate } from '../context/date-injection';
 import {
   withTravelProfile,
   type TravelProfileLoader,
@@ -293,6 +294,16 @@ export interface TravelAgentDeps {
    * it off.
    */
   shieldToolResults?: boolean;
+  /**
+   * What "today" is when the system prompt is rendered.
+   *
+   * A parameter with a working default, for the reason every other clock in this
+   * project is one: a spec that cannot fix the date cannot assert what the
+   * prompt said, and `travel.agent.spec.ts` compares two renderings for byte
+   * identity. Read once per turn, inside `instructions`, so a long-lived process
+   * does not go on telling the model the date it booted on.
+   */
+  clock?: () => Date;
 }
 
 /**
@@ -324,6 +335,7 @@ export function createTravelAgent(
     tripLink,
     toolHttp = {},
     shieldToolResults = true,
+    clock = () => new Date(),
   } = deps;
 
   // Built once, outside the `tools` function below, because that function runs
@@ -383,10 +395,19 @@ export function createTravelAgent(
       // that stops the prompt promising a capability the deployment lacks. With
       // the feature off `supplyTools` is empty and this is the phase-4 call
       // unchanged, which is what the byte-identity spec asserts.
-      const base = withToolGuidance(INSTRUCTIONS, [
-        ...Object.keys(await loadMcpTools()),
-        ...Object.keys(supplyTools),
-      ]);
+      // The date goes in for every caller, signed in or not, and it goes in
+      // *here* rather than in `INSTRUCTIONS` because it is the one part of the
+      // prompt that is different on every turn. Without it the model dates
+      // everything from its training data, which for `search_stays` means a
+      // check-in in the past and an empty result set on every search — see
+      // `withCurrentDate`.
+      const base = withCurrentDate(
+        withToolGuidance(INSTRUCTIONS, [
+          ...Object.keys(await loadMcpTools()),
+          ...Object.keys(supplyTools),
+        ]),
+        clock(),
+      );
 
       const userId: string | undefined = requestContext.get(
         MASTRA_RESOURCE_ID_KEY,
