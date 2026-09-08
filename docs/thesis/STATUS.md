@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-08** (sesija 3: poglavlje 5 + prvi jezički pregled).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-08** (sesija 3: poglavlje 5, jezički pregled, priprema odbrane).
 
 ## Poglavlja
 
@@ -30,6 +30,7 @@ Redosled pisanja: **4 → 5 → 3 → 2 → 1 → 6 → sažetak**.
 | `tools/build.py` | radi: naslovi sa brojevima, pasusi, slike, tabele, kod, liste, fusnote, citati, literatura, sadržaj, numeracija strana, PDF |
 | `tools/lint.py` | radi: pismo, slike/tabele + reference u tekstu, citati ↔ literatura, nivoi naslova, termini, interpunkcija |
 | `figures/src/` | 8 PlantUML dijagrama za poglavlje 4 (4-01 … 4-08) + `_stil.iuml`; render u `figures/rendered/` |
+| `research/06-odbrana-prezentacija.md` | nit odbrane, predlog toka od 12 slajdova sa vremenima, očekivana pitanja komisije i gde je odgovor |
 | `figures/screenshots/` | 15 snimaka, obrađenih; originali u `raw/`, obrada `tools/prepare-screenshots.py` (deterministična, ne dirati ručno) |
 | `tools/prepare-screenshots.py` | radi: iseca bočnu traku i polje za unos, sažima praznine, upisuje DPI za zadatu širinu u cm |
 
@@ -77,6 +78,10 @@ proveren, Word još nije.
 | 08.09. | Odbačeni prevodi iz prvog pregleda poglavlja 5: *arm* → **„путања"**, ne „рука“; *wrapper* → **„заштитни слој"**, ne „омотач“ (sprovedeno i kroz poglavlje 4); *test suite* → **„скуп тестова"**, ne „тестни пакет“; *production build* → **„верзија за продукцију"**; *tool call handler* → **„део радног оквира који обрађује позив алата"**, ne „руковалац“ |
 | 08.09. | **Ne piše se „инсталација"** — ništa se ne instalira, aplikacija je *podignuta* na adresi. I ne pominje se da je SPA tamo gde to ne nosi informaciju |
 | 08.09. | „нит разговора" ostaje termin u tabelama i u poglavlju 4, ali se u tekućem tekstu piše samo **„разговор"** („листа разговора", „у истом разговору") |
+| 08.09. | **Nit odbrane i motivacije je N×M priča**, zapisana u `research/06-odbrana-prezentacija.md`: problem koji se množi → protokol koji ga svodi na zbir → prava razlika je trenutak u kom se veza uspostavlja. Ista nit otvara 1.3, razrađuje je 2.5, meri 5.3.2 |
+| 08.09. | **Ne piše se „REST API je za ljude, MCP za modele"** — netačno je (REST piše programer za program) i komisija to obara u jednoj rečenici. Precizna formulacija svuda, i u prezentaciji: REST ugovor se vezuje dok se piše kod, MCP sposobnost se otkriva u toku izvršavanja |
+| 08.09. | Priča u prezentaciji ide **generički pa Itinera**: prvo zamišljene dve aplikacije i deset servisa, pa tek onda šta je od toga urađeno |
+| 08.09. | **Odbrana bez žive demonstracije** — besplatni nivo provajdera dozvoljava 20 zahteva dnevno, što jedno probno pokretanje i dva pitanja potroše. Snimak ekrana ili kratak video |
 
 ## Otvorena pitanja
 
