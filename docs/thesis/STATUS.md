@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-08** (sesija 3: poglavlje 5, jezički pregled, priprema odbrane).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-08** (sesija 3: poglavlje 5, jezički pregled, priprema odbrane, poglavlje 3).
 
 ## Poglavlja
 
@@ -14,7 +14,7 @@ Stanja: `skica` (samo naslovi) → `nacrt` (tekst napisan) → `pregledano`
 | `skracenice.md` | Скраћенице | — | u toku | 13 | dopunjava se usput |
 | `01-uvod.md` | 1. Увод | 2 | skica | 0 | piše se pretposlednje |
 | `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | skica | 0 | plan: `research/02-istrazivanje.md` |
-| `03-tehnologije.md` | 3. Технологије | 6–7 | skica | 0 | |
+| `03-tehnologije.md` | 3. Технологије | 6–7 | **nacrt** | 2179 | 2 tabele, 19 referenci, jedan segment koda; **6 strana** — u budžetu |
 | `04-itinera.md` | 4. Itinera | 13–14 | **kompletan nacrt** (4.1, 4.2 pregledano; 4.3 nacrt) | 5044 | 8 slika, 4 tabele, 8 segmenata koda; 19 strana |
 | `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | **nacrt** | 4860 | 15 slika, 5 tabela, 10 referenci; **16 strana** (v. odluku 07.09.) |
 | `06-zakljucak.md` | 6. Закључак | 1 | skica | 0 | piše se poslednje |
@@ -195,11 +195,41 @@ Oznaka p95 u `skracenice.md` više nije prevod imena nego objašnjenje.
 3. I dalje otvoreno iz sesije 2: otvoriti `build/zavrsni-rad.docx` u Wordu i
    potvrditi da Word prikazuje isto što i LibreOffice.
 
+## Urađeno u sesiji 3, nastavak (08.09.) — poglavlje 3
+
+Poglavlje 3 — nacrt, 2 179 reči, **6 strana**, 2 tabele, 19 citiranih referenci,
+jedan segment koda (`.env.example`). Bez slika: 4.1 i 4.2 već nose raspored, pa bi
+nova slika bila ponavljanje. Sadržaj po sekcijama:
+
+- 3.1 pregled sa tabelom 3.1 (sloj → izbor → odbačeno → razlog), uz pravilo da je
+  spisak zavisnosti dokument koji se menja u istoj izmeni kao i kod;
+- 3.2 Mastra naspram golog AI SDK-a i LangGraph.js, sa cenom izbora: ritam
+  izdavanja i tačno fiksirane verzije, dokumentacija koja zaostaje;
+- 3.3 Model Router i OpenRouter — model kao stavka konfiguracije, tri modela po
+  ulozi, kvota koja je oblikovala merenje u 5.3;
+- 3.4 revizija 2025-11-25 i zašto ne 2026-07-28 (četiri razloga);
+- 3.5 alati i spoljni servisi, tabela 3.2, Frankfurter v2 naspram v1, zašto nema
+  HTTP biblioteke, Mapbox preko MCP-a i ograničenje potrošnje;
+- 3.6 jedna baza za četiri vrste podataka, zašto Drizzle a ne TypeORM, RAG kao
+  dalji rad;
+- 3.7 Docker Compose, Mailpit, Debian umesto Alpine-a, klijentski deo.
+
+Usput: termini koji se po `terminologija.md` uvode u poglavlju 3 sada tu i dobijaju
+original u zagradi, pa su ispravljena i prva pominjanja u poglavlju 4
+(`endpoint`, `object-relational mapping`, `migration`, `seeded deterministic
+generator`), a original uz `rate limiting` se preselio iz 5.2 u 3.5, jer poglavlje
+3 dolazi pre.
+
+**Za Aleksandra:** pročitati poglavlje 3 i ispraviti jezik — prvi prolaz, niko ga
+nije pregledao.
+
 ## Sledeća sesija
 
-Poglavlje 3 (Технологије), 6–7 strana. Izvori: `docs/02-tech-stack.md`,
-`docs/01-architecture.md` §2, ADR-0002, `docs/07-agent-skills.md`. Redosled je
+Poglavlje 2 (Агентски системи ВИ), 9–10 strana — najveće teorijsko poglavlje.
+Plan je gotov: `research/02-istrazivanje.md`, sa tokom reči po sekcijama i
+spiskom slika i tabela. Pre pisanja pročitati i `research/06-odbrana-prezentacija.md`
+§1–2, jer 2.5 nosi N×M argument u punom obliku. Redosled je
 **4 → 5 → 3 → 2 → 1 → 6 → sažetak**. Početak poruke:
 
 > Radimo diplomski. Pročitaj `docs/thesis/00-NACIN-RADA.md` i `docs/thesis/STATUS.md`.
-> Danas: poglavlje 3.
+> Danas: poglavlje 2.
