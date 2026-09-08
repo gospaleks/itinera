@@ -80,6 +80,7 @@ proveren, Word još nije.
 | 08.09. | „нит разговора" ostaje termin u tabelama i u poglavlju 4, ali se u tekućem tekstu piše samo **„разговор"** („листа разговора", „у истом разговору") |
 | 08.09. | **Nit odbrane i motivacije je N×M priča**, zapisana u `research/06-odbrana-prezentacija.md`: problem koji se množi → protokol koji ga svodi na zbir → prava razlika je trenutak u kom se veza uspostavlja. Ista nit otvara 1.3, razrađuje je 2.5, meri 5.3.2 |
 | 08.09. | **Ne piše se „REST API je za ljude, MCP za modele"** — netačno je (REST piše programer za program) i komisija to obara u jednoj rečenici. Precizna formulacija svuda, i u prezentaciji: REST ugovor se vezuje dok se piše kod, MCP sposobnost se otkriva u toku izvršavanja |
+| 08.09. | Dalje odbačeni prevodi: *adapter* → **ne „прилагођивач"**; kad se misli na `@mastra/nestjs`, piše se šta ta stvar jeste — „тај интерфејс", „готове руте". *string* → **ne „ниска"**; piše se „текст облика `провајдер/модел`" ili „име модела". *host machine* → **ne „домаћин"**; „директно на рачунару на ком се ради" |
 | 08.09. | Priča u prezentaciji ide **generički pa Itinera**: prvo zamišljene dve aplikacije i deset servisa, pa tek onda šta je od toga urađeno |
 | 08.09. | **Odbrana bez žive demonstracije** — besplatni nivo provajdera dozvoljava 20 zahteva dnevno, što jedno probno pokretanje i dva pitanja potroše. Snimak ekrana ili kratak video |
 
@@ -220,8 +221,8 @@ original u zagradi, pa su ispravljena i prva pominjanja u poglavlju 4
 generator`), a original uz `rate limiting` se preselio iz 5.2 u 3.5, jer poglavlje
 3 dolazi pre.
 
-**Za Aleksandra:** pročitati poglavlje 3 i ispraviti jezik — prvi prolaz, niko ga
-nije pregledao.
+**Pregledano 08.09. (prvi prolaz).** Aleksandrove primedbe sprovedene: „прилагођивач"
+(i u 4.2.1), „ниска" i „покреће се на домаћину". Pravila su u dnevniku odluka gore.
 
 ## Sledeća sesija
 
