@@ -5,8 +5,8 @@
 > sesije pre bilo kog pisanja. Nalazi se u `docs/thesis/00-NACIN-RADA.md` i kao
 > kopija u project knowledge.
 >
-> Status: živ dokument. Poslednja izmena: 2026-09-06 (sesija 0: alati za montažu,
-> template, font Calibri, skelet poglavlja).
+> Status: živ dokument. Poslednja izmena: 2026-09-07 (sesija 3: poglavlje 5,
+> obrada snimaka ekrana).
 >
 > Konvencija repoa je dokumentacija na engleskom; **`docs/thesis/` je izuzetak** —
 > sve u njemu je na srpskom, jer je to jezik rada.
@@ -91,6 +91,7 @@ docs/thesis/
 ├─ tools/
 │   ├─ build.py            # montaža .md + template → build/zavrsni-rad.docx (+ --pdf)
 │   ├─ lint.py             # provere pre montaže (pismo, slike, tabele, reference, termini)
+│   ├─ prepare-screenshots.py  # raw/ → screenshots/: isecanje, sažimanje praznina, DPI
 │   └─ prepare_template.py # jednokratno: stilovi i sekcije u template-u (reproduktivnost)
 └─ build/                  # IZLAZ montaže — gitignore-ovan (`build/` je u .gitignore repoa)
 ```
@@ -124,8 +125,9 @@ Stanja poglavlja u `STATUS.md`: `skica` → `nacrt` → `pregledano` → `zaklju
 - **Slike i tabele**: numeracija `Слика <poglavlje>.<redni broj>` i
   `Табела <poglavlje>.<redni broj>`, upisana eksplicitno u .md tekstu (bez Word
   polja). Dijagrami se pišu kao kod u `figures/src/`, natpisi na srpskom;
-  renderuju se u `figures/rendered/`. Screenshot-ove pravi Aleksandar po listi
-  koju Claude dâ za poglavlje 5.
+  renderuju se u `figures/rendered/`. Screenshot-ove pravi Aleksandar; originali
+  idu u `figures/screenshots/raw/`, a verzije za rad pravi
+  `tools/prepare-screenshots.py` (v. §5).
 - **Lint pre montaže**: skripta proverava mešano pismo unutar reči (latinično
   slovo u ćiriličnoj reči je čest tipo), da svaka `Слика`/`Табела` ima
   referencu u tekstu, da svaki `[@ključ]` postoji u `literatura.json`, i da
@@ -383,9 +385,35 @@ sa osam PlantUML dijagrama. Ustanovljeno usput:
   prosledi jedan fajl, jer termin uveden u poglavlju 2 nije greška poglavlja 4.
   Obične reči u `terminologija.md` nose napomenu „опште" i preskaču proveru.
 
+### Sesija 2 — 06.09.2026 (urađeno)
+
+Sekcija 4.3 (implementacija) i drugi jezički pregled celog poglavlja 4. Detalji
+u `STATUS.md`.
+
+### Sesija 3 — 07.09.2026 (urađeno)
+
+Poglavlje 5 u celini — 16 strana, 15 snimaka ekrana, 5 tabela. Ustanovljeno usput:
+
+- **Snimci ekrana se obrađuju skriptom, ne ručno.** `tools/prepare-screenshots.py`
+  čita `figures/screenshots/raw/` i piše `figures/screenshots/`. Za svaki snimak
+  iseca levu traku aplikacije gde ne nosi informaciju, uklanja polje za unos
+  poruke sa dna (fiksna granica, isti prozor na svim snimcima), sažima duge
+  prazne vertikalne razmake i **upisuje DPI** tako da `build.py` sliku postavi na
+  zadatu širinu u cm. Izlaz je determinističan, pa se snimci nikad ne diraju
+  ručno — menja se red u tabeli `JOBS` i skripta se pokrene ponovo.
+- **`build.py` širinu slike računa kao `w_px / dpi * 2.54`, ograničeno na 16 cm.**
+  To je jedina poluga za veličinu slike u dokumentu i zato je DPI deo obrade, a
+  ne slučajna vrednost iz alata za snimanje.
+- **Snimak ekrana ide na 12–15 cm, ne na 16.** Tekst u snimku prozora širine
+  1440 px ispadne ~5 pt i na punoj širini sloga, pa se čitljivost ne dobija
+  širinom nego **isecanjem prazne površine** — sve što se ukloni povećava
+  razmeru sadržaja koji je ostao.
+- **Poglavlje 5 sa slikama ne staje u 7–8 strana.** 15 snimaka je ≈ 5 strana
+  samo slika. Granica koja se stvarno mora poštovati je da poglavlje 4 ostane
+  najveće (19 strana), pa je 5 držano na 16.
+
 ### Sledeća sesija
 
-Poglavlje 4, sekcija 4.3 (implementacija). Pre pisanja: `docs/03-backend-conventions.md`,
-`docs/04-api-contract.md`, `docs/06-frontend-conventions.md` i kod u `backend/src`
-i `frontend/src`. Aleksandar pre sesije: pregled 4.1 i 4.2 u `04-itinera.md`,
-pregled `research/02-istrazivanje.md` i `terminologija.md`, odgovori na §7.
+Poglavlje 3 (Технологије), 6–7 strana. Pre pisanja: `docs/02-tech-stack.md`,
+`docs/01-architecture.md` §2, ADR-0002, `docs/07-agent-skills.md`. Aleksandar
+pre sesije: pregled poglavlja 5 u `05-funkcionalnost-evaluacija.md`.

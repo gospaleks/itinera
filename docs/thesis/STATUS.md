@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-06** (sesija 2: sekcija 4.3 + drugi jezički pregled).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-08** (sesija 3: poglavlje 5 + prvi jezički pregled).
 
 ## Poglavlja
 
@@ -16,7 +16,7 @@ Stanja: `skica` (samo naslovi) → `nacrt` (tekst napisan) → `pregledano`
 | `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | skica | 0 | plan: `research/02-istrazivanje.md` |
 | `03-tehnologije.md` | 3. Технологије | 6–7 | skica | 0 | |
 | `04-itinera.md` | 4. Itinera | 13–14 | **kompletan nacrt** (4.1, 4.2 pregledano; 4.3 nacrt) | 5044 | 8 slika, 4 tabele, 8 segmenata koda; 19 strana |
-| `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | skica | 0 | brojke iz `00-NACIN-RADA.md` §6, proveriti u repou |
+| `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | **nacrt** | 4860 | 15 slika, 5 tabela, 10 referenci; **16 strana** (v. odluku 07.09.) |
 | `06-zakljucak.md` | 6. Закључак | 1 | skica | 0 | piše se poslednje |
 | `literatura.json` | Литература | 2 | u toku | 55 izvora | u spisak ulaze samo citirani |
 
@@ -30,7 +30,8 @@ Redosled pisanja: **4 → 5 → 3 → 2 → 1 → 6 → sažetak**.
 | `tools/build.py` | radi: naslovi sa brojevima, pasusi, slike, tabele, kod, liste, fusnote, citati, literatura, sadržaj, numeracija strana, PDF |
 | `tools/lint.py` | radi: pismo, slike/tabele + reference u tekstu, citati ↔ literatura, nivoi naslova, termini, interpunkcija |
 | `figures/src/` | 8 PlantUML dijagrama za poglavlje 4 (4-01 … 4-08) + `_stil.iuml`; render u `figures/rendered/` |
-| `figures/screenshots/` | prazno — **lista za snimanje je spremna**: `research/05-screenshot-lista.md`, 14 obaveznih + 2 opciona snimka |
+| `figures/screenshots/` | 15 snimaka, obrađenih; originali u `raw/`, obrada `tools/prepare-screenshots.py` (deterministična, ne dirati ručno) |
+| `tools/prepare-screenshots.py` | radi: iseca bočnu traku i polje za unos, sažima praznine, upisuje DPI za zadatu širinu u cm |
 
 Provera montaže (06.09.): probno poglavlje sa svim elementima → PDF; naslovna =
 strana 0, brojevi od uvoda, sadržaj tačan posle 2 prolaza, XSD validacija prošla.
@@ -67,10 +68,21 @@ proveren, Word još nije.
 | 06.09. | Segment koda u tekstu: skraćen na potpis, polje ili granu koja nosi odluku — ne cela funkcija; ispod svakog ide rečenica „Сегмент је из фајла …" |
 | 06.09. | Poglavlje 4 je ispalo 19 strana umesto planiranih 13–14. Odluka: **ostaje**, jer je centralno poglavlje i ništa u njemu nije popuna. Ako se ukupan obim pokaže kao problem, prvo se skraćuje 2, ne 4 |
 | 06.09. | Ispravljena greška u `build.py`: grupa citata prelomljena preko dva reda (`[@a;\n@b]`) ostajala je doslovno u dokumentu, jer markdown-it deli tekst na softbreak-u. Sada se citat spaja pre parsiranja |
+| 07.09. | **Snimci ekrana se obrađuju skriptom, ne ručno.** Originali u `figures/screenshots/raw/`, izlaz u `figures/screenshots/` iz `tools/prepare-screenshots.py`. Skripta iseca bočnu traku i polje za unos poruke, sažima duge praznine i **upisuje DPI** tako da `build.py` sliku postavi na zadatu širinu u cm |
+| 07.09. | **Snimak ekrana ide na 12–15 cm, ne na 16.** Puna širina sloga je za dijagrame; snimak na 16 cm troši 10 cm visine a ništa ne dobija na čitljivosti, jer je tekst u njemu ionako ~5 pt. Isecanje prazne površine je ono što stvarno poveća razmeru |
+| 07.09. | Poglavlje 5 ima 16 strana umesto planiranih 7–8, zbog 15 snimaka (≈ 5 strana). Odluka: **ostaje**, ali je držano ispod poglavlja 4 (19 strana), koje po formi mora ostati najveće. Ako ukupan obim bude problem, prvo se skraćuje 2, pa 5 |
+| 07.09. | „Измена и допуна плана" nije zasebno potpoglavlje 5.1.x nego pasus u 5.1.1 — snimak za nju nije napravljen, a poruka sa slike 5.3 je već izmena plana u istoj niti |
+| 07.09. | Model se **ne menja** pre odbrane: 5.3 citira `google/gemini-3.6-flash` (chat) i `google/gemini-3.5-flash-lite` (klasifikator) — izmereni i deployed par |
+| 08.09. | **Rečenica mora da zvuči napisano, ne prevedeno** (`terminologija.md` pravilo 5). Stručni termin sme da bude stručan, ali konstrukcija oko njega je običan srpski; izraz koji se ne razume bez engleskog originala iza njega je kalk i menja se opisom onoga što stvar radi |
+| 08.09. | Odbačeni prevodi iz prvog pregleda poglavlja 5: *arm* → **„путања"**, ne „рука“; *wrapper* → **„заштитни слој"**, ne „омотач“ (sprovedeno i kroz poglavlje 4); *test suite* → **„скуп тестова"**, ne „тестни пакет“; *production build* → **„верзија за продукцију"**; *tool call handler* → **„део радног оквира који обрађује позив алата"**, ne „руковалац“ |
+| 08.09. | **Ne piše se „инсталација"** — ništa se ne instalira, aplikacija je *podignuta* na adresi. I ne pominje se da je SPA tamo gde to ne nosi informaciju |
+| 08.09. | „нит разговора" ostaje termin u tabelama i u poglavlju 4, ali se u tekućem tekstu piše samo **„разговор"** („листа разговора", „у истом разговору") |
 
 ## Otvorena pitanja
 
-Vidi `00-NACIN-RADA.md` §7 i `research/02-istrazivanje.md` (kraj).
+Vidi `00-NACIN-RADA.md` §7 i `research/02-istrazivanje.md` (kraj). Zatvoreno
+07.09.: model se **ne menja** pre odbrane — 5.3 citira izmereni par
+`google/gemini-3.6-flash` + `google/gemini-3.5-flash-lite`.
 
 ## Urađeno u sesiji 1 (06.09.)
 
@@ -128,12 +140,61 @@ kroz celo poglavlje, ne samo na prijavljenim mestima — „оквир" samostal
 3. Otvoriti `build/zavrsni-rad.docx` u Wordu i potvrditi da Word prikazuje isto
    što i LibreOffice (i dalje neprovereno).
 
+## Urađeno u sesiji 3 (07.09.)
+
+Poglavlje 5 u celini — nacrt, 4 860 reči, **16 strana**, 15 slika, 5 tabela, 10
+citiranih referenci. Struktura je mentorova, uz jednu izmenu: „Измена и допуна
+плана" nije zasebno potpoglavlje nego pasus u 5.1.1 (odluka Aleksandra), a
+dodato je 5.1.4 „Излагање преко MCP-а, виђено споља" sa dva snimka MCP
+Inspector-a. Sadržaj:
+
+- 5.1 funkcionalnosti sa 15 snimaka: početni ekran i profil; planiranje, izmena,
+  čuvanje, mapa i lista planova; nativni alat sa `date`/`requestedDate`; izbor
+  smeštaja, odobrenje pre i posle, rezervacija, lista rezervacija, odbijanje van
+  opsega; `travel-profile` server viđen iz MCP Inspector-a.
+- 5.2 testiranje: 720 unit + 261 e2e = 981 (backend), 9 fajlova / 70 (frontend);
+  tri pravila koja od testova prave tvrdnje (baza se ne zamenjuje, tuđi HTTP se
+  zamenjuje parametrom a ne modulom, granice su statički testovi); tabela 5.1
+  „tvrdnja → provera"; šta se namerno ne proverava; CI.
+- 5.3 evaluacija: guardrail 35/36 = 97,2 % i priča o skupu koji je zastareo;
+  native vs MCP (+78 ms / 3,6×, +594 tokena po alatu po iteraciji, 1,57 znakova
+  po tokenu, paritet i gubitak datuma kursa, nalaz o fair-use politici servisa);
+  trošak suspenzije (kartice ≈ 1 % sačuvanog stanja); demonstracija otpornosti
+  na ubrizgavanje (a ne merenje).
+- 5.4 ograničenja: simulacija bez kapaciteta, letovi van obima, „consumes, does
+  not serve" za Streamable HTTP, `requireApproval` nem na MCP putanji, stdio bez
+  identiteta, semantička pretraga, mera protiv ubrizgavanja kao savet a ne
+  granica, brisanje naloga i niti, nema automatizacije pregledača, kvota
+  provajdera, revizija 2026-07-28.
+
+Provereno: `lint.py` bez grešaka, montaža u PDF prošla, slike centrirane sa
+natpisom ispod, tabele sa natpisom iznad, sve slike i tabele referencirane u
+tekstu.
+
+**Pregledano 08.09. (prvi prolaz).** Aleksandrove primedbe na jezik sprovedene su
+kroz celo poglavlje 5 i, gde je termin isti, kroz poglavlje 4: „рука", „омотач",
+„тестни пакет", „тестна подршка", „производни пакет", „производни контејнер",
+„инсталација", „једнострана" (tamo gde ne nosi informaciju), „листа нити
+разговора", „консумиран", „руковалац", „посумњичио", „троши Streamable HTTP",
+„Он се јесте чува", „функција се улази изнова". Prepisane su i tri rečenice koje
+nisu bile jasne: uvod u 5.1.3 (dve vrste kontrole), objašnjenje zašto se baza ne
+zamenjuje u 5.2.1, i podebljano pravilo o zastarelom eval skupu u 5.3.1.
+Oznaka p95 u `skracenice.md` više nije prevod imena nego objašnjenje.
+
+**Za Aleksandra:**
+
+1. Pročitati poglavlje 5 još jednom posle jezičkih ispravki.
+2. Proveriti da su brojke u 5.2 i 5.3 one koje želiš da braniš (sve su iz repoa,
+   ali `981 spec` i `35/36` su datirani 26.08. — ako se od tada nešto pokrenulo,
+   vredi ponoviti `npm test` i `npm run eval:scope`).
+3. I dalje otvoreno iz sesije 2: otvoriti `build/zavrsni-rad.docx` u Wordu i
+   potvrditi da Word prikazuje isto što i LibreOffice.
+
 ## Sledeća sesija
 
-Poglavlje 5, sekcije 5.2 (testiranje) i 5.3 (evaluacija i analiza rezultata) —
-one ne zavise od snimaka ekrana, pa mogu i pre njih. Brojke se **proveravaju u
-repou pre citiranja**, `00-NACIN-RADA.md` §6 je indeks a ne izvor. Ako snimci
-budu gotovi, ide 5.1 prvo. Početak poruke:
+Poglavlje 3 (Технологије), 6–7 strana. Izvori: `docs/02-tech-stack.md`,
+`docs/01-architecture.md` §2, ADR-0002, `docs/07-agent-skills.md`. Redosled je
+**4 → 5 → 3 → 2 → 1 → 6 → sažetak**. Početak poruke:
 
 > Radimo diplomski. Pročitaj `docs/thesis/00-NACIN-RADA.md` i `docs/thesis/STATUS.md`.
-> Danas: poglavlje 5, sekcije 5.2 i 5.3.
+> Danas: poglavlje 3.

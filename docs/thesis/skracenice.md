@@ -20,8 +20,10 @@ Sekcija „Ознаке“ se prikazuje samo ako ima redova; inače build.py ukl
 | ORM | објектно-релационо мапирање (*Object-Relational Mapping*) |
 | SDK | комплет за развој софтвера (*Software Development Kit*) |
 | stdio | стандардни улаз/излаз (*standard input/output*) |
+| CI | непрекидна интеграција (*continuous integration*) |
 
 ## Ознаке
 
 | Ознака | Значење |
 |---|---|
+| p95 | вредност коју не прелази 95 % измерених резултата; показује колико траје спор позив, за разлику од медијане која показује уобичајен |
