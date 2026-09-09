@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-09** (sesija 4: poglavlje 2).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-09** (sesija 4: poglavlja 2 i 1).
 
 ## Poglavlja
 
@@ -12,7 +12,7 @@ Stanja: `skica` (samo naslovi) → `nacrt` (tekst napisan) → `pregledano`
 |---|---|---|---|---|---|
 | `00-sazetak.md` | Сажетак / Abstract | 1 + 1 | skica | 0 | piše se poslednje; ključne reči predložene |
 | `skracenice.md` | Скраћенице | — | u toku | 13 | dopunjava se usput |
-| `01-uvod.md` | 1. Увод | 2 | skica | 0 | piše se pretposlednje |
+| `01-uvod.md` | 1. Увод | 2 | **nacrt** | 983 | **2 strane**, tačno u budžetu; bez slika i tabela |
 | `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | **nacrt** | 3842 | 4 slike, 2 tabele, 34 reference; **11 strana** |
 | `03-tehnologije.md` | 3. Технологије | 6–7 | **nacrt** | 2179 | 2 tabele, 19 referenci, jedan segment koda; **6 strana** — u budžetu |
 | `04-itinera.md` | 4. Itinera | 13–14 | **kompletan nacrt** (4.1, 4.2 pregledano; 4.3 nacrt) | 5044 | 8 slika, 4 tabele, 8 segmenata koda; 19 strana |
@@ -266,12 +266,57 @@ Odluke iz ove sesije:
    poglavlje 1 (агент, велики језички модел, ограничена аутономија, профил путника,
    план путовања). Spisak je upisan u komentar `01-uvod.md` da se ne zaboravi.
 
+## Urađeno u sesiji 4, nastavak (09.09.) — poglavlje 1
+
+Poglavlje 1 — nacrt, 983 reči, **tačno 2 strane**, koliko forma i dozvoljava. Pet
+potpoglavlja po mentorovom okviru, bez slika i tabela.
+
+- 1.1 vodi od jezičkog modela do agenta: dodaju se alati i petlja, pa se usko grlo
+  seli sa sposobnosti modela na inženjerstvo oko njega.
+- 1.2 imenuje tri osobine zadatka koji traži agenta (ne da se unapred razložiti,
+  traži podatke kojih u modelu nema, ima posledicu) i pokazuje da planiranje
+  putovanja ima sve tri.
+- 1.3 nosi N×M nit iz `research/06-odbrana-prezentacija.md` §1 i **iznosi rezultate
+  kao doprinose** (odluka Aleksandra): +78 ms i 3,6×, +594 tokena po alatu,
+  potcenjenost procene ~2,5×, guardrail 35/36, tri nalaza o radnom okviru.
+- 1.4 je **jedan scenario ispričan do kraja** (odluka Aleksandra) — svaki njegov
+  korak najavljuje po jednu temu rada, sa uputom na 5.1.
+- 1.5 daje po jednu rečenicu za svako poglavlje.
+
+**Lint je sada čist: 0 grešaka i 0 upozorenja.** Svaki termin iz `terminologija.md`
+ima engleski original pri prvom pominjanju u celom radu. Pošto poglavlje 1 dolazi
+prvo, ono je preuzelo uvođenje termina koje su ranije nosila poglavlja 2 i dalje
+(`tools`, `server`, `tokens`, `large language model`), pa su dupli oblici u
+poglavlju 2 uklonjeni.
+
+Citat u 1.4 je namerno **bez kurziva**: Calibri kurzivnu ćirilicu crta ruskim
+oblicima slova (д liči na *g*), što na dužem pasusu smeta. Kratke naglašene reči u
+kurzivu ostaju kakve jesu u poglavljima 3–5.
+
+**Za Aleksandra:** pročitati poglavlje 1.
+
+## Stanje rada posle sesije 4
+
+Napisano: poglavlja 1, 2, 3, 4 i 5. **67 strana** ukupno, 27 slika, 13 tabela, svih
+55 referenci citirano. Ostaju **poglavlje 6 (Закључак, 1 strana)** i **sažetak sa
+abstraktom**.
+
+| Poglavlje | Strane u montaži |
+|---|---|
+| 1. Увод | 8–9 |
+| 2. Агентски системи ВИ | 10–20 |
+| 3. Технологије | 21–26 |
+| 4. Itinera | 27–45 |
+| 5. Функционалност, тестирање, евалуација | 46–62 |
+| 6. Закључак | 63 (skica) |
+| Литература | 64–67 |
+
 ## Sledeća sesija
 
-Poglavlje 1 (Увод), 2 strane — piše se pretposlednje, kad se zna šta je izmereno.
-1.3 ide po niti iz `research/06-odbrana-prezentacija.md` §1. Posle njega ostaju
-poglavlje 6 (Закључак, 1 strana) i sažetak sa abstraktom. Redosled je
+Poglavlje 6 (Закључак, 1 strana) i zatim sažetak sa abstraktom i ključnim rečima.
+Zaključak se piše iz onoga što poglavlja 1 i 5 već tvrde — doprinosi, primena,
+smernice za dalji rad; forma traži kratke jasne rečenice. Redosled je
 **4 → 5 → 3 → 2 → 1 → 6 → sažetak**. Početak poruke:
 
 > Radimo diplomski. Pročitaj `docs/thesis/00-NACIN-RADA.md` i `docs/thesis/STATUS.md`.
-> Danas: poglavlje 1.
+> Danas: poglavlje 6 i sažetak.
