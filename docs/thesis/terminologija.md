@@ -47,7 +47,7 @@
 | prompt engineering | инжењеринг промптова | — | 2 | |
 | chain-of-thought | ланац размишљања | CoT | 2 | |
 | reasoning | расуђивање | — | 2 | |
-| agent loop / agentic loop | агентска петља | — | 2 | reason → act → observe |
+| agent loop | агентска петља | — | 2 | и *agentic loop*; reason → act → observe |
 | ReAct | ReAct (расуђивање и деловање) | — | 2 | назив методе остаје |
 | planning | планирање | — | 2 | опште |
 | orchestration | оркестрација | — | 2 | |

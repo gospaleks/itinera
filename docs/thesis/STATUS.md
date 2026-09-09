@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-08** (sesija 3: poglavlje 5, jezički pregled, priprema odbrane, poglavlje 3).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-09** (sesija 4: poglavlje 2).
 
 ## Poglavlja
 
@@ -13,7 +13,7 @@ Stanja: `skica` (samo naslovi) → `nacrt` (tekst napisan) → `pregledano`
 | `00-sazetak.md` | Сажетак / Abstract | 1 + 1 | skica | 0 | piše se poslednje; ključne reči predložene |
 | `skracenice.md` | Скраћенице | — | u toku | 13 | dopunjava se usput |
 | `01-uvod.md` | 1. Увод | 2 | skica | 0 | piše se pretposlednje |
-| `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | skica | 0 | plan: `research/02-istrazivanje.md` |
+| `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | **nacrt** | 3842 | 4 slike, 2 tabele, 34 reference; **11 strana** |
 | `03-tehnologije.md` | 3. Технологије | 6–7 | **nacrt** | 2179 | 2 tabele, 19 referenci, jedan segment koda; **6 strana** — u budžetu |
 | `04-itinera.md` | 4. Itinera | 13–14 | **kompletan nacrt** (4.1, 4.2 pregledano; 4.3 nacrt) | 5044 | 8 slika, 4 tabele, 8 segmenata koda; 19 strana |
 | `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | **nacrt** | 4860 | 15 slika, 5 tabela, 10 referenci; **16 strana** (v. odluku 07.09.) |
@@ -29,7 +29,7 @@ Redosled pisanja: **4 → 5 → 3 → 2 → 1 → 6 → sažetak**.
 | `template/zavrsni-rad-template.docx` | gotov (06.09.); sadržaj naslovne/komisije menja Aleksandar u Wordu |
 | `tools/build.py` | radi: naslovi sa brojevima, pasusi, slike, tabele, kod, liste, fusnote, citati, literatura, sadržaj, numeracija strana, PDF |
 | `tools/lint.py` | radi: pismo, slike/tabele + reference u tekstu, citati ↔ literatura, nivoi naslova, termini, interpunkcija |
-| `figures/src/` | 8 PlantUML dijagrama za poglavlje 4 (4-01 … 4-08) + `_stil.iuml`; render u `figures/rendered/` |
+| `figures/src/` | 12 PlantUML dijagrama: 2-01 … 2-04 i 4-01 … 4-08, uz `_stil.iuml`; render u `figures/rendered/` |
 | `research/06-odbrana-prezentacija.md` | nit odbrane, predlog toka od 12 slajdova sa vremenima, očekivana pitanja komisije i gde je odgovor |
 | `figures/screenshots/` | 15 snimaka, obrađenih; originali u `raw/`, obrada `tools/prepare-screenshots.py` (deterministična, ne dirati ručno) |
 | `tools/prepare-screenshots.py` | radi: iseca bočnu traku i polje za unos, sažima praznine, upisuje DPI za zadatu širinu u cm |
@@ -224,13 +224,54 @@ generator`), a original uz `rate limiting` se preselio iz 5.2 u 3.5, jer poglavl
 **Pregledano 08.09. (prvi prolaz).** Aleksandrove primedbe sprovedene: „прилагођивач"
 (i u 4.2.1), „ниска" i „покреће се на домаћину". Pravila su u dnevniku odluka gore.
 
+## Urađeno u sesiji 4 (09.09.) — poglavlje 2
+
+Poglavlje 2 — nacrt, 3 842 reči, **11 strana** (budžet je bio 9–10; ostaje, jer je
+poglavlje 4 i dalje najveće sa 19), 4 slike, 2 tabele, 34 citirane reference. Time
+su **sve 55 referenci iz `literatura.json` bar jednom citirane.**
+
+Sve teorijske tvrdnje su pre pisanja proverene na izvoru (09.09.2026), a ne
+napisane iz sećanja: specifikacija MCP-a 2025-11-25 (Overview, Architecture,
+Transports, Tools, Authorization), oba changelog-a, OWASP MCP Top 10 v0.1 beta,
+najava MCP-a, „Building effective agents", apstrakt `hou-mcp-2025` i zvanični blog
+o anotacijama alata. Ono što izvor ne kaže nije napisano — `hou-mcp-2025` govori o
+„fragmentaciji", ne o N×M, pa se tako i citira.
+
+Slike 2.1–2.4 su nacrtane kao PlantUML (`figures/src/2-0*.puml`), u istom stilu kao
+one iz poglavlja 4. **Slika 2.1 deli raspored sa slikom 4.2** — 4.2 je njena
+popunjena verzija, što je poglavlje 4 već tvrdilo u tekstu.
+
+Odluke iz ove sesije:
+
+- **elicitation se obrađuje samo kao primitiv protokola.** U repou jeste
+  implementiran (`update_preferences` traži potvrdu, Inspector 13.08.2026), ali
+  poglavlja 4 i 5 ga ne pominju, pa 2.5 ne tvrdi da ga Itinera koristi.
+- **Autorizacija dobija kratak pasus** u 2.5: OAuth 2.1, resursni server, metapodaci
+  o zaštićenom resursu, provera publike tokena — što je tačno cena koju 5.4 navodi
+  kao razlog zašto sistem ne služi Streamable HTTP.
+- Termini su preraspoređeni: pošto poglavlje 2 sada dolazi pre 3, 4 i 5, ono uvodi
+  većinu njih. Prva pominjanja u poglavlju 4 su dopunjena (`autonomous agent`,
+  `scope classifier`, `turn`, `allowlist`), a „латенција" i „радни оквир" su vraćeni
+  poglavljima 5 i 3 tako što ih poglavlje 2 više ne koristi u nominativu.
+- `terminologija.md`: red za *agent loop* razdvojen je od *agentic loop*, jer je lint
+  tražio ceo niz sa kosom crtom kao doslovan tekst.
+
+**Za Aleksandra:** pročitati poglavlje 2 i ispraviti jezik — prvi prolaz.
+
+## Otvoreno posle sesije 4
+
+1. **Elicitation.** Implementiran je i Inspector-om dokazan, ali nigde u radu nije
+   prijavljen. Ako se doda, ide kratak pasus u 4.3.5 i rečenica u 5.1.4.
+2. **Preostalih 5 lint upozorenja** su termini koje po `terminologija.md` uvodi
+   poglavlje 1 (агент, велики језички модел, ограничена аутономија, профил путника,
+   план путовања). Spisak je upisan u komentar `01-uvod.md` da se ne zaboravi.
+
 ## Sledeća sesija
 
-Poglavlje 2 (Агентски системи ВИ), 9–10 strana — najveće teorijsko poglavlje.
-Plan je gotov: `research/02-istrazivanje.md`, sa tokom reči po sekcijama i
-spiskom slika i tabela. Pre pisanja pročitati i `research/06-odbrana-prezentacija.md`
-§1–2, jer 2.5 nosi N×M argument u punom obliku. Redosled je
+Poglavlje 1 (Увод), 2 strane — piše se pretposlednje, kad se zna šta je izmereno.
+1.3 ide po niti iz `research/06-odbrana-prezentacija.md` §1. Posle njega ostaju
+poglavlje 6 (Закључак, 1 strana) i sažetak sa abstraktom. Redosled je
 **4 → 5 → 3 → 2 → 1 → 6 → sažetak**. Početak poruke:
 
 > Radimo diplomski. Pročitaj `docs/thesis/00-NACIN-RADA.md` i `docs/thesis/STATUS.md`.
-> Danas: poglavlje 2.
+> Danas: poglavlje 1.

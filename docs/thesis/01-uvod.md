@@ -8,6 +8,12 @@ prava razlika je trenutak u kom se veza uspostavlja (REST pri pisanju koda, MCP 
 toku izvršavanja) → rad tu tvrdnju ne preuzima nego je meri (5.3.2). Kraća verzija
 onoga što 2.5 razrađuje teorijski.
 Na kraju uvoda: struktura rada, po jedna rečenica po poglavlju.
+Termini koje po `terminologija.md` uvodi POGLAVLJE 1 i koje zato ovde treba uvesti
+oblikom `превод (енгл. *original*)` — lint na njih upozorava dok se uvod ne napiše:
+агент (*agent*), велики језички модел (*large language model*, LLM), ограничена
+аутономија (*bounded autonomy*), профил путника (*travel profile*), план путовања
+(*itinerary*), вештачка интелигенција (ВИ), Model Context Protocol (MCP),
+транспарентност.
 -->
 # Увод
 

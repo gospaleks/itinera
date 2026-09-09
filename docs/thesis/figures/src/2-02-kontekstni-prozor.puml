@@ -1,0 +1,38 @@
+@startuml
+' Слика 2.2 — Шта улази у контекстни прозор једног корака агента.
+' Поента слике: описи алата се шаљу уз сваки захтев, па расту са бројем алата
+' и плаћају се у свакој итерацији — на то се позива мерење у 5.3.2.
+!include _stil.iuml
+skinparam nodesep 10
+skinparam ranksep 18
+skinparam rectangle {
+  BackgroundColor #F7F7F7
+}
+
+rectangle "Контекстни прозор једног корака" as win #FFFFFF {
+  rectangle "**Системски промпт**\nупутства агенту, подаци о кориснику,\nправила понашања" as sys #EFF7EF
+  rectangle "**Дефиниције алата**\nиме, опис и шема улаза за сваки алат\nкоји је у том кораку доступан" as tools #E8EEF7
+  rectangle "**Историја разговора**\nраније поруке корисника и агента" as hist
+  rectangle "**Позиви алата и њихови резултати**\nиз ранијих корака исте итерације" as res
+  rectangle "**Последња порука корисника**" as user #F7EFE8
+  sys -[hidden]down- tools
+  tools -[hidden]down- hist
+  hist -[hidden]down- res
+  res -[hidden]down- user
+}
+
+rectangle "Језички модел" as model #EFF7EF
+rectangle "Излаз корака\nтекст одговора\n**или** захтев за позив алата" as out
+
+note right of tools
+  Шаље се **уз сваки** захтев,
+  за сваки доступан алат.
+  Отуда трошак по итерацији
+  и површина коју види напад
+  на опис алата.
+end note
+
+win -right-> model
+model -right-> out
+
+@enduml

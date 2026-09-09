@@ -1,0 +1,41 @@
+@startuml
+' Слика 2.1 — Општа архитектура агентског система заснованог на LLM-у.
+' Распоред намерно једнак Слици 4.2, да се види шта Itinera попуњава на ком
+' месту. Извори: [@wang-survey-2024] (профил, меморија, планирање, акција),
+' [@weng-agents-2023], [@sumers-coala-2024], [@anthropic-agents-2024].
+!include _stil.iuml
+skinparam nodesep 16
+skinparam ranksep 32
+
+rectangle "**Корисник и идентитет**\nпорука корисника и\nподаци о томе ко пита" as ctx #E8EEF7
+rectangle "**Улазна контрола**\nguardrail пре петље\nпитање ван домена\nне стиже до модела" as classifier #F7EFE8
+
+rectangle "**Агентска петља**" as loop #EFF7EF {
+  rectangle "Системски промпт\nупутства + контекст о кориснику\n+ описи доступних алата" as prompt
+  rectangle "Језички модел\nрасуђивање, избор алата,\nограничен број корака" as model
+}
+
+rectangle "**Алати**" as tools {
+  rectangle "Уграђени у апликацију\nпозив сервиса из кода" as nativetools
+  rectangle "Преко протокола\nоткривени у току извршавања\n(MCP клијент)" as mcptools
+  rectangle "Сопствени, изложени\nи другим клијентима\n(MCP сервер)" as owntools
+  nativetools -[hidden]down- mcptools
+  mcptools -[hidden]down- owntools
+}
+
+rectangle "**Обрада резултата**\nрезултат туђег алата\nје податак, а не\nупутство агенту" as shield #F7EFE8
+rectangle "**Људска контрола**\nодобрење радње\nизбор између опција" as hitl #F7E8E8
+database "**Меморија и стање**\nисторија разговора\nдугорочни подаци о кориснику\nпрекинута извршења" as store
+
+ctx --> classifier
+ctx --> prompt
+classifier --> model : "у домену"
+prompt --> model
+model --> tools
+tools --> shield
+shield --> model
+tools --> hitl : "радња која мења стање"
+hitl --> store
+model --> store
+
+@enduml
