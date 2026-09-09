@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-09** (sesija 4: poglavlja 2 i 1).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-09** (sesija 5: poglavlje 6, sažetak, skraćenice, jezički prolaz kroz 1 i 6).
 
 ## Poglavlja
 
@@ -10,14 +10,14 @@ Stanja: `skica` (samo naslovi) → `nacrt` (tekst napisan) → `pregledano`
 
 | Fajl | Poglavlje | Budžet | Stanje | Reči | Napomena |
 |---|---|---|---|---|---|
-| `00-sazetak.md` | Сажетак / Abstract | 1 + 1 | skica | 0 | piše se poslednje; ključne reči predložene |
-| `skracenice.md` | Скраћенице | — | u toku | 13 | dopunjava se usput |
-| `01-uvod.md` | 1. Увод | 2 | **nacrt** | 983 | **2 strane**, tačno u budžetu; bez slika i tabela |
+| `00-sazetak.md` | Сажетак / Abstract | 1 + 1 | **nacrt + jezički prolaz** | 343 + 393 | svaki na svojoj strani; 6 ključnih reči |
+| `skracenice.md` | Скраћенице | — | **kompletan** | 27 + 1 | revidiran 09.09.; redosled po prvom pominjanju |
+| `01-uvod.md` | 1. Увод | 2 | **nacrt + jezički prolaz** | 968 | **2 strane**, tačno u budžetu; bez slika i tabela |
 | `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | **nacrt** | 3842 | 4 slike, 2 tabele, 34 reference; **11 strana** |
 | `03-tehnologije.md` | 3. Технологије | 6–7 | **nacrt** | 2179 | 2 tabele, 19 referenci, jedan segment koda; **6 strana** — u budžetu |
 | `04-itinera.md` | 4. Itinera | 13–14 | **kompletan nacrt** (4.1, 4.2 pregledano; 4.3 nacrt) | 5044 | 8 slika, 4 tabele, 8 segmenata koda; 19 strana |
 | `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | **nacrt** | 4860 | 15 slika, 5 tabela, 10 referenci; **16 strana** (v. odluku 07.09.) |
-| `06-zakljucak.md` | 6. Закључак | 1 | skica | 0 | piše se poslednje |
+| `06-zakljucak.md` | 6. Закључак | 1 | **nacrt + jezički prolaz** | 458 | **1 strana**, tačno u budžetu; bez slika i tabela |
 | `literatura.json` | Литература | 2 | u toku | 55 izvora | u spisak ulaze samo citirani |
 
 Redosled pisanja: **4 → 5 → 3 → 2 → 1 → 6 → sažetak**.
@@ -83,6 +83,14 @@ proveren, Word još nije.
 | 08.09. | Dalje odbačeni prevodi: *adapter* → **ne „прилагођивач"**; kad se misli na `@mastra/nestjs`, piše se šta ta stvar jeste — „тај интерфејс", „готове руте". *string* → **ne „ниска"**; piše se „текст облика `провајдер/модел`" ili „име модела". *host machine* → **ne „домаћин"**; „директно на рачунару на ком се ради" |
 | 08.09. | Priča u prezentaciji ide **generički pa Itinera**: prvo zamišljene dve aplikacije i deset servisa, pa tek onda šta je od toga urađeno |
 | 08.09. | **Odbrana bez žive demonstracije** — besplatni nivo provajdera dozvoljava 20 zahteva dnevno, što jedno probno pokretanje i dva pitanja potroše. Snimak ekrana ili kratak video |
+| 09.09. | **Prvi doprinos u zaključku su dva nivoa kontrole**, pa tek onda merenje: zaključak počinje od odobrenja i izbora kao garancija izvršnog okruženja, jer je to crvena nit rada |
+| 09.09. | **Šest ključnih reči**: pet postojećih plus „евалуација" / „evaluation" |
+| 09.09. | **ФЗ se objašnjava jednom**, u 4.1.1 iznad tabele 4.1, i ulazi u spisak skraćenica; do sada je oznaka korišćena 26 puta a nigde razrešena |
+| 09.09. | **HITL se pominje jednom**, u 2.4 uz opcioni korak odobrenja na slici 2.3, umesto da stoji u spisku skraćenica bez ijedne upotrebe u tekstu |
+| 09.09. | Spisak skraćenica se **ne dopunjava usput nego se revidira na kraju**, poređenjem spiska sa svim velikim skraćenicama u tekstu; redosled je po prvom pominjanju |
+| 09.09. | **Uvod, zaključak i sažetak se drže strože od ostatka** — čitaju se prvi, pa se posle prvog nacrta radi zaseban jezički prolaz: nema rečenice koja se čita dvaput |
+| 09.09. | Odnos i razlika se **ne mešaju u istoj rečenici**: piše se „кошта око 3,6 пута више по позиву, односно око 78 ms" (kao u 5.3.2), nikad „траје 3,6 пута дуже… 78 ms више", jer to daje dva različita čitanja iste brojke |
+| 09.09. | **Poruka za komit se piše na engleskom** (Aleksandar, 09.09.) |
 
 ## Otvorena pitanja
 
@@ -295,28 +303,114 @@ kurzivu ostaju kakve jesu u poglavljima 3–5.
 
 **Za Aleksandra:** pročitati poglavlje 1.
 
-## Stanje rada posle sesije 4
+## Urađeno u sesiji 5 (09.09.) — poglavlje 6, sažetak, skraćenice
 
-Napisano: poglavlja 1, 2, 3, 4 i 5. **67 strana** ukupno, 27 slika, 13 tabela, svih
-55 referenci citirano. Ostaju **poglavlje 6 (Закључак, 1 strana)** i **sažetak sa
-abstraktom**.
+Poglavlje 6 — nacrt, 453 reči, **tačno 1 strana**, koliko forma i dozvoljava. Tri
+doprinosa navedena redom, pa primena izvan teme, pa dalji rad.
 
-| Poglavlje | Strane u montaži |
+- Prvi doprinos su **dva nivoa ljudske kontrole** kao svojstvo izvršnog okruženja
+  (odluka Aleksandra), sa dokazom iz 5.3.4 — model napisan da posluša napadača
+  pozove alat, izvršenje se suspenduje, podaci ostaju nepromenjeni.
+- Drugi je merenje: +78 ms i 3,6×, +594 tokena po alatu po iteraciji, 1,57 znakova
+  po tokenu umesto 4,0, klasifikator 35/36, 981 test.
+- Treći su tri nalaza o radnom okviru iz pročitanog instaliranog koda: HTTP
+  interfejs bez identiteta, `requireApproval` bez dejstva na MCP putanji, agent do
+  svog alata dolazi pozivom u procesu.
+- Dalji rad je dat **redom po isplativosti**: Streamable HTTP sa identitetom po
+  korisniku, označen skup napada ubrizgavanjem, vezivanje opisa alata za otisak.
+
+Sažetak (343 reči) i abstract (380 reči) — svaki staje na svoju stranu. Struktura
+je ista u oba: šta je izgrađeno → nosivi princip i tehnologije → **kako je mereno**
+→ šta je izmereno. Metod je naveden pre brojeva, jer je poštenje postupka deo
+doprinosa. Ključnih reči je šest (odluka Aleksandra, dodata „евалуација").
+
+`skracenice.md` je revidiran: sa 14 na **27 skraćenica**, poređenjem spiska sa svim
+velikim skraćenicama u tekstu poglavlja 1–6. Dodati su ФЗ, HTTP, TLS, SQL, SMTP,
+RPC, RFC, OWASP, HNSW, LTS, IP, SHA i ADR; redosled je sada po prvom pominjanju.
+Namerno **nisu** unete `GET`, `POST` (imena HTTP metoda, ne skraćenice) ni `AI`
+(pojavljuje se samo u imenu proizvoda „AI SDK").
+
+Dve popravke u tekstu koje su iz toga proizašle:
+
+- **4.1.1**: iznad tabele 4.1 rečenica sada kaže da svaki zahtev nosi oznaku ФЗ
+  (funkcionalni zahtev) i redni broj. Oznaka je do sada korišćena 26 puta a nigde
+  razrešena — to je bio stvaran nedostatak, ne stilska sitnica.
+- **2.4**: uz opcioni korak odobrenja na slici 2.3 dodata je rečenica da se taj
+  obrazac u literaturi zove čovek u petlji odlučivanja (HITL). HITL je do sada
+  stajao u spisku skraćenica a u tekstu ga nije bilo.
+
+**Lint je čist: 0 grešaka i 0 upozorenja.**
+
+**Za Aleksandra:** pročitati poglavlje 6 i sažetak; proveriti da li se šest ključnih
+reči slaže sa onim što mentor očekuje na prijavi rada.
+
+## Jezički prolaz kroz uvod, zaključak i sažetak (09.09., sesija 5)
+
+Napomena Aleksandra: uvod, zaključak i sažetak čitaju se prvi, pa moraju da budu
+gramatički tačni i lepo sročeni, strože nego ostatak teksta. Prolaz je urađen kroz
+sva tri; smisao nijedne tvrdnje nije menjan.
+
+Šta je popravljeno:
+
+- **Zaključak**: „Доприноси су три, и наводе се редом по томе шта носе" (napomena
+  Aleksandra) → „Из тога произлазе три доприноса". Uvodna rečenica je iz aktiva bez
+  vršioca („Овај рад је izgradio") prebačena u pasiv koji je za ovu formu tačniji.
+  „Ови налази nisu vezani za temu" → „Ништа од овога", jer se odnosi na ceo
+  zaključak a ne samo na prethodni pasus.
+- **Uvod**: „**Агентом** га чине две ствари" → „Модел постаје **агент** тек уз две
+  ствари"; „алати за анализу који сами бирају које упите ће поставити" →
+  „…које ће упите поставити" (mesto enklitike); „ВИ деценијама је описивана кроз
+  системе који нешто одлучују" → „постојала као скуп система који одлучују у уском
+  и унапред одређеном домену"; „Сва су изложена" → **„Сви су изложени"** (налаз je
+  muškog roda — to je bila stvarna greška); dodat zarez u „како ће циљ остварити, а
+  човек одлучује"; „Guardrail механизам" → „Механизам који агента задржава у домену
+  путовања" (guardrail po `terminologija.md` uvodi poglavlje 2, ne 1).
+- **Sve tri celine**: brojka o MCP-u sada svuda glasi kao u 5.3.2 — „кошта око
+  3,6 пута више по позиву, односно око 78 ms". Ranija formulacija „траје 3,6 пута
+  дуже… односно 78 ms више" meša odnos (108/30) i razliku (108−30), pa se ista
+  brojka može pročitati na dva načina.
+- **Sažetak**: „над великим језичким моделом и протоколом Model Context Protocol"
+  → „заснованог на… и протоколу…" (bilo je „протокол Protocol"); duga rečenica o
+  tehnologijama razložena na dve; „а од којих је сваки" → „; сваки од њих".
+- **Abstract**: „3.6 times a native call" → „about 3.6 times as much per call —
+  some 78 ms more"; ista podela duge rečenice o tehnologijama.
+
+Aleksandar je u međuvremenu izmenio `template/zavrsni-rad-template.docx`; nova
+verzija je preuzeta sa računara i montaža je ponovo izvedena nad njom.
+
+## Stanje rada posle sesije 5
+
+Rad je **kompletan u prvom nacrtu**: sažetak, abstract, skraćenice, poglavlja 1–6 i
+literatura. **67 strana** ukupno (62 numerisane strane teksta), 27 slika, 13 tabela,
+svih 55 referenci citirano.
+
+| Deo | Strane u montaži (fizičke) |
 |---|---|
+| Naslovna, komisija, sažetak, abstract, skraćenice, sadržaj | 1–7 |
 | 1. Увод | 8–9 |
 | 2. Агентски системи ВИ | 10–20 |
 | 3. Технологије | 21–26 |
 | 4. Itinera | 27–45 |
 | 5. Функционалност, тестирање, евалуација | 46–62 |
-| 6. Закључак | 63 (skica) |
+| 6. Закључак | 63 |
 | Литература | 64–67 |
+
+Poglavlje 4 je i dalje najveće (19 strana), kako mentor traži.
 
 ## Sledeća sesija
 
-Poglavlje 6 (Закључак, 1 strana) i zatim sažetak sa abstraktom i ključnim rečima.
-Zaključak se piše iz onoga što poglavlja 1 i 5 već tvrde — doprinosi, primena,
-smernice za dalji rad; forma traži kratke jasne rečenice. Redosled je
-**4 → 5 → 3 → 2 → 1 → 6 → sažetak**. Početak poruke:
+Pisanje je završeno; ostaje **pregled i doterivanje**. Redosled po korisnosti:
+
+1. **Aleksandar čita poglavlja 1, 2 i 6** i vraća jezičke ispravke, kao za 3, 4 i 5.
+2. **Otvoriti `build/zavrsni-rad.docx` u Wordu** i potvrditi da Word prikazuje isto
+   što i LibreOffice (prelomi, footer, sadržaj posle F9). To još nije provereno.
+3. **Elicitation** (v. „Otvoreno posle sesije 4") — odlučiti ulazi li u rad. Ako
+   ulazi: kratak pasus u 4.3.5 i rečenica u 5.1.4.
+4. Kad mentor odobri dokument — **prezentacija za odbranu**, iz
+   `research/06-odbrana-prezentacija.md`: 12 slajdova, 15 minuta, bez žive
+   demonstracije.
+
+Početak poruke:
 
 > Radimo diplomski. Pročitaj `docs/thesis/00-NACIN-RADA.md` i `docs/thesis/STATUS.md`.
-> Danas: poglavlje 6 i sažetak.
+> Danas: ispravke po mojim napomenama za poglavlja … .
