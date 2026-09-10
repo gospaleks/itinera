@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-10** (sesija 6: jezički prolaz kroz poglavlja 2–5).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-10** (sesija 6: jezički prolaz kroz poglavlja 2–5, numeracija strana).
 
 ## Poglavlja
 
@@ -38,8 +38,9 @@ porediti sa onima upisanim pre tog datuma.
 | `figures/screenshots/` | 15 snimaka, obrađenih; originali u `raw/`, obrada `tools/prepare-screenshots.py` (deterministična, ne dirati ručno) |
 | `tools/prepare-screenshots.py` | radi: iseca bočnu traku i polje za unos, sažima praznine, upisuje DPI za zadatu širinu u cm |
 
-Provera montaže (06.09.): probno poglavlje sa svim elementima → PDF; naslovna =
-strana 0, brojevi od uvoda, sadržaj tačan posle 2 prolaza, XSD validacija prošla.
+Provera montaže (06.09.): probno poglavlje sa svim elementima → PDF; brojevi
+strana se ispisuju od uvoda, sadržaj tačan posle 2 prolaza, XSD validacija prošla.
+**Izmenjeno 10.09.: naslovna je strana 1, a ne 0** — v. odluku ispod.
 **Aleksandar da otvori `build/zavrsni-rad.docx` u Wordu** i potvrdi da Word
 prikazuje isto (page break-ovi, footer, sadržaj posle F9) — LibreOffice je
 proveren, Word još nije.
@@ -98,6 +99,7 @@ proveren, Word još nije.
 | 10.09. | **Pun jezički prolaz pre slanja mentoru**: prepravlja se sve što se čita dvaput, plus dužina i tok rečenice; smisao tvrdnji se ne menja. Sadržinske greške koje se mogu potvrditi u repou ili u poglavlju 5 ispravljaju se odmah, ostalo se javlja (Aleksandar, 10.09.) |
 | 10.09. | **„фајл" se ne piše** — svuda „датотека". Isto i „еродирати" → „нарушити" |
 | 10.09. | **„производни" se ne koristi u smislu *production*** ni uz mehanizam ni uz konfiguraciju: piše se „мера употребљивости", „конфигурација која се користи у продукцији" |
+| 10.09. | **Naslovna strana se broji kao strana 1**, ne kao 0 (Aleksandar, 10.09.). Uvod je zato strana 8, a ne 7. Menja se na dva mesta zajedno: `w:pgNumType w:start` u prvom `sectPr` template-a i računanje strane u `toc_from_pdf` u `build.py` — ako se promeni samo jedno, sadržaj i futer se raziđu za jedan |
 
 ## Otvorena pitanja
 
@@ -429,10 +431,13 @@ verzija je preuzeta sa računara i montaža je ponovo izvedena nad njom.
 ## Stanje rada posle sesije 6
 
 Rad je **kompletan i jezički pročešljan**: sažetak, abstract, skraćenice,
-poglavlja 1–6 i literatura. **68 strana** ukupno (63 numerisane strane teksta),
+poglavlja 1–6 i literatura. **68 strana** ukupno,
 27 slika, 13 tabela, svih 55 referenci citirano.
 
-| Deo | Strane u montaži (fizičke) |
+Od 10.09. **ispisani broj strane je jednak fizičkoj strani** — naslovna je strana
+1, brojevi se prosto ne štampaju na prednjem delu.
+
+| Deo | Strane |
 |---|---|
 | Naslovna, komisija, sažetak, abstract, skraćenice, sadržaj | 1–7 |
 | 1. Увод | 8–9 |

@@ -844,7 +844,8 @@ def fill_toc(doc, entries: list[tuple[int, str, int]]):
 
 def toc_from_pdf(pdf_path: Path) -> list[tuple[int, str, int]]:
     """Naslovi i strane iz PDF obeleživača (LibreOffice ih izvozi iz naslova).
-    Prikazani broj strane = fizička strana − 1 (naslovna je strana 0)."""
+    Prikazani broj strane = fizička strana (naslovna je strana 1, ali se broj
+    na prednjem delu ne štampa)."""
     try:
         from pypdf import PdfReader
     except ImportError:
@@ -857,7 +858,7 @@ def toc_from_pdf(pdf_path: Path) -> list[tuple[int, str, int]]:
             if isinstance(it, list):
                 walk(it, depth + 1)
             else:
-                page = reader.get_destination_page_number(it)  # fizička − 1
+                page = reader.get_destination_page_number(it) + 1  # fizička
                 entries.append((min(depth + 1, 3), it.title, page))
 
     walk(reader.outline, 0)
