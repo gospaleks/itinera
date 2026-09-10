@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-09** (sesija 5: poglavlje 6, sažetak, skraćenice, jezički prolaz kroz 1 i 6).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-10** (sesija 6: jezički prolaz kroz poglavlja 2–5).
 
 ## Poglavlja
 
@@ -12,15 +12,19 @@ Stanja: `skica` (samo naslovi) → `nacrt` (tekst napisan) → `pregledano`
 |---|---|---|---|---|---|
 | `00-sazetak.md` | Сажетак / Abstract | 1 + 1 | **nacrt + jezički prolaz** | 343 + 393 | svaki na svojoj strani; 6 ključnih reči |
 | `skracenice.md` | Скраћенице | — | **kompletan** | 27 + 1 | revidiran 09.09.; redosled po prvom pominjanju |
-| `01-uvod.md` | 1. Увод | 2 | **nacrt + jezički prolaz** | 968 | **2 strane**, tačno u budžetu; bez slika i tabela |
-| `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | **nacrt** | 3842 | 4 slike, 2 tabele, 34 reference; **11 strana** |
-| `03-tehnologije.md` | 3. Технологије | 6–7 | **nacrt** | 2179 | 2 tabele, 19 referenci, jedan segment koda; **6 strana** — u budžetu |
-| `04-itinera.md` | 4. Itinera | 13–14 | **kompletan nacrt** (4.1, 4.2 pregledano; 4.3 nacrt) | 5044 | 8 slika, 4 tabele, 8 segmenata koda; 19 strana |
-| `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | **nacrt** | 4860 | 15 slika, 5 tabela, 10 referenci; **16 strana** (v. odluku 07.09.) |
-| `06-zakljucak.md` | 6. Закључак | 1 | **nacrt + jezički prolaz** | 458 | **1 strana**, tačno u budžetu; bez slika i tabela |
+| `01-uvod.md` | 1. Увод | 2 | **nacrt + jezički prolaz** | 970 | **2 strane**, tačno u budžetu; bez slika i tabela |
+| `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | **nacrt + jezički prolaz** | 3738 | 4 slike, 2 tabele, 34 reference; **11 strana** |
+| `03-tehnologije.md` | 3. Технологије | 6–7 | **nacrt + jezički prolaz** | 2170 | 2 tabele, 19 referenci, jedan segment koda; **6 strana** — u budžetu |
+| `04-itinera.md` | 4. Itinera | 13–14 | **nacrt + jezički prolaz** | 4864 | 8 slika, 4 tabele, 8 segmenata koda; **20 strana** |
+| `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | **nacrt + jezički prolaz** | 4878 | 15 slika, 5 tabela, 10 referenci; **17 strana** (v. odluku 07.09.) |
+| `06-zakljucak.md` | 6. Закључак | 1 | **nacrt + jezički prolaz** | 459 | **1 strana**, tačno u budžetu; bez slika i tabela |
 | `literatura.json` | Литература | 2 | u toku | 55 izvora | u spisak ulaze samo citirani |
 
 Redosled pisanja: **4 → 5 → 3 → 2 → 1 → 6 → sažetak**.
+
+Kolona „Reči" je od 10.09. za sva poglavlja računata istom merom — samo proza,
+bez tabela, segmenata koda, natpisa slika i naslova — pa se brojevi ne mogu
+porediti sa onima upisanim pre tog datuma.
 
 ## Alati
 
@@ -91,6 +95,9 @@ proveren, Word još nije.
 | 09.09. | **Uvod, zaključak i sažetak se drže strože od ostatka** — čitaju se prvi, pa se posle prvog nacrta radi zaseban jezički prolaz: nema rečenice koja se čita dvaput |
 | 09.09. | Odnos i razlika se **ne mešaju u istoj rečenici**: piše se „кошта око 3,6 пута више по позиву, односно око 78 ms" (kao u 5.3.2), nikad „траје 3,6 пута дуже… 78 ms више", jer to daje dva različita čitanja iste brojke |
 | 09.09. | **Poruka za komit se piše na engleskom** (Aleksandar, 09.09.) |
+| 10.09. | **Pun jezički prolaz pre slanja mentoru**: prepravlja se sve što se čita dvaput, plus dužina i tok rečenice; smisao tvrdnji se ne menja. Sadržinske greške koje se mogu potvrditi u repou ili u poglavlju 5 ispravljaju se odmah, ostalo se javlja (Aleksandar, 10.09.) |
+| 10.09. | **„фајл" se ne piše** — svuda „датотека". Isto i „еродирати" → „нарушити" |
+| 10.09. | **„производни" se ne koristi u smislu *production*** ni uz mehanizam ni uz konfiguraciju: piše se „мера употребљивости", „конфигурација која се користи у продукцији" |
 
 ## Otvorena pitanja
 
@@ -344,6 +351,47 @@ Dve popravke u tekstu koje su iz toga proizašle:
 **Za Aleksandra:** pročitati poglavlje 6 i sažetak; proveriti da li se šest ključnih
 reči slaže sa onim što mentor očekuje na prijavi rada.
 
+## Pun jezički prolaz kroz poglavlja 2–5 (10.09., sesija 6)
+
+Drugi prolaz, pre slanja mentoru na pregled. **111 izmena**: 25 u poglavlju 2, 21 u
+poglavlju 3, 37 u poglavlju 4 i 21 u poglavlju 5, plus dve završne. Smisao nijedne
+tvrdnje nije menjan; lint ostaje čist.
+
+**Stvarne greške, ne stil:**
+
+- **4.3.3: „тура са три корака"** — `terminologija.md` izričito zabranjuje „тура"
+  (turn = итерација). Jedini preživeli slučaj u celom radu.
+- **4.3.6: „на MCP путањи *она* нема дејство"** — zamenica bez antecedenta; „поље"
+  je srednjeg roda. Sada „то поље нема дејство".
+- **4.3.6: „…при свакој итерацији *и и даље* наводио промпт"** — dupli veznik.
+- **2.1: „агент је све што *окружење опажа* преко сензора"** — čitalo se naopako.
+- **5.2.3: „превише на свакој измени а *премало* да би се откривало тек после
+  спајања"** — „премало" obara smisao; sada „а превише важно да би се откривало".
+- **5.3.1: „*тролисна* ознака"** — nije reč; sada „тровредносна".
+- **3.6: „*Изабрана* је PostgreSQL 18"** → „Изабран".
+- **3.5: „ограничење броја захтева *ка разговору*"** — provereno u
+  `docs/04-api-contract.md`: limit je 10/min na `POST /agent/chat`, pa sada stoji
+  „на крајњој тачки разговора".
+
+**Rečenice koje su bile nečitljive, pa su razložene:** tri pravila simulacije u
+4.1.3 (jedna rečenica, tri stavke u različitim padežima → tri rečenice); rečenica o
+kvoti i zaglavljima u 4.2.5 (60+ reči); CoALA podela memorije u 2.2 (tri ugnežđene
+apozicije); „непознато мора да значи непоуздано, јер супротан избор отказује у
+смеру у ком…" u 4.3.5; „поука раније миграције" u 4.2.6; rečenica o starijoj
+verziji servisa za kurseve u 3.5.
+
+**Izrazi koji su zamenjeni svuda:** „фајл" → „датотека"; „еродирати" → „нарушити";
+„намеће троје" → „намеће три ствари"; „Оквир" → „Радни оквир"; „одговор је логички"
+→ „одговор је да или не"; „може модел да преговори преко ње" → „може да наведе
+модел да је занемари"; „производни, а не безбедносни" → „ради употребљивости, а не
+ради безбедности"; „веза коју корисник кликће" → „веза на коју корисник кликће".
+
+**Dodato radi jasnoće:** engleski originali uz „међудоменски" (*cross-origin*) i
+„истоместан" (*same-site*) u 4.2.1 — termin se nigde drugde ne pojavljuje.
+
+Posle prolaza rad ima **68 strana** (bila 67): poglavlje 4 je poraslo za stranu i
+sada ima 20, poglavlje 5 ima 17. Poglavlje 4 je i dalje najveće, kako mentor traži.
+
 ## Jezički prolaz kroz uvod, zaključak i sažetak (09.09., sesija 5)
 
 Napomena Aleksandra: uvod, zaključak i sažetak čitaju se prvi, pa moraju da budu
@@ -378,11 +426,11 @@ sva tri; smisao nijedne tvrdnje nije menjan.
 Aleksandar je u međuvremenu izmenio `template/zavrsni-rad-template.docx`; nova
 verzija je preuzeta sa računara i montaža je ponovo izvedena nad njom.
 
-## Stanje rada posle sesije 5
+## Stanje rada posle sesije 6
 
-Rad je **kompletan u prvom nacrtu**: sažetak, abstract, skraćenice, poglavlja 1–6 i
-literatura. **67 strana** ukupno (62 numerisane strane teksta), 27 slika, 13 tabela,
-svih 55 referenci citirano.
+Rad je **kompletan i jezički pročešljan**: sažetak, abstract, skraćenice,
+poglavlja 1–6 i literatura. **68 strana** ukupno (63 numerisane strane teksta),
+27 slika, 13 tabela, svih 55 referenci citirano.
 
 | Deo | Strane u montaži (fizičke) |
 |---|---|
@@ -390,27 +438,27 @@ svih 55 referenci citirano.
 | 1. Увод | 8–9 |
 | 2. Агентски системи ВИ | 10–20 |
 | 3. Технологије | 21–26 |
-| 4. Itinera | 27–45 |
-| 5. Функционалност, тестирање, евалуација | 46–62 |
-| 6. Закључак | 63 |
-| Литература | 64–67 |
+| 4. Itinera | 27–46 |
+| 5. Функционалност, тестирање, евалуација | 47–63 |
+| 6. Закључак | 64 |
+| Литература | 65–68 |
 
-Poglavlje 4 je i dalje najveće (19 strana), kako mentor traži.
+Poglavlje 4 je i dalje najveće (20 strana), kako mentor traži.
 
 ## Sledeća sesija
 
-Pisanje je završeno; ostaje **pregled i doterivanje**. Redosled po korisnosti:
+Rad je spreman za **slanje mentoru na pregled**. Do njegovog odgovora:
 
-1. **Aleksandar čita poglavlja 1, 2 i 6** i vraća jezičke ispravke, kao za 3, 4 i 5.
-2. **Otvoriti `build/zavrsni-rad.docx` u Wordu** i potvrditi da Word prikazuje isto
-   što i LibreOffice (prelomi, footer, sadržaj posle F9). To još nije provereno.
-3. **Elicitation** (v. „Otvoreno posle sesije 4") — odlučiti ulazi li u rad. Ako
+1. **Otvoriti `build/zavrsni-rad.docx` u Wordu** i potvrditi da Word prikazuje isto
+   što i LibreOffice (prelomi, footer, sadržaj posle F9). To još nije provereno, a
+   jedino je što stoji između ovog nacrta i predaje.
+2. **Elicitation** (v. „Otvoreno posle sesije 4") — odlučiti ulazi li u rad. Ako
    ulazi: kratak pasus u 4.3.5 i rečenica u 5.1.4.
-4. Kad mentor odobri dokument — **prezentacija za odbranu**, iz
+3. Kad mentor odobri dokument — **prezentacija za odbranu**, iz
    `research/06-odbrana-prezentacija.md`: 12 slajdova, 15 minuta, bez žive
    demonstracije.
 
 Početak poruke:
 
 > Radimo diplomski. Pročitaj `docs/thesis/00-NACIN-RADA.md` i `docs/thesis/STATUS.md`.
-> Danas: ispravke po mojim napomenama za poglavlja … .
+> Danas: ispravke po mentorovim napomenama.
