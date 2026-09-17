@@ -1,7 +1,7 @@
 # STATUS — stanje diplomskog rada
 
 > Ažurira Claude na kraju svake sesije, Aleksandar komituje. Čita se na početku
-> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-10** (sesija 6: jezički prolaz kroz poglavlja 2–5, numeracija strana).
+> svake sesije zajedno sa `00-NACIN-RADA.md`. Poslednja izmena: **2026-09-17** (sesija 7: humanizacija teksta po primedbama mentora).
 
 ## Poglavlja
 
@@ -10,14 +10,14 @@ Stanja: `skica` (samo naslovi) → `nacrt` (tekst napisan) → `pregledano`
 
 | Fajl | Poglavlje | Budžet | Stanje | Reči | Napomena |
 |---|---|---|---|---|---|
-| `00-sazetak.md` | Сажетак / Abstract | 1 + 1 | **nacrt + jezički prolaz** | 343 + 393 | svaki na svojoj strani; 6 ključnih reči |
+| `00-sazetak.md` | Сажетак / Abstract | 1 + 1 | **humanizovano** | 356 + 432 | svaki na svojoj strani; 6 ključnih reči |
 | `skracenice.md` | Скраћенице | — | **kompletan** | 27 + 1 | revidiran 09.09.; redosled po prvom pominjanju |
-| `01-uvod.md` | 1. Увод | 2 | **nacrt + jezički prolaz** | 970 | **2 strane**, tačno u budžetu; bez slika i tabela |
-| `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | **nacrt + jezički prolaz** | 3738 | 4 slike, 2 tabele, 34 reference; **11 strana** |
-| `03-tehnologije.md` | 3. Технологије | 6–7 | **nacrt + jezički prolaz** | 2170 | 2 tabele, 19 referenci, jedan segment koda; **6 strana** — u budžetu |
-| `04-itinera.md` | 4. Itinera | 13–14 | **nacrt + jezički prolaz** | 4864 | 8 slika, 4 tabele, 8 segmenata koda; **20 strana** |
-| `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | **nacrt + jezički prolaz** | 4878 | 15 slika, 5 tabela, 10 referenci; **17 strana** (v. odluku 07.09.) |
-| `06-zakljucak.md` | 6. Закључак | 1 | **nacrt + jezički prolaz** | 459 | **1 strana**, tačno u budžetu; bez slika i tabela |
+| `01-uvod.md` | 1. Увод | 2 | **humanizovano** | 961 | **2 strane**, tačno u budžetu; bez slika i tabela |
+| `02-agentski-sistemi.md` | 2. Агентски системи ВИ | 9–10 | **humanizovano** | 3822 | 4 slike, 2 tabele, 34 reference; **11 strana** |
+| `03-tehnologije.md` | 3. Технологије | 6–7 | **humanizovano** | 2124 | 2 tabele, 19 referenci, jedan segment koda; **6 strana** — u budžetu |
+| `04-itinera.md` | 4. Itinera | 13–14 | **humanizovano** | 4607 | 8 slika, 4 tabele, 8 segmenata koda; **20 strana** |
+| `05-funkcionalnost-evaluacija.md` | 5. Функционалност, тестирање, евалуација | 7–8 | **humanizovano** | 4752 | 15 slika, 5 tabela, 10 referenci; **17 strana** (v. odluku 07.09.) |
+| `06-zakljucak.md` | 6. Закључак | 1 | **humanizovano** | 483 | **1 strana**, tačno u budžetu; bez slika i tabela |
 | `literatura.json` | Литература | 2 | u toku | 55 izvora | u spisak ulaze samo citirani |
 
 Redosled pisanja: **4 → 5 → 3 → 2 → 1 → 6 → sažetak**.
@@ -100,6 +100,15 @@ proveren, Word još nije.
 | 10.09. | **„фајл" se ne piše** — svuda „датотека". Isto i „еродирати" → „нарушити" |
 | 10.09. | **„производни" se ne koristi u smislu *production*** ni uz mehanizam ni uz konfiguraciju: piše se „мера употребљивости", „конфигурација која се користи у продукцији" |
 | 10.09. | **Naslovna strana se broji kao strana 1**, ne kao 0 (Aleksandar, 10.09.). Uvod je zato strana 8, a ne 7. Menja se na dva mesta zajedno: `w:pgNumType w:start` u prvom `sectPr` template-a i računanje strane u `toc_from_pdf` u `build.py` — ako se promeni samo jedno, sadržaj i futer se raziđu za jedan |
+| 17.09. | **Duge crte (—) se ne koriste.** Umesto njih ide zarez, dvotačka, tačka ili obična crtica „ - " (Aleksandar, 17.09.). Mentor i prvi čitalac precrtali su gotovo svaku dugu crtu u prvih 30 strana; `tools/lint.py` sada upozorava na „—" i na „ – ", a ne više na „ - " |
+| 17.09. | **Podebljanje samo za termin pri prvom pominjanju i za uvodnu reč pasusa.** Tvrdnje i brojevi u rečenici se ne podebljavaju (mentor: „skini bold", dva mesta u 3.5) |
+| 17.09. | **Ne graditi rečenicu na obrascu „nije X nego Y"** kad se isto može reći potvrdno. Obrazac ostaje samo tamo gde je sam kontrast tvrdnja rada (ljudska kontrola kao svojstvo izvršnog okruženja, a ne uputstvo modelu) |
+| 17.09. | **Imenički, pasivni red reči umesto inverzije**: „Директан позив SDK-а провајдера је одбачен као могућност" (mentorova formulacija), ne „Одбачена могућност је директан позив…" |
+| 17.09. | **Zamenica mora imati jasan antecedent**; ako je subjekat iz prethodne rečenice, ponavlja se ime („Mastra нуди…", ne „он нуди…") |
+| 17.09. | **Ne piše se „руковалац"** (tool call handler) — po `terminologija.md` ide „део радног оквира који обрађује позив алата"; poslednji preživeli slučaj bio je u 4.3.6 |
+| 17.09. | **„близанац" (twin) se ne koristi** za MCP verziju istog servisa — piše se „MCP верзија" |
+| 17.09. | **„туђи" se koristi samo za tuđe korisnike** („туђи профил", „туђа пауза"); za servise i servere piše se **„спољни"** |
+| 17.09. | **„досегнут/досеже" se ne koristi** kao kalk za *reached*; piše se „позван", „приступа се" |
 
 ## Otvorena pitanja
 
@@ -428,10 +437,94 @@ sva tri; smisao nijedne tvrdnje nije menjan.
 Aleksandar je u međuvremenu izmenio `template/zavrsni-rad-template.docx`; nova
 verzija je preuzeta sa računara i montaža je ponovo izvedena nad njom.
 
-## Stanje rada posle sesije 6
+## Humanizacija teksta po primedbama mentora (17.09., sesija 7)
 
-Rad je **kompletan i jezički pročešljan**: sažetak, abstract, skraćenice,
-poglavlja 1–6 i literatura. **68 strana** ukupno,
+Mentor je vratio `zavrsni-rad-aleksandar-gospavic-v1 - DS.pdf` sa **68 anotacija**,
+sa napomenom da tekst previše liči na mašinski pisan. Anotacije su iz dva pera:
+prvi čitalac je prošao strane 3–10 (sažetak i uvod) i precrtavao duge crte, a
+mentor strane 16–31 (poglavlja 2 i 3 i početak 4). **Strane 32–68 nisu
+pregledane**, pa je za njih prolaz rađen po istim pravilima koja slede iz
+pregledanog dela.
+
+Sve anotacije su sprovedene, a ista ispravka je primenjena kroz ceo rad, ne samo
+na prijavljenom mestu. Mapa primedbi:
+
+| Strana | Primedba | Šta je urađeno |
+|---|---|---|
+| 3 | duge crte u sažetku (2×) | zarezi; rečenica o latenciji prepisana |
+| 8 | „две ствари које му се додају — скуп алата" | dvotačka |
+| 9 | „допринос конкретни су" | „допринос су конкретни" |
+| 9 | duge crte oko apozicije „профил путника" | dve rečenice, bez crta |
+| 9 | „систем Itinera — његове захтеве" | zarez |
+| 10 | „Систем Itinera је агент — редослед корака бира модел —" | „…је агент, јер редослед корака бира модел, али…" |
+| 16 | „Разлику… вреди изрећи прецизно, зато што се лако изрече нетачно" (*preformuliši*) | „Разлику између MCP-а и класичног REST API-ја потребно је прецизно објаснити. Често се погрешно каже…" |
+| 17 | „да ли је измена **разорна**" (*bolja reč*) | „да ли може неповратно да измени или обрише податке" |
+| 18 | „реченица која их све квалификује — MCP…" | jedna rečenica bez crte: „Уз њих наглашава и да MCP…" |
+| 18 | „као да долази од корисника — показано на…" | „…, што је показано на…" |
+| 18 | „иконе као метаподатак" | „метаподатке" |
+| 21 | „била боља — јер избор који нема цену…" | „…била боља, јер ниједан избор није без недостатака" |
+| 21, 22 | „**Голи** AI SDK" (*bolji termin*) | „AI SDK, када се користи самостално"; u tabeli 3.1 samo „AI SDK" |
+| 22 | podebljano „клијент **и** сервер" | „и клијент и сервер за MCP у истом пакету" (bez podebljanja) |
+| 22 | „је јачи у ономе што овај систем не тражи — експлицитан граф" | dvotačka |
+| 22 | „не би **платио** додатну апстракцију" | „не би оправдала додатну апстракцију" |
+| 22 | „у **једном** извршном окружењу" | „у истом извршном окружењу" |
+| 22 | „Оно што је… предмет анализе **он** нуди" | „Mastra механизме који су предмет анализе… нуди" |
+| 23 | „без измене кода — и због поређења" | zarez |
+| 23 | „не постоји у коду — прослеђују се" | „…у коду, већ се прослеђују" |
+| 23 | „OpenRouter [41] — посредник" | „…се користи OpenRouter [41], као посредник" |
+| 23 | „Одбачена могућност је директан позив SDK-а. **Он** је краћи…" | „Директан позив SDK-а провајдера је одбачен као могућност. Овакав позив има један слој мање…" |
+| 24 | „ту ревизију не **преговарају**" (*?*) | „још не подржавају ту ревизију"; isto i u tabeli 4.4 |
+| 25 | podebljano „прећутно изоставља" i cela rečenica o HTTP biblioteci | podebljanje uklonjeno |
+| 25 | „Оно у чему би TypeORM био бољи **наводи се без ублажавања** — има…" | „Оно у чему би TypeORM био бољи **је да** има…" |
+| 26 | „Клијентски део **гради се** алатом Vite" | „развијен је коришћењем алата Vite и библиотеке React" |
+| 27 | „заједно са границом обима" | „заједно са ограничењима" |
+| 29 | „што их **поглавље 5 може извештавати** бројевима" | „што их **у поглављу 5 можемо приказати** бројевима" |
+| 29 | „Три алата који **пишу** декларишу" | „Три алата који **уписују у базу** декларишу" |
+| 30 | „Обим је сужаван свесно, и то на местима где би шире захватање дало више посла а не више доказа" (*preformuliši*) | „Обим рада сужен је тамо где би проширење захтевало много додатног посла, без стварног доприноса циљу рада" |
+| 31 | „Најважнија особина овог **распореда**" | „…ове **архитектуре**" |
+
+Jedina primedba koja nije bila jednoznačna je ona sa strane 22: precrtano je
+podebljano „и" u „клијент **и** сервер", a upisano „И". Pročitano je kao zamerka na
+podebljanje jedne veznice, pa je naglasak prenet na srpsku konstrukciju
+„и клијент и сервер", bez podebljanja. **Vredi proveriti sa mentorom.**
+
+**Šta je još rađeno, van prijavljenih mesta** (isti razlozi, ceo tekst):
+
+- **Duge crte: 205 → 0.** Većina je zamenjena zarezom, dvotačkom ili tačkom, a ne
+  crticom, jer je crta uglavnom stajala tamo gde rečenica ionako treba da se
+  prelomi. Crtice u naslovima (`Mastra - агентски радни оквир…`) su namerne.
+- **Podebljanja: 213 → 60.** Ostala su uz termin pri prvom pominjanju i uz uvodnu
+  reč pasusa u 4.2.2, 4.3.5, 5.1.3 i 5.4.
+- **Duge rečenice razložene**, posebno u 4.2.5 (redosled provera kod izbora),
+  4.3.3 (imenovana polja), 5.3.2 (tri nivoa merenja) i 5.3.3 (trošak pauze).
+- **Uklonjena ponavljanja između 4.2 i 4.3**: slojevi modula, `jsonb` dokument,
+  „Mastra poseduje svoje tabele" i klasifikator kao ulazni obrađivač opisani su
+  sada jednom, a na drugom mestu stoji uput.
+- **Izbačene aforistične rečenice** koje ne nose informaciju („Та тврдња се често
+  наводи, а ретко наплаћује", „механизам који упише па онда пита не контролише
+  ништа", „То је поштенија формулација него тврдња да је покривено" i slične).
+- **Brojke su sada jednoznačne**: svuda „спорији… око 3,6 пута, односно за око
+  78 ms" (i odnos i razlika vezani za isti pridev), umesto „кошта 3,6 пута више,
+  односно 78 ms".
+- **Naslovi koji su zvučali kao pitanje ili beleška** preimenovani su:
+  „Шта сервер нуди, а шта клијент" → „Могућности сервера и клијента";
+  „Безбедност: шта спецификација тражи, а шта не може да наметне" →
+  „Безбедносна начела и претње"; „Пут идентитета" → „Пренос идентитета
+  корисника"; „Промпт који се саставља по захтеву" → „Састављање системског
+  промпта"; „Људска контрола у коду" → „Имплементација људске контроле";
+  „Излагање преко MCP-а, виђено споља" → „Приступ MCP серверима из спољног
+  клијента"; „Шта чини ове тестове тврдњама" → „Правила писања тестова".
+- **Nijedna tvrdnja, brojka, referenca, slika ni tabela nije menjana.** Provereno
+  skriptom koja poredi citate, natpise slika i tabela, blokove koda i sve brojeve
+  u staroj i novoj verziji.
+
+Obim: 17 537 reči (bilo 18 001). Rad i dalje ima **68 strana**, poglavlje 4 je i
+dalje najveće (20 strana), a `lint.py` je čist (0 grešaka, 0 upozorenja).
+
+## Stanje rada posle sesije 7
+
+Rad je **kompletan, jezički pročešljan i humanizovan** po primedbama mentora:
+sažetak, abstract, skraćenice, poglavlja 1–6 i literatura. **68 strana** ukupno,
 27 slika, 13 tabela, svih 55 referenci citirano.
 
 Od 10.09. **ispisani broj strane je jednak fizičkoj strani** — naslovna je strana
@@ -452,18 +545,22 @@ Poglavlje 4 je i dalje najveće (20 strana), kako mentor traži.
 
 ## Sledeća sesija
 
-Rad je spreman za **slanje mentoru na pregled**. Do njegovog odgovora:
-
-1. **Otvoriti `build/zavrsni-rad.docx` u Wordu** i potvrditi da Word prikazuje isto
-   što i LibreOffice (prelomi, footer, sadržaj posle F9). To još nije provereno, a
-   jedino je što stoji između ovog nacrta i predaje.
-2. **Elicitation** (v. „Otvoreno posle sesije 4") — odlučiti ulazi li u rad. Ako
+1. **Pročitati humanizovanu verziju** (`build/zavrsni-rad.pdf`) i poslati je
+   mentoru — prvo poglavlja 2, 3 i 4.1–4.2, koja je već pregledao, da potvrdi da
+   su primedbe sprovedene onako kako je mislio.
+2. **Provera sa mentorom:** čitanje precrtanog „и" na strani 22 (v. gore) i da li
+   mu odgovara obična crtica „ - " tamo gde je crta ostala (forma pominje razliku
+   crte i crtice; zamena „ - " → „ – " je jedan globalni replace ako je zatraži).
+3. **Otvoriti `build/zavrsni-rad.docx` u Wordu** i potvrditi da Word prikazuje
+   isto što i LibreOffice (prelomi, footer, sadržaj posle F9). I dalje
+   neprovereno.
+4. **Elicitation** (v. „Otvoreno posle sesije 4") — odlučiti ulazi li u rad. Ako
    ulazi: kratak pasus u 4.3.5 i rečenica u 5.1.4.
-3. Kad mentor odobri dokument — **prezentacija za odbranu**, iz
+5. Kad mentor odobri dokument — **prezentacija za odbranu**, iz
    `research/06-odbrana-prezentacija.md`: 12 slajdova, 15 minuta, bez žive
    demonstracije.
 
 Početak poruke:
 
 > Radimo diplomski. Pročitaj `docs/thesis/00-NACIN-RADA.md` i `docs/thesis/STATUS.md`.
-> Danas: ispravke po mentorovim napomenama.
+> Danas: <tema>.

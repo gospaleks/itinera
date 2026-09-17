@@ -14,8 +14,9 @@ Proverava:
   6. da termini iz terminologija.md sa engleskim originalom imaju original u
      zagradi pri prvom pominjanju u celom radu (upozorenje);
   7. da blokovi koda nemaju više od 15 redova (mentor, pravilo 6);
-  8. interpunkcija: crtica između razmaka („ - ") umesto crte („–"), pravi
-     navodnici „…" umesto "…", dupli razmak.
+  8. interpunkcija: duga crta („—") i crta između razmaka („ – ") — u radu se
+     koristi obična crtica („ - "), odluka od 17.09.2026; pravi navodnici „…"
+     umesto "…", dupli razmak.
 
 Upotreba:  python tools/lint.py [fajl.md …]     (bez argumenata: sva poglavlja)
 Izlaz 0 = bez grešaka (upozorenja ne obaraju).
@@ -150,8 +151,10 @@ def main(argv: list[str]) -> int:
 
         # 8. interpunkcija
         for ln, line in enumerate(text.splitlines(), start=1):
-            if " - " in line and not re.match(r"^\s*- ", line):
-                warns.append(f"{loc}:{ln}: „ - “ (crtica) — verovatno treba „ – “ (crta)")
+            if "—" in line:
+                warns.append(f"{loc}:{ln}: duga crta „—“ — u radu se koristi crtica „ - “")
+            if " – " in line:
+                warns.append(f"{loc}:{ln}: crta „ – “ — u radu se koristi crtica „ - “")
             if '"' in line:
                 warns.append(f"{loc}:{ln}: pravi navodnici „…“ umesto \"…\"")
             if "  " in line.strip():

@@ -5,8 +5,8 @@
 > sesije pre bilo kog pisanja. Nalazi se u `docs/thesis/00-NACIN-RADA.md` i kao
 > kopija u project knowledge.
 >
-> Status: živ dokument. Poslednja izmena: 2026-09-07 (sesija 3: poglavlje 5,
-> obrada snimaka ekrana).
+> Status: živ dokument. Poslednja izmena: 2026-09-17 (sesija 7: humanizacija
+> teksta po primedbama mentora; pravila pisanja u §3.1).
 >
 > Konvencija repoa je dokumentacija na engleskom; **`docs/thesis/` je izuzetak** —
 > sve u njemu je na srpskom, jer je to jezik rada.
@@ -34,9 +34,10 @@
 ### 2.1 Osnovni princip
 
 **Git je izvor istine, Word je završni prikaz.** Tekst rada živi u Markdown
-fajlovima u repou, jedan po poglavlju. Word dokument se montira mehanički iz njih
-kad je tekst zaključan. Ne piše se direktno u Wordu i ne šalju se .docx komadi
-za lepljenje — posle tri sesije ne bi se znalo koja verzija rečenice važi.
+fajlovima u repou, jedan po poglavlju. Word dokument se montira mehanički iz
+njih kad je tekst zaključan. Ne piše se direktno u Wordu i ne šalju se .docx
+komadi za lepljenje — posle tri sesije ne bi se znalo koja verzija rečenice
+važi.
 
 ### 2.2 Alat: Cowork na desktopu, iz ovog projekta
 
@@ -66,8 +67,8 @@ Provereno u dokumentaciji 05.09.2026:
 | Pravi dijagrame kao kod i .docx montažu | Pravi screenshot-ove sa `itinera.gospaleks.rs`, pravi Word template, unosi naslovnu |
 | Predlaže scope i redosled | Odlučuje scope i redosled |
 
-Cilj je da Aleksandar kroz rad sekciju po sekciju **vlada celim dokumentom**, jer
-iz njega pravi prezentaciju i brani ga pred komisijom.
+Cilj je da Aleksandar kroz rad sekciju po sekciju **vlada celim dokumentom**,
+jer iz njega pravi prezentaciju i brani ga pred komisijom.
 
 ### 2.4 Struktura `docs/thesis/`
 
@@ -194,6 +195,23 @@ Stanja poglavlja u `STATUS.md`: `skica` → `nacrt` → `pregledano` → `zaklju
 - **Ime radnog okvira se piše, ne podrazumeva.** Samostalno „оквир" je nejasno:
   piše se „Mastra" kad se misli na taj radni okvir, a „радни оквир" kad se
   govori uopšteno. Nikad goli „оквир".
+- **Bez dugih crta (—).** Odluka 17.09.2026, posle mentorovog pregleda: duga crta
+  je bila najčešća zamerka na prvi nacrt i precrtana je gotovo svuda u prvih 30
+  strana. Umesto nje ide zarez, dvotačka, tačka (rečenica se prelomi) ili obična
+  crtica „ - " tamo gde je crta zaista potrebna. `tools/lint.py` sada upozorava na
+  „—" i „ – ".
+- **Podebljanje samo za termin pri prvom pominjanju i za uvodnu reč pasusa.**
+  Tvrdnje, brojevi i „važne" rečenice se ne podebljavaju (mentor: „skini bold").
+- **Ne graditi rečenicu na obrascu „nije X nego Y"** kad se isto može reći
+  potvrdno. Taj obrazac, u gomili, najviše doprinosi utisku da tekst nije pisao
+  čovek. Ostaje samo tamo gde je sam kontrast tvrdnja rada.
+- **Imenički i pasivni red reči umesto inverzije.** „Директан позив SDK-а
+  провајдера је одбачен као могућност" (mentorova formulacija), ne „Одбачена
+  могућност је директан позив SDK-а провајдера".
+- **Zamenica mora imati jasan antecedent.** Ako je subjekat iz prethodne
+  rečenice, ime se ponavlja: „Mastra нуди…", ne „он нуди…".
+- **Bez aforizama i efektnih poenti.** Rečenica koja zvuči kao naslov („Та тврдња
+  се често наводи, а ретко наплаћује") ne nosi informaciju i briše se.
 - **Kad prevod nije očigledan — pitati Aleksandra**, ne improvizovati.
 - **Odbrana se ne pominje u tekstu rada.** Nalaz se navodi zato što je tačan, a
   ne zato što bi ga neko mogao pitati; rad ne argumentuje protiv zamišljenog
@@ -246,7 +264,7 @@ Stanja poglavlja u `STATUS.md`: `skica` → `nacrt` → `pregledano` → `zaklju
 | Uvod | do 2 strane; na kraju uvoda struktura rada (po jedna rečenica po poglavlju) |
 | Zaključak | do 1 strane; kratke jasne rečenice, doprinosi, primena, smernice za dalji rad |
 | Sažetak | srpski i engleski; do ~500 reči / 1 strana; konkretno šta je urađeno, kojim metodama, doprinosi; 4–6 ključnih reči |
-| Interpunkcija | razmak posle tačke/zareza/zagrade; razlika crta (–) i crtica (-); navodnici „” |
+| Interpunkcija | razmak posle tačke/zareza/zagrade; razlika crta (–) i crtica (-); navodnici „”. **U ovom radu se, odlukom od 17.09.2026, koristi obična crtica „ - " i nema dugih crta** (v. §3.1) |
 | Literatura | IEEE stil; jedna referenca po broju; svi autori; pun naslov; URL + datum pristupa |
 
 ### 3.4 Konvencije u Markdown izvorima
@@ -264,8 +282,9 @@ Stanja poglavlja u `STATUS.md`: `skica` → `nacrt` → `pregledano` → `zaklju
 
 ## 4. Sadržaj rada, budžet strana i izvori
 
-Obim računat za Calibri 12, prored 1, margine 2,5 cm: ~470 reči po strani sa slikama
-(Calibri je nešto uži od TNR-a). `build.py` ispisuje broj reči i procenu strana.
+Obim računat za Calibri 12, prored 1, margine 2,5 cm: ~470 reči po strani sa
+slikama (Calibri je nešto uži od TNR-a). `build.py` ispisuje broj reči i procenu
+strana.
 
 | Poglavlje (mentorov okvir) | Strane | Glavni izvori u repou |
 |---|---|---|
@@ -278,8 +297,8 @@ Obim računat za Calibri 12, prored 1, margine 2,5 cm: ~470 reči po strani sa s
 | Литература | 2 | `literatura.json` |
 | **Ukupno** | **~41–44** | |
 
-Redosled pisanja: **4 → 5 → 3 → 2 → 1 → 6 → sažetak**. Poglavlje 4 ide prvo
-jer najviše zavisi od koda i najveće je; uvod, zaključak i sažetak se pišu
+Redosled pisanja: **4 → 5 → 3 → 2 → 1 → 6 → sažetak**. Poglavlje 4 ide prvo jer
+najviše zavisi od koda i najveće je; uvod, zaključak i sažetak se pišu
 poslednji, kad je jasno šta rad zaista sadrži.
 
 ---
@@ -392,7 +411,8 @@ u `STATUS.md`.
 
 ### Sesija 3 — 07.09.2026 (urađeno)
 
-Poglavlje 5 u celini — 16 strana, 15 snimaka ekrana, 5 tabela. Ustanovljeno usput:
+Poglavlje 5 u celini — 16 strana, 15 snimaka ekrana, 5 tabela. Ustanovljeno
+usput:
 
 - **Snimci ekrana se obrađuju skriptom, ne ručno.** `tools/prepare-screenshots.py`
   čita `figures/screenshots/raw/` i piše `figures/screenshots/`. Za svaki snimak
@@ -412,8 +432,25 @@ Poglavlje 5 u celini — 16 strana, 15 snimaka ekrana, 5 tabela. Ustanovljeno us
   samo slika. Granica koja se stvarno mora poštovati je da poglavlje 4 ostane
   najveće (19 strana), pa je 5 držano na 16.
 
+### Sesija 7 — 17.09.2026 (urađeno)
+
+Humanizacija teksta po primedbama mentora na prvi nacrt (68 anotacija u
+`zavrsni-rad-aleksandar-gospavic-v1 - DS.pdf`, strane 3–31). Sve anotacije
+sprovedene, plus jezički prolaz kroz ceo rad po pravilima koja iz njih slede:
+nema dugih crta, minimum podebljanja, kraće rečenice, bez obrasca „nije X nego
+Y" i bez aforizama. Detalji i mapa primedbi u `STATUS.md`. Ustanovljeno usput:
+
+- **Pravila pisanja iz §3.1 dopunjena su sa šest stavki** koje su direktno iz
+  mentorovog pregleda; sledeća sesija ih čita odatle, ne iz ovog dnevnika.
+- **`tools/lint.py` sada proverava interpunkciju po novoj odluci**: upozorava na
+  „—" i na „ – ", a ne više na „ - ". Bez te izmene lint bi na svaku ispravku
+  prijavljivao upozorenje.
+- **Prelom `.md` izvora je mehanički**, na 80 kolona, uz pravilo da se nikad ne
+  prelamaju „(енгл. …)", `[@citat]`, kod u crticama i podebljani termin — jer
+  lint traži engleski original u istom „prozoru" teksta kao i prevod.
+
 ### Sledeća sesija
 
-Poglavlje 3 (Технологије), 6–7 strana. Pre pisanja: `docs/02-tech-stack.md`,
-`docs/01-architecture.md` §2, ADR-0002, `docs/07-agent-skills.md`. Aleksandar
-pre sesije: pregled poglavlja 5 u `05-funkcionalnost-evaluacija.md`.
+Vidi `STATUS.md` → „Sledeća sesija": slanje humanizovane verzije mentoru, dva
+pitanja za njega (čitanje precrtanog „и" na strani 22 i crtica naspram crte),
+provera `.docx`-a u Wordu, odluka o elicitation-u, pa prezentacija za odbranu.
