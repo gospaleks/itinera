@@ -521,6 +521,99 @@ podebljanje jedne veznice, pa je naglasak prenet na srpsku konstrukciju
 Obim: 17 537 reči (bilo 18 001). Rad i dalje ima **68 strana**, poglavlje 4 je i
 dalje najveće (20 strana), a `lint.py` je čist (0 grešaka, 0 upozorenja).
 
+## Drugi jezički prolaz po primedbama Aleksandra (17.09.)
+
+Posle humanizacije Aleksandar je pročitao tekst i poslao spisak mesta koja mu
+„ne zvuče kao srpski". Sve su ispravljene, a zatim je urađen i širi prolaz kroz
+tehničke delove — ukupno **oko 100 izmena** u poglavljima 1–6.
+
+Konkretne primedbe i šta je urađeno:
+
+| Primedba | Gde | Rešenje |
+|---|---|---|
+| Šta su „прегледни радови" | 2.5.1, 2.5.6, 2.5.7, 2.7 | Fraza izbačena. Sada: „У литератури се MCP описује…", „Ти протоколи и MCP упоређени су у раду [X]", „Како се приступ даље развијао описано је у раду [X]" |
+| „иконе као метаподатке" i „дијалект" | 2.5.7 | Ceo nabrajački pasus prepisan u četiri rečenice: „Сервер уз алате и ресурсе сада шаље и иконе, које клијент приказује у свом интерфејсу"; „дијалект" → „Описи улаза алата подразумевано прате стандард JSON Schema, у издању 2020-12" |
+| „оркестратор са радницима" | 2.8 | „оркестратор са извршиоцима (енгл. *orchestrator-workers*)" |
+| „Иста библиотека шема" | 3.1 | „Истом библиотеком [X] описују се и тело HTTP захтева и улаз алата агента" |
+| „комплет за развој" | 3.4, 5.1.4, skraćenice | „званична библиотека за TypeScript"; u skraćenicama SDK → „развојни пакет за програмере" |
+| „може поновљиво подићи" | 3.7 | „циљ је да се окружење на једном рачунару подигне једном командом и увек на исти начин" |
+| „Слика контејнера" bez engleskog originala | 3.7 | „из слике контејнера (енгл. *container image*)"; rečenica preokrenuta da ne počinje rečju „Слика" (lint bi je čitao kao natpis slike) |
+| „његове руте идентификатор ресурса читале" | 4.2.1, 3.2 | „а његове руте узимају идентификатор ресурса из тела захтева, дакле од самог клијента" |
+| „управљана услуга Neon" | 4.2.1 | „база на сервису Neon"; ceo spisak preformulisan u „делови система размештени на три платформе" |
+
+Širi prolaz (nije bio tražen poimence, ali je iz istog razloga):
+
+- **Padeži i kongruencija:** „клијент и сервер једно другом" → „један другом";
+  „Свако тело захтева, упит и параметар пролазе" → „сваки … пролази"; „одобрење
+  или избор могу се обрадити" → „може се обрадити"; „нема дејство" → „нема
+  дејства" (negacija traži genitiv, 3 mesta); „у стању потврђено" → „у
+  потврђеном стању".
+- **Red reči:** glagol vraćen sa kraja rečenice na oko petnaest mesta („MCP ова
+  начела не може да наметне" → „MCP не може да наметне ова начела"; „алат
+  `save_trip` план чува" → „чува план"; „Mastra механизме … нуди" → „Механизме
+  … Mastra нуди").
+- **Kalkovi:** „представља" kao kopula, „у смислу OAuth-а" → „какав прописује
+  OAuth", „подржава као уграђену могућност" → „има уграђену подршку", „нема
+  генерисање страница" → „не генерише странице", „показује на табелу" →
+  „упућује на табелу".
+- **Izmišljene kovanice:** „истоместан (енгл. *same-site*)" → „остаје унутар
+  истог сајта (енгл. *same-site*)".
+- **Nedeklinirani strani nazivi kao subjekat:** svuda dodata noseća imenica —
+  „радни оквир Mastra", „могућност elicitation", „помоћу могућности roots".
+- **Doslednost:** „опциони" → „необавезан" (4 mesta, uključujući natpis slike
+  2.3); „логови" → „записи"; „guardrail механизма" → „класификатора опсега".
+- **Logička greška:** „превише важна да би се грешка открила тек после спајања"
+  (5.2.3) značilo je suprotno od nameravanog → „превише важна да би се
+  изоставила, јер би се грешка иначе открила тек после спајања".
+
+Provera skriptom koja poredi citate, natpise slika i tabela, blokove koda i sve
+brojeve: **nijedna tvrdnja, brojka, referenca, slika ni tabela nije menjana**
+osim natpisa slike 2.3. `lint.py` je čist (0 grešaka, 0 upozorenja), rad i dalje
+ima **68 strana**, poglavlje 4 i dalje 20, a u PDF-u nema nijedne duge crte.
+Tekst je duži za oko 180 reči (16 883 → 17 061 po meri `build.py`), jer je
+nekoliko sabijenih sintagmi razvijeno u punu rečenicu.
+
+Isti popravci preneti su i u dek (`prezentacija/odbrana.html`): „нема дејства",
+„библиотека за ту ревизију", „какав прописује OAuth", „траже упола мање посла
+око припреме података".
+
+## Prezentacija za odbranu prerađena (17.09.)
+
+U istoj sesiji, posle humanizacije teksta, prerađen je i dek za odbranu
+(`prezentacija/odbrana.html`). Tri primedbe kandidata: previše tehničkih
+detalja, premalo MCP-a, previše brojeva na platnu.
+
+**Struktura:** bilo 19 slajdova izlaganja + 7 dodatka, sada **15 + 11**.
+
+- Novi slajd **„Зашто планирање путовања"** — domen se brani strukturom zadatka
+  (ne da se unapred razložiti, traži podatke spolja, ima posledicu koju čovek
+  odobrava), a ne zanimljivošću teme.
+- Novi slajd **„Шта се добија, а шта плаћа"** — obećanje protokola i njegova
+  cena na istom slajdu. To je sada zglob cele priče.
+- Izbačeni iz izlaganja, **prešli u dodatak**: „Захтеви и граница обима" (Д8),
+  „Технологије" (Д9, sada samo izabrano + razlog, bez odbačenog), „Како je
+  тестирано" (Д10), „Агент није засебан сервис" (Д11). Ništa nije izgubljeno —
+  materija se i dalje brani ako pitanje dođe.
+- Merenja više nisu tri zasebna slajda: brojevi se pominju jednom, zaokruženo
+  („око три и по пута дуже", „око шест стотина токена по алату"), a tabele,
+  merne tačke i postupak stoje u Д1–Д3.
+
+**Tekst:** ceo dek je prošao istu humanizaciju kao rad — 0 dugih crta, bez
+aforizama, bez nizanja „не X него Y". Govorne beleške su znatno proširene na
+zahtev kandidata (čita ih kad uči i vežba izlaganje): po slajdu 3–5 pasusa
+izgovorenog teksta, a poslednji pasus je pripremljen odgovor na pitanje koje se
+na tom mestu očekuje.
+
+**Dizajn:** uklonjeni „čipovi", senke i jake boje. Jedan prigušen akcenat
+(teal), dijagrami kao tanke linije na papirnoj podlozi, Source Serif 4 za
+naslove i Inter za tekst.
+
+**Vreme:** 15,75 min govora, sa tri slajda označena kao skrativa pada na 13,25.
+
+`research/07-prezentacija-scenario.md` je prepisan uz novu strukturu. **Pun
+govor više nije u tom dokumentu** — beleške žive u samom deku (taster **S**), a
+scenario drži šta ulazi, kojim redom, zašto i koliko traje.
+
 ## Stanje rada posle sesije 7
 
 Rad je **kompletan, jezički pročešljan i humanizovan** po primedbama mentora:
@@ -556,9 +649,12 @@ Poglavlje 4 je i dalje najveće (20 strana), kako mentor traži.
    neprovereno.
 4. **Elicitation** (v. „Otvoreno posle sesije 4") — odlučiti ulazi li u rad. Ako
    ulazi: kratak pasus u 4.3.5 i rečenica u 5.1.4.
-5. Kad mentor odobri dokument — **prezentacija za odbranu**, iz
-   `research/06-odbrana-prezentacija.md`: 12 slajdova, 15 minuta, bez žive
-   demonstracije.
+5. **Prezentacija je prerađena 17.09.** (v. gore) — ostaje da se otvori
+   `prezentacija/odbrana.html` u pregledaču i pročitaju beleške (taster **S**)
+   od početka do kraja, sa štopericom, pa da se vreme po slajdu uskladi sa
+   tabelom u `research/07-prezentacija-scenario.md`.
+6. Proveriti da li PowerPoint verzija (rezerva) treba da se prepravi po novoj
+   strukturi ili se od nje odustaje.
 
 Početak poruke:
 

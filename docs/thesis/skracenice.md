@@ -24,7 +24,7 @@ Sekcija „Ознаке“ se prikazuje samo ako ima redova; inače build.py ukl
 | HNSW | хијерархијски проходни мали свет, алгоритам приближног претраживања суседа (*Hierarchical Navigable Small World*) |
 | SPA | једнострана веб апликација (*Single-Page Application*) |
 | LTS | издање са дуготрајном подршком (*Long-Term Support*) |
-| SDK | комплет за развој софтвера (*Software Development Kit*) |
+| SDK | развојни пакет за програмере (*Software Development Kit*) |
 | JWT | *JSON Web Token* |
 | SQL | структурирани упитни језик (*Structured Query Language*) |
 | SMTP | протокол за пренос електронске поште (*Simple Mail Transfer Protocol*) |
