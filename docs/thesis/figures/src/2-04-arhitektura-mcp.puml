@@ -1,0 +1,39 @@
+@startuml
+' Слика 2.4 — Архитектура MCP-а по спецификацији (ревизија 2025-11-25).
+' Хост држи више клијената, сваки клијент једну везу ка тачно једном серверу.
+' Извор: спецификација, поглавља Architecture и Transports.
+!include _stil.iuml
+skinparam nodesep 20
+skinparam ranksep 30
+
+rectangle "**Хост** — апликација са језичким моделом и агентском петљом" as host #EFF7EF {
+  rectangle "Клијент 1" as c1 #E8EEF7
+  rectangle "Клијент 2" as c2 #E8EEF7
+  rectangle "Клијент 3" as c3 #E8EEF7
+  c1 -[hidden]right- c2
+  c2 -[hidden]right- c3
+}
+
+rectangle "**Локални сервер**\nподпроцес хоста\n\nалати · ресурси · промптови" as s1
+rectangle "**Локални сервер**\nподпроцес хоста\n\nалати · ресурси · промптови" as s2
+rectangle "**Даљински сервер**\nзасебна услуга\n\nалати · ресурси · промптови" as s3
+
+database "локални\nизвор података" as d1
+database "локални\nизвор података" as d2
+cloud "туђи API" as d3
+
+c1 --> s1 : "stdio"
+c2 --> s2 : "stdio"
+c3 --> s3 : "Streamable HTTP\nOAuth 2.1"
+
+s1 --> d1
+s2 --> d2
+s3 --> d3
+
+note bottom of s2
+  Сваки клијент држи везу са **тачно једним** сервером.
+  Сервер не види ни цео разговор ни друге сервере —
+  границу поверења одржава хост.
+end note
+
+@enduml

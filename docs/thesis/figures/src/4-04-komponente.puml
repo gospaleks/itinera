@@ -1,0 +1,70 @@
+@startuml
+' Слика 4.4 — Дијаграм компоненти серверског дела.
+' Приказане су само зависности које носе одлуку; појединачни сервиси унутар
+' AgentModule-а су у тексту (4.2.4).
+' Извор: docs/01-architecture.md §3 и §3.2 (власништво над табелама).
+!include _stil.iuml
+skinparam nodesep 14
+skinparam ranksep 30
+
+
+[SPA\nReact 19] as spa
+
+package "backend — NestJS" {
+
+  package "AgentModule" as pkgAgent {
+    [Контролери агента] as agentCtrl
+    [Сервиси разговора] as agentSvc
+    [Mastra instance] as mastra
+    [Guardrail механизми] as guards
+    [Нативни алати] as ntools
+  }
+
+  package "McpModule" as pkgMcp {
+    [MCP клијент] as mcpClient
+  }
+
+  package "Сопствени\nMCP сервери" as pkgOwn {
+    [travel-profile] as tprofile
+    [travel-supply] as tsupply
+  }
+
+  package "Доменски\nмодули" as pkgDomain {
+    [UsersModule] as users
+    [TripsModule] as trips
+    [BookingsModule] as bookings
+    [AuthModule] as auth
+
+    users -[hidden]right- trips
+    trips -[hidden]right- bookings
+    bookings -[hidden]right- auth
+  }
+
+  database "PostgreSQL" as db
+}
+
+spa --> agentCtrl
+spa --> pkgDomain
+
+agentCtrl --> agentSvc
+agentSvc --> mastra
+mastra --> guards
+mastra --> ntools
+mastra --> mcpClient
+mastra --> tprofile
+mastra --> tsupply
+
+tprofile --> users
+tprofile --> trips
+tsupply --> bookings
+bookings --> trips
+auth --> users
+
+users --> db
+trips --> db
+bookings --> db
+auth --> db
+mastra --> db : "нити, стања"
+
+
+@enduml

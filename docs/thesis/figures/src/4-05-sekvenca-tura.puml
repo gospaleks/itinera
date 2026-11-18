@@ -1,0 +1,32 @@
+@startuml
+' Слика 4.5 — Секвенца: једна итерација разговора са позивом MCP алата.
+' Скраћено на носеће кораке; детаљи су у тексту (4.2.5).
+!include _stil.iuml
+autonumber "<b>[0]"
+
+actor "Путник" as user
+participant "SPA" as spa
+participant "Агентски\nAPI" as ctrl
+participant "Класификатор" as guard
+participant "Агент\n(Mastra)" as agent
+participant "Модел" as llm
+participant "Mapbox\nMCP" as mapbox
+database "БП" as db
+
+user -> spa : порука
+spa -> ctrl : POST /agent/chat
+ctrl -> ctrl : идентитет из токена,\nвласништво над нити
+ctrl -> agent : stream(порука, контекст)
+agent -> guard : процена опсега
+guard --> agent : у опсегу
+agent -> db : профил путника
+agent -> llm : системски промпт\n+ порука + алати
+llm --> agent : позив алата
+agent -> mapbox : MCP tools/call
+mapbox --> agent : резултат + ознака\nнепоузданог садржаја
+agent -> llm : резултат алата
+llm --> agent : текст
+agent --> spa : ток порука (SSE)
+agent -> db : упис у нит
+
+@enduml

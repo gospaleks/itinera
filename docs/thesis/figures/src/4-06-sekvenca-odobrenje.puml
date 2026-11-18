@@ -1,0 +1,32 @@
+@startuml
+' Слика 4.6 — Секвенца: одобрење радње која мења сачуване податке.
+' Извор: docs/05-security-model.md §4, ADR-0006.
+!include _stil.iuml
+autonumber "<b>[0]"
+
+actor "Путник" as user
+participant "SPA" as spa
+participant "Агентски\nAPI" as ctrl
+participant "Агент\n(Mastra)" as agent
+participant "Алат\nsave_trip" as tool
+database "БП" as db
+
+== Прва итерација ==
+user -> spa : „сачувај овај план”
+spa -> ctrl : POST /agent/chat
+ctrl -> agent : stream(…, контекст)
+agent -> agent : модел тражи save_trip;\nrequireApproval → пауза **пре** execute
+agent -> db : сачувано стање извршења
+agent --> spa : картица одобрења\n(у бази још нема новог реда)
+
+== Друга итерација ==
+user -> spa : Одобри
+spa -> ctrl : POST …/chat/approval\n{ threadId, approved }
+ctrl -> db : суспендована извршења,\nфилтрирана идентитетом
+db --> ctrl : извршење
+ctrl -> agent : approveToolCall(…)
+agent -> tool : execute()
+tool -> db : упис плана
+agent --> spa : ток наставка
+
+@enduml

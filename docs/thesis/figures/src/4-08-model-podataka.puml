@@ -1,0 +1,101 @@
+@startuml
+' Слика 4.8 — Модел података.
+' Распоред је намерно вођен скривеним везама, да дијаграм стане у ширину
+' странице а да натписи остану читљиви.
+' Извор: docs/01-architecture.md §8 и backend/src/database/schema/*.ts.
+!include _stil.iuml
+hide circle
+skinparam nodesep 20
+skinparam ranksep 40
+
+entity "users" as users {
+  * id : uuid <<PK, uuidv7>>
+  --
+  * email : text <<UQ, CHECK lower>>
+  * email_verified : boolean
+  password_hash : text
+  * display_name : text
+  avatar_url : text
+  last_login_at : timestamptz
+  * created_at, updated_at
+}
+
+entity "travel_profiles" as profiles {
+  * user_id : uuid <<PK, FK>>
+  --
+  * preferences : jsonb
+  * created_at, updated_at
+}
+
+entity "trips" as trips {
+  * id : uuid <<PK, uuidv7>>
+  --
+  * user_id : uuid <<FK>>
+  * title : text
+  * status : trip_status
+  * itinerary : jsonb
+  * created_at, updated_at
+}
+
+entity "bookings" as bookings {
+  * id : uuid <<PK, uuidv7>>
+  --
+  * user_id : uuid <<FK>>
+  trip_id : uuid <<FK, SET NULL>>
+  * option_id : text
+  * option_snapshot : jsonb
+  * check_in : date
+  * nights, guests : integer
+  * total_amount : integer
+  * currency : text
+  * status : booking_status
+  expires_at : timestamptz
+  * created_at, updated_at
+}
+
+entity "refresh_tokens" as rtokens {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<FK>>
+  * token_hash : text <<UQ>>
+  * family_id : uuid
+  * expires_at : timestamptz
+  revoked_at : timestamptz
+  user_agent, ip : text
+}
+
+entity "verification_tokens" as vtokens {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<FK>>
+  * token_hash : text <<UQ>>
+  * type : token_type
+  * expires_at : timestamptz
+  used_at : timestamptz
+}
+
+entity "mastra_threads\nmastra_messages\nmastra_workflow_snapshot" as mastra #EFEFEF {
+  ..у власништву Mastra..
+  resourceId : text
+  --
+  нити разговора, поруке,
+  сачувана стања
+  суспендованих извршења
+}
+
+users ||--|| profiles
+users ||--o{ trips
+users ||--o{ bookings
+users ||--o{ rtokens
+users ||--o{ vtokens
+trips ||--o{ bookings
+users .. mastra : "resourceId —\nбез страног кључа"
+
+' распоред у три реда, да дијаграм не буде преширок
+profiles -[hidden]right- trips
+trips -[hidden]right- bookings
+rtokens -[hidden]right- vtokens
+vtokens -[hidden]right- mastra
+profiles -[hidden]down- rtokens
+
+@enduml
