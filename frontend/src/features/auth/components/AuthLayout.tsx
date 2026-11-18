@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import {
+  ArrowUpRight01Icon,
   Calendar03Icon,
-  GithubIcon,
   MapsLocation01Icon,
   Message01Icon,
 } from "@hugeicons/core-free-icons"
@@ -58,10 +58,13 @@ const CAPABILITIES = [
  * same two-placement pattern `<Brand />` already uses in this file, and the
  * reason it is a component rather than markup copied twice.
  *
- * The GitHub URL is deliberately not in `src/config/`. That registry is for this
+ * The credit links to the project's page on the author's own site rather than to
+ * a profile on a code host: the repository is private until after the defence,
+ * and the page says what Itinera is to somebody who has not signed up yet.
+ *
+ * That URL is deliberately not in `src/config/`. That registry is for this
  * application's own API paths and client routes — the two things the path-literal
- * boundary exists to keep enumerable — and a third party's profile URL is
- * neither.
+ * boundary exists to keep enumerable — and a page on another site is neither.
  *
  * ## It is deliberately not repeated behind a session
  *
@@ -78,25 +81,26 @@ function Colophon({ className }: { className?: string }) {
       <p className="mt-1.5">
         Developed by{" "}
         <a
-          href="https://github.com/gospaleks"
+          href="https://gospaleks.rs/projects/itinera/"
           target="_blank"
           // `noreferrer` implies `noopener` in every browser this project
           // supports, but both are spelled out: the pair is what a reader
           // recognises, and the implication is not obvious at the call site.
           rel="noreferrer noopener"
-          className="inline-flex items-center gap-1.5 rounded-sm align-middle underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex items-center gap-0.5 rounded-sm align-middle underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
+          gospaleks
+          {/* Real text rather than an `aria-label`, so the link announces where
+              it goes — "gospaleks, about Itinera on gospaleks.rs" — without
+              overriding the name the sighted reader sees. The trailing arrow
+              carries "this leaves the application" visually, so neither
+              audience is told less than the other. */}
+          <span className="sr-only">, about Itinera on gospaleks.rs</span>
           <HugeiconsIcon
-            icon={GithubIcon}
+            icon={ArrowUpRight01Icon}
             className="size-3.5 shrink-0"
             aria-hidden="true"
           />
-          gospaleks
-          {/* Real text rather than an `aria-label`, so the link announces where
-              it goes — "gospaleks on GitHub" — without overriding the name the
-              sighted reader sees. The glyph carries the same fact visually, so
-              neither audience is told less than the other. */}
-          <span className="sr-only">on GitHub</span>
         </a>
       </p>
     </div>
