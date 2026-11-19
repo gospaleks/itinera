@@ -1,9 +1,17 @@
-# Continuous deployment for the API.
+# Deployment for the API, in two modes.
 #
-# `main` is the only branch that deploys; `dev` is where work happens
-# (CLAUDE.md §4.12). A merge into `main` builds one image, migrates the database
-# with THAT image, deploys it, and refuses to finish until the deployed instance
-# answers its own health probes.
+#   called by release.yml  (build: true)  — build :vX.Y.Z, migrate the database
+#                                           with THAT image, deploy it, verify.
+#   run by hand            (build: false) — roll back or forward to a version
+#                                           whose image already exists in GHCR:
+#                                           deploy it and verify. Nothing is
+#                                           built and nothing is migrated.
+#
+#   gh workflow run deploy-backend.yml --ref dev -f version=v1.2.0
+#
+# It no longer listens for a push to `main`. `main` moves only through
+# release.yml (ADR-0008), which calls this file directly — and a push made with
+# GITHUB_TOKEN would not have triggered it anyway.
 #
 # The ordering is the whole design. Migrations are deliberately not in the
 # container's entrypoint — a restarting replica would race every other replica
@@ -12,18 +20,33 @@
 # the same immutable image that is about to be deployed rather than from a fresh
 # `npm ci` on the runner, which could drift from it.
 #
+# A rollback does not migrate, and that is not an omission: the Drizzle
+# migrations here are additive, so an older image runs against a newer schema,
+# and a down-migration nobody has ever run is worse than an honest forward fix
+# (docs/08-deployment.md §11).
+#
 # Setup — the secrets and the one-off Azure configuration — is in
 # docs/08-deployment.md. Nothing in this file will work until that is done.
 
 name: Deploy backend
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "backend/**"
-      - ".github/workflows/deploy-backend.yml"
+  workflow_call:
+    inputs:
+      version:
+        description: The release being deployed, e.g. v1.2.0
+        type: string
+        required: true
+      build:
+        description: Build and migrate first. release.yml passes true.
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to deploy — an image that already exists, e.g. v1.2.0
+        type: string
+        required: true
 
 # Never two deploys at once, and never cancel one in flight: a cancelled run
 # could leave the database migrated and the old image serving it.
@@ -42,9 +65,16 @@ env:
 
 jobs:
   deploy:
-    name: build, migrate, deploy
+    name: ${{ inputs.build && 'build, migrate, deploy' || 'deploy an existing image' }}
     runs-on: ubuntu-latest
     environment: production
+
+    # Every `run:` below reads the version from here, never from an inline
+    # `${{ inputs.version }}` — a hand-typed workflow input is the one value in
+    # this file a person supplies, and interpolating it into a script is how a
+    # workflow gets command injection.
+    env:
+      VERSION: ${{ inputs.version }}
 
     permissions:
       contents: read
@@ -83,8 +113,21 @@ jobs:
           fi
           echo "configuration present"
 
-      - uses: docker/setup-buildx-action@v3
+      # The version becomes an image tag, an App Service setting and the thing
+      # the health check waits for, so a typo is refused here rather than
+      # discovered as a five-minute wait for a version that will never answer.
+      - name: the version is a release tag
+        run: |
+          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "'${VERSION}' is not a release version (vMAJOR.MINOR.PATCH)."
+            exit 1
+          fi
 
+      - uses: docker/setup-buildx-action@v3
+        if: inputs.build
+
+      # Needed in both modes: to push a new image, or to confirm that the one
+      # being rolled back to exists — the package is private.
       - name: log in to ghcr.io
         uses: docker/login-action@v3
         with:
@@ -92,21 +135,46 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Two tags for two different jobs. The commit SHA is what gets deployed:
-      # it is immutable, so setting it on the Web App is a real configuration
-      # change and guarantees a fresh pull — deploying a moving `latest` can
-      # leave App Service serving the image it already has. `latest` exists so a
-      # human running `docker pull` gets the current one.
+      # The version tag is what gets deployed. It is immutable — release.yml
+      # refuses to cut a version whose tag already exists, so `:v1.2.0` is never
+      # pushed twice — which makes setting it on the Web App a real configuration
+      # change that guarantees a fresh pull, where a moving `latest` can leave App
+      # Service serving the image it already has. The SHA tag says which commit an
+      # image is; `latest` exists so a human running `docker pull` gets the
+      # newest.
+      #
+      # APP_VERSION is baked in rather than set on the host, so a rolled-back
+      # image reports its own version (backend/Dockerfile).
       - name: build and push
+        if: inputs.build
         uses: docker/build-push-action@v6
         with:
           context: ./backend
           push: true
+          build-args: |
+            APP_VERSION=${{ inputs.version }}
           tags: |
+            ${{ env.IMAGE_NAME }}:${{ inputs.version }}
             ${{ env.IMAGE_NAME }}:${{ github.sha }}
             ${{ env.IMAGE_NAME }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # A rollback names an image instead of building one. A release that did
+      # not touch backend/ built none (release.yml), so not every version has
+      # an image — and App Service told to pull one that does not exist keeps
+      # the old container and reports nothing useful. Asking the registry first
+      # turns that into a sentence.
+      - name: the image exists
+        if: ${{ !inputs.build }}
+        run: |
+          if ! docker manifest inspect "${IMAGE_NAME}:${VERSION}" >/dev/null 2>&1; then
+            echo "No image ${IMAGE_NAME}:${VERSION}."
+            echo "That release did not change the backend, so none was built."
+            echo "Deploy the newest earlier version that did — the release notes say which."
+            exit 1
+          fi
+          echo "${IMAGE_NAME}:${VERSION} exists"
 
       # Runs `node dist/scripts/migrate.js` out of the image just built: the
       # Drizzle migrations, then Mastra's own ~36 tables via storage.init(),
@@ -119,7 +187,11 @@ jobs:
       # it will never use. Supplying real JWT secrets and a real model key to a
       # step that only runs DDL would put them in a container for no reason.
       # The two JWT values differ because env.schema.ts requires it.
+      #
+      # Only when building: a rollback runs an older image against the schema
+      # as it stands, which the additive migrations allow (see the header).
       - name: migrate the database
+        if: inputs.build
         run: |
           docker run --rm \
             -e NODE_ENV=production \
@@ -134,7 +206,7 @@ jobs:
             -e AGENT_MODEL=google/gemini-3.6-flash \
             -e AGENT_MODEL_LITE=google/gemini-3.5-flash-lite \
             -e GOOGLE_GENERATIVE_AI_API_KEY=migration-placeholder \
-            ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            "${IMAGE_NAME}:${VERSION}" \
             node dist/scripts/migrate.js
 
       # publish-profile rather than a service principal: an Azure for Students
@@ -147,7 +219,7 @@ jobs:
         with:
           app-name: ${{ vars.AZURE_WEBAPP_NAME }}
           publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
-          images: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          images: ${{ env.IMAGE_NAME }}:${{ inputs.version }}
 
       # The deploy action returns once App Service has accepted the new image,
       # not once a container is serving it — pulling and booting takes tens of
@@ -155,25 +227,32 @@ jobs:
       # container already gone. Without this the workflow would go green on a
       # deployment that never came up.
       #
+      # It waits for the VERSION, not for a 200. Until it did, any 200 passed —
+      # including one from the previous container still answering while the new
+      # one pulled — so a green run did not prove the new code had ever served a
+      # request. The first deploy could not show the gap (there was no previous
+      # container); every later one could have. `/health/live` sends
+      # `Cache-Control: no-cache`, and an e2e spec keeps it that way.
+      #
       # /health/live checks no dependency, so it answers as soon as the process
       # is listening. /health/ready checks PostgreSQL and SMTP, which is exactly
       # the pair worth confirming ONCE after a deploy — and is deliberately not
       # what the App Service health probe polls, because a poller on it would
       # keep Neon awake around the clock and exhaust its monthly compute
       # allowance (docs/08-deployment.md §6).
-      - name: wait for the new container to serve
+      - name: wait for the new version to serve
         run: |
           for attempt in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' \
-              "${API_BASE_URL}/api/v1/health/live" || echo 000)
-            if [ "$code" = "200" ]; then
-              echo "live after ${attempt} attempt(s)"
+            running=$(curl -fsS --max-time 10 "${API_BASE_URL}/api/v1/health/live" \
+              | jq -r '.version // "none"' 2>/dev/null || echo unreachable)
+            if [ "$running" = "$VERSION" ]; then
+              echo "${VERSION} serving after ${attempt} attempt(s)"
               exit 0
             fi
-            echo "attempt ${attempt}: ${code}"
+            echo "attempt ${attempt}: ${running}"
             sleep 10
           done
-          echo "the deployed container never answered /health/live"
+          echo "${VERSION} never answered /health/live"
           exit 1
 
       - name: dependencies are reachable

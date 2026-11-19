@@ -1,0 +1,239 @@
+# Releases the system. One button, run from `dev`:
+#
+#   Actions → Release → Run workflow          (branch: dev)
+#   gh workflow run release.yml --ref dev     (the same, from a terminal)
+#
+# It replaces the pull request from `dev` into `main`. The decision and the
+# reasoning are ADR-0008; the runbook is docs/08-deployment.md §13.
+#
+#   plan     → which commit, which version, does the backend need deploying
+#   ci       → ci.yml, against exactly that commit
+#   backend  → deploy-backend.yml: build :vX.Y.Z, migrate, deploy, and wait until
+#              /health/live reports vX.Y.Z — skipped when backend/ is unchanged
+#              since the version that is running
+#   publish  → move `main` to that commit and push the tag, atomically; Vercel
+#              deploys the frontend from that push. Then the GitHub Release.
+#
+# The order is the design. A tag is pushed only after everything it names is
+# serving, so a tag means "this was deployed", and `main` is moved last, so the
+# frontend can never go live ahead of the backend it calls.
+#
+# Every job works on `github.sha` — the head of `dev` at the moment the button
+# was pressed — never on "the current dev". A commit pushed to `dev` while a
+# release runs is simply not in it.
+
+name: Release
+
+on:
+  workflow_dispatch:
+
+# Never two releases at once, and never cancel one in flight: a cancelled run
+# could leave the database migrated and the old image serving it. A second press
+# queues behind the first, and then finds nothing to release or the next commit.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # The same literal as in deploy-backend.yml, which says why it is a literal.
+  # Needed here only to ask the running API which version it is.
+  API_BASE_URL: https://itinera-api.gospaleks.rs
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      previous: ${{ steps.version.outputs.previous }}
+      sha: ${{ steps.version.outputs.sha }}
+      notes: ${{ steps.notes.outputs.notes }}
+      deploy-backend: ${{ steps.backend.outputs.deploy }}
+      running: ${{ steps.backend.outputs.running }}
+
+    steps:
+      # Before anything else, because everything after it assumes it. Releasing
+      # from a feature branch would put unreviewed work on `main`, and the
+      # fast-forward below would succeed and do exactly that.
+      - name: released from dev
+        if: github.ref != 'refs/heads/dev'
+        run: |
+          echo "Release runs from dev only; this run is on ${GITHUB_REF}."
+          exit 1
+
+      # Full history and tags: the version is computed from the newest tag
+      # reachable from this commit, and the fast-forward check below needs
+      # origin/main.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      # `main` must be an ancestor of the commit being released, or the publish
+      # job's push is not a fast-forward and is refused — after the backend has
+      # already been deployed. Checking here makes it a refusal before anything
+      # is built. It can only fail if something reached `main` without going
+      # through this workflow.
+      - name: main can fast-forward to this commit
+        run: |
+          if ! git merge-base --is-ancestor origin/main "$GITHUB_SHA"; then
+            echo "origin/main has commits that ${GITHUB_SHA::7} does not."
+            echo "Something reached main outside a release. Merge main into dev, then release."
+            exit 1
+          fi
+
+      - name: decide the version
+        id: version
+        env:
+          HEAD_REF: ${{ github.sha }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        # `bash <file>`, not `./<file>`: the executable bit is not reliably
+        # recorded from a Windows checkout, and a missing one is a "Permission
+        # denied" on the runner rather than anything that fails locally.
+        run: bash .github/scripts/release-version.sh
+
+      # Multi-line, so the heredoc form of GITHUB_OUTPUT; the delimiter is random
+      # so no line of a commit message can end the value early.
+      - name: hand the notes on
+        id: notes
+        run: |
+          delimiter="notes_$(openssl rand -hex 8)"
+          {
+            echo "notes<<${delimiter}"
+            cat "${RUNNER_TEMP}/release-notes.md"
+            echo "${delimiter}"
+          } >> "$GITHUB_OUTPUT"
+
+      # Compared against what is RUNNING, not against the previous tag. After a
+      # rollback the two differ, and deciding from the tag would skip a deploy
+      # that is needed. An unreachable API, a `dev` build or a version this
+      # repository has no tag for all mean "deploy" — the safe answer.
+      #
+      # deploy-backend.yml is in the path list because a change to how the
+      # backend is deployed is worth exercising, exactly as its old push trigger
+      # did.
+      - name: does the backend need deploying
+        id: backend
+        run: |
+          running=$(curl -fsS --max-time 15 "${API_BASE_URL}/api/v1/health/live" \
+            | jq -r '.version // empty' 2>/dev/null || true)
+          echo "running: ${running:-unknown}"
+          echo "running=${running}" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$running" ] \
+            && git rev-parse -q --verify "refs/tags/${running}^{commit}" >/dev/null \
+            && git diff --quiet "$running" "$GITHUB_SHA" -- \
+                 backend/ .github/workflows/deploy-backend.yml; then
+            echo "backend/ is unchanged since ${running}; not redeploying it"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          RUNNING: ${{ steps.backend.outputs.running }}
+          DEPLOY: ${{ steps.backend.outputs.deploy }}
+        run: |
+          {
+            echo "## ${VERSION}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| previous tag | ${PREVIOUS:-none} |"
+            echo "| running in production | ${RUNNING:-unknown} |"
+            echo "| backend deploy | ${DEPLOY} |"
+            echo "| commit | \`${GITHUB_SHA::7}\` |"
+            echo ""
+            cat "${RUNNER_TEMP}/release-notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ci:
+    name: CI
+    needs: plan
+    uses: ./.github/workflows/ci.yml
+    with:
+      # deploy-backend.yml builds the same image straight after, cached, and a
+      # broken Dockerfile fails there before anything is migrated. Building it
+      # here as well would add minutes and prove nothing more.
+      skip-image-build: true
+
+  backend:
+    name: backend
+    needs: [plan, ci]
+    if: needs.plan.outputs.deploy-backend == 'true'
+    uses: ./.github/workflows/deploy-backend.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      build: true
+    secrets: inherit
+
+  publish:
+    name: publish
+    needs: [plan, ci, backend]
+    # `backend` is skipped when the backend is unchanged, and a skipped
+    # dependency would otherwise skip this job too.
+    if: >-
+      always()
+      && needs.plan.result == 'success'
+      && needs.ci.result == 'success'
+      && (needs.backend.result == 'success' || needs.backend.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+
+      # One atomic push for both refs: `main` and the tag move together or
+      # neither does. Without `--force` the branch update is refused unless it
+      # is a fast-forward, which is the guarantee that `main` only ever moves
+      # forward along `dev`.
+      #
+      # Written to be re-runnable ("Re-run failed jobs"): if a previous attempt
+      # already pushed, the refs are where they should be and nothing is sent.
+      #
+      # GITHUB_TOKEN pushes trigger no workflow, by GitHub's design — which is
+      # fine, nothing here listens for a push any more. Vercel is not a workflow:
+      # its GitHub App sees the push to `main` and deploys the frontend.
+      - name: move main and tag the release
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          if [ "$(git rev-parse origin/main)" = "$SHA" ] \
+            && git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" >/dev/null; then
+            echo "main and ${VERSION} already point at ${SHA::7}"
+            exit 0
+          fi
+          git tag "$VERSION" "$SHA"
+          git push --atomic origin "${SHA}:refs/heads/main" "refs/tags/${VERSION}"
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          NOTES: ${{ needs.plan.outputs.notes }}
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "release ${VERSION} already exists"
+            exit 0
+          fi
+          printf '%s\n' "$NOTES" > "${RUNNER_TEMP}/notes.md"
+          gh release create "$VERSION" \
+            --verify-tag \
+            --latest \
+            --title "$VERSION" \
+            --notes-file "${RUNNER_TEMP}/notes.md"

@@ -103,3 +103,4 @@ operational.
 | [0005](0005-treat-mcp-tool-results-as-untrusted-input.md) | Treat MCP tool results as untrusted input, and mark them deterministically | Accepted |
 | [0006](0006-two-levels-of-human-control.md) | Give the agent two levels of human control: selection and approval | Accepted |
 | [0007](0007-one-registrable-domain-for-the-deployed-system.md) | Deploy the frontend and the API under one registrable domain | Accepted |
+| [0008](0008-release-from-dev-with-one-workflow.md) | Release from `dev` with one workflow, and version every release from its commits | Accepted |

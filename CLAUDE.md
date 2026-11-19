@@ -44,7 +44,7 @@ in the relevant document rather than leaving it implicit in code.
 | [`docs/05-security-model.md`](docs/05-security-model.md) | Before touching anything an untrusted party can reach — a tool result, a tool description, an MCP server definition. The threat model for the agentic surface, what actually stops each attack, and the one mitigation that is deliberately *not* a boundary. |
 | [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) | **Finalised.** Before writing any frontend code — the way `03-backend-conventions.md` is read before backend code. Folder and naming law, the `import.meta.env` boundary and its one carve-out, the data layer, the D8 form law, the layout law, the chat law, what the smoke suite covers and what it deliberately does not, and the table of where plan 04 is wrong. Its subsection numbers are cited from source comments — **never renumber one**. |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Before adding an agent skill, and before trusting one. How they are installed and committed, and the table of where their generic advice is wrong for this repository. |
-| [`docs/08-deployment.md`](docs/08-deployment.md) | Before touching anything that runs outside a developer's machine — a workflow in `.github/`, `frontend/vercel.json`, the `Dockerfile`, `TRUST_PROXY`, a hostname. The topology, the one-off Azure setup, and the three traps that are invisible in code: the registrable-domain rule that keeps the refresh cookie alive, the health probe that must not touch the database, and the proxy hop count. |
+| [`docs/08-deployment.md`](docs/08-deployment.md) | Before touching anything that runs outside a developer's machine — a workflow in `.github/`, `frontend/vercel.json`, the `Dockerfile`, `TRUST_PROXY`, a hostname — **and before shipping a change, which is §13**: one Release workflow run from `dev`, never a merge into `main`. The topology, the one-off Azure setup, and the three traps that are invisible in code: the registrable-domain rule that keeps the refresh cookie alive, the health probe that must not touch the database, and the proxy hop count. |
 | [`docs/eval/README.md`](docs/eval/README.md) | Before citing any measured number, and before changing a measurement script. What has been measured, at which boundary, and what the figures do **not** support. The tables beside it are generated — never hand-edit them. |
 
 **The `mastra` skill is installed** and is the right way to look up Mastra APIs —
@@ -122,6 +122,11 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > a session that trusts a stale checklist will redo or skip work. Tick a box in
 > the same commit that earns it.
 
+- **The thesis has been defended, successfully** — reported by the repository
+  owner on 2026-11-19. The project is now in **maintenance**: work continues
+  only if and when it is picked up, and what was set up for that is the release
+  flow in §4.12.15 and ADR-0008. The phase-by-phase record below is history, kept
+  because it is still the fastest way to learn why the system is the way it is.
 - **Phase:** 5 of 6 — *Travel supply, option selection and simulated booking* —
   is **COMPLETE**, all seven stages, on
   [`docs/plans/05-travel-supply.md`](docs/plans/05-travel-supply.md).
@@ -367,23 +372,28 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   the bookings page. Its own cut-first item is rehydration after reload, and
   **stage 0 raised that item's price**: cutting it leaves a tool card stuck at
   `input-available` forever, which is a hang rather than an absence.
-- **Focus:** **phase 6 — *evaluation, measurement, security demonstration,
-  thesis writing*** ([`docs/00-project-overview.md`](docs/00-project-overview.md)
-  §6). It is the last phase and it is mostly writing and measuring rather than
-  building. **Read §4.11 first** — it is what phase 6 inherits: the claims that
+- **Focus:** maintenance, since the defence (first bullet). Phase 6 —
+  *evaluation, measurement, security demonstration, thesis writing*
+  ([`docs/00-project-overview.md`](docs/00-project-overview.md) §6) — produced
+  the thesis under `docs/thesis/` without a `docs/plans/06-*.md`. What follows
+  in this bullet is what it started from. **Read §4.11 first** — it is what phase 6 inherits: the claims that
   are already evidenced, the ones that are not, the three measurement scripts and
   what each will not tell you, and the quota arithmetic that decides what can be
   measured at all. A plan for it is written when it begins, not before (§5.2).
   Phase 6's own security list is already named for it in
   [`docs/05-security-model.md`](docs/05-security-model.md) §8.
 - **Deployed, since 2026-08-31, outside any plan.** `dev` is the default branch
-  and where work happens; **`main` deploys and is never pushed to directly**. The
-  SPA is on Vercel and the API on Azure App Service, both under `gospaleks.rs`,
-  with PostgreSQL on Neon. **Read §4.12 before touching a workflow, the
-  `Dockerfile`, `TRUST_PROXY` or a hostname** — three of its twelve facts
-  describe failures that produce no error at all. The runbook is
-  [`docs/08-deployment.md`](docs/08-deployment.md); the decision that shapes it
-  is [`ADR-0007`](docs/adr/0007-one-registrable-domain-for-the-deployed-system.md).
+  and where work happens; **`main` is moved only by the Release workflow**
+  (`gh workflow run release.yml --ref dev`), never by a pull request or a push — and
+  every release is a `vX.Y.Z` tag (§4.12.15,
+  [`ADR-0008`](docs/adr/0008-release-from-dev-with-one-workflow.md)). The SPA is
+  on Vercel and the API on Azure App Service, both under `gospaleks.rs`, with
+  PostgreSQL on Neon. **Read §4.12 before touching a workflow, the
+  `Dockerfile`, `TRUST_PROXY` or a hostname** — several of its facts describe
+  failures that produce no error at all. The runbook is
+  [`docs/08-deployment.md`](docs/08-deployment.md) — §13 for shipping a change —
+  and the decision that shapes the topology is
+  [`ADR-0007`](docs/adr/0007-one-registrable-domain-for-the-deployed-system.md).
 
 Nothing in phase 1 is a placeholder to be replaced in phase 2. The auth system,
 the error envelope, the configuration layer and both test suites are the ground
@@ -3767,12 +3777,16 @@ begins, not before (§5.2).
 > **[`docs/08-deployment.md`](docs/08-deployment.md) is the runbook** and
 > [`adr/0007`](docs/adr/0007-one-registrable-domain-for-the-deployed-system.md)
 > is the decision behind it. Read the ADR before changing a hostname.
+> [`adr/0008`](docs/adr/0008-release-from-dev-with-one-workflow.md) is the
+> release flow, added 2026-11-19 — fact 15.
 
-1. **`dev` is the default branch and the one work happens on. `main` deploys,
-   and nothing is pushed to it directly** — it is merged into. `deploy-backend.yml`
-   fires on a push to `main` under `backend/**`; Vercel's own Git integration
-   deploys the SPA from the same branch. `ci.yml` runs on `dev` and on pull
-   requests into either branch, and deploys nothing.
+1. **`dev` is the default branch and the one work happens on. `main` is what is
+   deployed, and only `release.yml` moves it** — by fast-forward, after the API
+   is serving the new version (fact 15). ~~It is merged into; `deploy-backend.yml`
+   fires on a push to `main` under `backend/**`.~~ **Superseded 2026-11-19 by
+   ADR-0008**: there is no pull request into `main` and no push trigger any
+   more. Vercel's own Git integration still deploys the SPA from `main`.
+   `ci.yml` runs on pull requests into `dev`, by hand, and inside every release.
 2. **Both hostnames are subdomains of one registrable domain, and that is what
    keeps authentication working.** `itinera.gospaleks.rs` → the SPA,
    `itinera-api.gospaleks.rs` → the API. The call between them is cross-*origin* (CORS
@@ -3901,6 +3915,48 @@ begins, not before (§5.2).
     answers in roughly zero seconds where a retry would add five to every
     affected turn — but the two kinds of 429 are not the same failure and only
     one was written down.
+15. **Production is reached through one button, and every release is a
+    version** (2026-11-19, after the defence;
+    [`ADR-0008`](docs/adr/0008-release-from-dev-with-one-workflow.md),
+    runbook `08-deployment.md` §13). `gh workflow run release.yml --ref dev` pins the
+    head of `dev`, computes `vX.Y.Z` from Conventional Commit subjects since the
+    last tag (`!`/`BREAKING CHANGE` major, `feat` minor, **anything else
+    patch**, none yet `v1.0.0`), runs `ci.yml` on that commit, deploys the API if
+    `backend/` differs from what is *running*, and only then moves `main` and
+    pushes the tag in one atomic, non-forced push — which Vercel deploys the SPA
+    from. Five things about it are not visible in any one file:
+    - **The deploy check waits for the version, not for a `200`.** Before this,
+      any `200` passed — including one from the previous container still
+      answering during the swap — so a green deploy did not prove the new code
+      had served a request. `/health/live` now reports `version`, baked into the
+      image as `APP_VERSION`. **It must never be an App Service setting**, which
+      would override the baked value and make every deploy wait out its five
+      minutes and fail.
+    - **Terminus' `@HealthCheck(options)` defaults the object as a whole.**
+      `{ swaggerDocumentation: false }` alone leaves `noCache` undefined and
+      silently drops `Cache-Control: no-cache` — exactly what would let the deploy
+      check read a stale version. The controller restates `noCache: true`, and
+      `health.e2e-spec.ts` asserts the header.
+    - **A called workflow's `github` context is its caller's.** Inside a release,
+      `ci.yml` sees `event_name == 'workflow_dispatch'` and `ref == dev`, so its
+      image-build condition needs an input to tell the two apart, and its
+      concurrency key includes `github.workflow` or a manual CI run on `dev`
+      would cancel a release's.
+    - **Pushes made with `GITHUB_TOKEN` start no workflow** — and nothing
+      listens for one any more, which is why `deploy-backend.yml` lost its push
+      trigger and is *called* instead. Vercel is not a workflow and does see the
+      push; confirm it on the first release. The same token is also why `main`
+      **cannot be locked to the workflow**: on a personal-account repository
+      GitHub refuses the GitHub Actions app as a ruleset bypass actor (422), so
+      the ruleset on `main` forbids only deletion and force push. Never push to
+      `main` by hand — the next release detects it, nothing prevents it
+      (`08-deployment.md` §13.5).
+    - **The version lives in the tag only.** `package.json` versions are not
+      updated and mean nothing: writing them would mean committing to `main`
+      from the workflow, giving `main` a commit `dev` lacks and breaking the
+      next fast-forward. And **a squash-merge into `dev` needs a Conventional
+      title** — the thesis branch arrived as "Merge pull request #3 from …",
+      which versions as a patch under *Other* and says nothing.
 
 ---
 
@@ -4155,6 +4211,23 @@ the backend's. Only `VITE_`-prefixed variables reach the browser, every one of
 them is public, and `src/config/env.ts` is the only module allowed to read them.
 No path literal may appear outside `src/config/` — see §4.8.19.
 
+Releasing (from the repository root; needs `gh` authenticated — §4.12.15 and
+`docs/08-deployment.md` §13):
+
+```bash
+.github/scripts/release-version.sh        # preview: next version + notes, reads
+                                          #   git only, deploys nothing
+gh workflow run release.yml --ref dev     # ship dev: CI → API → main + tag →
+                                          #   Vercel → GitHub Release
+gh run watch                              # follow it
+gh workflow run deploy-backend.yml --ref dev -f version=v1.2.0
+                                          # roll the API back (or forward) to an
+                                          #   existing image; builds and migrates
+                                          #   nothing
+curl -s https://itinera-api.gospaleks.rs/api/v1/health/live
+                                          # which version production is running
+```
+
 Agent skills (from the repository root, not `backend/` — see §4.8.7):
 
 ```bash
@@ -4191,12 +4264,20 @@ itinera/
 │                         #   either project. Committed rather than living in
 │                         #   .git/hooks, which does not survive a clone;
 │                         #   activated by `npm install` in either project — see §7
-├─ .github/workflows/     # CI on dev + pull requests; CD on main only — §4.12
+├─ .github/workflows/     # CI on pull requests into dev; production ONLY via
+│  │                      #   release.yml — §4.12.15, ADR-0008
+│  ├─ release.yml         #   the one button: plan → ci → backend → move main +
+│  │                      #     tag atomically → GitHub Release. Run from dev
 │  ├─ ci.yml              #   both backend suites against real containers, the
-│  │                      #     frontend suite, and an openapi.json drift check
-│  └─ deploy-backend.yml  #   build → migrate WITH THAT IMAGE → deploy → health
-│                         #     check. The frontend has no workflow: Vercel's own
-│                         #     Git integration deploys it, and gives previews
+│  │                      #     frontend suite, and an openapi.json drift check;
+│  │                      #     also called by release.yml
+│  └─ deploy-backend.yml  #   called by release: build :vX.Y.Z → migrate WITH THAT
+│                         #     IMAGE → deploy → wait for that VERSION. By hand:
+│                         #     roll back to an existing image. The frontend has
+│                         #     no workflow: Vercel deploys main, and gives previews
+├─ .github/scripts/
+│  └─ release-version.sh  #   next version + notes from Conventional Commits;
+│                         #     safe to run locally as a preview
 ├─ .claude/skills/        # agent skills, committed — see docs/07-agent-skills.md
 │  ├─ mastra/             #   .agents/ holds the installer's copy and is ignored
 │  ├─ frontend-design/    #   consult BEFORE any styling work (phase 4)
@@ -4222,7 +4303,8 @@ itinera/
 │  │  ├─ 0004-measure-mcp-overhead-at-the-tool-boundary.md
 │  │  ├─ 0005-treat-mcp-tool-results-as-untrusted-input.md
 │  │  ├─ 0006-two-levels-of-human-control.md
-│  │  └─ 0007-one-registrable-domain-for-the-deployed-system.md
+│  │  ├─ 0007-one-registrable-domain-for-the-deployed-system.md
+│  │  └─ 0008-release-from-dev-with-one-workflow.md
 │  ├─ eval/              # measured results — README.md is written, the rest
 │  │  ├─ README.md       #   is generated by npm run eval:mcp and not hand-edited
 │  │  ├─ native-vs-mcp.md

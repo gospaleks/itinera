@@ -952,6 +952,12 @@ the same image that is about to be deployed, because putting them in the
 container entrypoint would race replicas and turn a failed migration into a
 crash loop that hides its own cause.
 
+Changes reach production through one workflow, `release.yml`, run from `dev`
+(ADR-0008): it versions the release from its Conventional Commits, deploys the
+API, waits until `/health/live` reports that version — the image carries it as
+`APP_VERSION` — and only then moves `main`, which is what Vercel deploys the SPA
+from. So the frontend cannot go live ahead of the backend it calls.
+
 ---
 
 ## 8. Data model

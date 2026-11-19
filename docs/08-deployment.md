@@ -3,12 +3,16 @@
 > How Itinera is deployed, why it is deployed that way, and the exact steps to
 > stand it up from nothing.
 >
-> Status: living document. Last updated 2026-08-31.
+> Status: living document. Last updated 2026-11-19.
 >
 > Read [`adr/0007`](adr/0007-one-registrable-domain-for-the-deployed-system.md)
 > first if you are changing a hostname. The domain layout is not cosmetic — it is
 > what keeps the refresh cookie working, and getting it wrong breaks
 > authentication silently rather than loudly.
+>
+> **To ship a change, read §13.** Production is reached through one workflow,
+> run from `dev` — never by merging into `main`
+> ([`adr/0008`](adr/0008-release-from-dev-with-one-workflow.md)).
 
 ---
 
@@ -22,9 +26,10 @@
 | Image registry | `ghcr.io/gospaleks/itinera/api` | Free and private; no Azure Container Registry to pay for |
 | SMTP | `gospaleks.rs` webmail, account `itinera@gospaleks.rs` | Nodemailer speaks plain SMTP; no provider SDK enters the tree |
 
-Branches: **`dev` is where work happens and never deploys. `main` deploys.**
-A merge into `main` triggers `deploy-backend.yml` for the API and Vercel's own
-Git integration for the SPA.
+Branches: **`dev` is where work happens and never deploys. `main` is what is
+deployed, and only `release.yml` moves it** — after the API is serving the new
+version, by fast-forwarding `main` to the released commit. That push is what
+Vercel's Git integration deploys the SPA from. The whole flow is §13.
 
 ### 1.1 The one rule
 
@@ -286,6 +291,12 @@ Notes that are not obvious:
   does not wait on a registry download.
 - **`VITE_MAPBOX_TOKEN` is a different credential** for a different purpose (the
   trip-detail map, rendered in the browser) and lives in the Vercel project.
+- **`APP_VERSION` is deliberately absent, and must stay absent.** It is baked
+  into the image by the release (§13). An application setting of that name
+  would override the baked value, every image would then report the same
+  version, and the deploy workflow — which waits for `/health/live` to report
+  the version it just deployed — would wait out its five minutes and fail on a
+  deployment that worked.
 
 ### 5.4 Custom domain and certificate
 
@@ -366,6 +377,14 @@ what the last step of `deploy-backend.yml` does, and by hand when something look
 wrong. Both probes skip the throttler, so neither can be rate-limited into
 looking unhealthy.
 
+`/health/live` also reports **which release is running** — `"version": "v1.4.0"`
+beside `status` — and the deploy workflow waits for that value rather than for a
+`200` (§13). A quick way to see what production is:
+
+```bash
+curl -s https://itinera-api.gospaleks.rs/api/v1/health/live
+```
+
 ---
 
 ## 7. Vercel
@@ -373,6 +392,15 @@ looking unhealthy.
 The SPA deploys through Vercel's own Git integration — no workflow file. That
 buys preview deployments on every pull request, which a GitHub Actions build
 would not.
+
+Production deploys when `main` moves, and `main` moves only at the end of a
+release (§13) — after the API is already serving the new version, so the SPA can
+never go live ahead of the backend it calls. That push is made by the workflow
+with `GITHUB_TOKEN`. GitHub does not start *workflows* for such a push, but
+Vercel is not a workflow: its GitHub App receives the push like any other, and
+the commits it carries are the author's own. **Confirm a production deployment
+appears in Vercel after the first release**; if one ever does not, ADR-0008
+names the fallback.
 
 Project settings:
 
@@ -431,9 +459,34 @@ Repository **variables**:
 workflow requests `packages: write` for it. Nothing else is needed — the
 `read:packages` PAT from §5.2 lives in App Service, not here.
 
-The workflow uses a `production` environment. Adding a required reviewer to it
-in the repository settings turns every merge to `main` into a manual approval,
-which is worth doing before the defence and not before that.
+The deploy job uses a `production` environment (created as `Production`;
+GitHub matches environment names without regard to case). Adding a required
+reviewer to it turns every backend deploy into a second, explicit approval.
+With one person both pressing **Release** and approving, that is a confirmation
+dialog rather than a review, so it is not configured.
+
+`release.yml` needs no secret of its own. It asks for `contents: write` to push
+`main` and the tag, and passes the repository's secrets on to
+`deploy-backend.yml` with `secrets: inherit`.
+
+One repository **ruleset** protects `main` — *"main: no deletion, no force
+push"*, created 2026-11-19. Repository settings are not in git, so this is the
+command that recreates it:
+
+```bash
+gh api repos/gospaleks/itinera/rulesets --method POST --input - <<'EOF'
+{
+  "name": "main: no deletion, no force push",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/heads/main"], "exclude": [] } },
+  "rules": [ { "type": "deletion" }, { "type": "non_fast_forward" } ],
+  "bypass_actors": []
+}
+EOF
+```
+
+It deliberately does **not** restrict who may update `main` — why is §13.5.
 
 ---
 
@@ -545,12 +598,21 @@ exactly the state the first deploy expects.
 
 ### Step 7 — Deploy the API
 
-Merge `dev` into `main`, or run **Deploy backend** manually from the Actions tab.
+Run **Release** from `dev` (§13) — Actions → Release → Run workflow, or
+`gh workflow run release.yml --ref dev`. With no tag in the repository yet it cuts
+`v1.0.0`.
 
-The workflow checks its configuration, builds the image, **runs the migrations
-with that same image**, deploys it, then waits for `/health/live` and finally
-asserts `/health/ready`. When it goes green the API is live and the database has
-its schema, `postgis` and `vector` included.
+The release runs CI, then the backend deploy: it checks its configuration,
+builds the image, **runs the migrations with that same image**, deploys it,
+waits until `/health/live` reports `v1.0.0`, and finally asserts
+`/health/ready`. When that goes green the API is live and the database has its
+schema, `postgis` and `vector` included. Then `main` moves and the tag is
+pushed.
+
+Do steps 1–6 first: the release refuses to build anything until the three
+values from steps 3 and 5 exist, but Vercel (step 8) is only connected
+afterwards, so the first release's frontend half has nowhere to go yet. That is
+harmless — step 8's first deploy picks up `main` as the release left it.
 
 If it fails, read §10 — the failure is almost always one of four things.
 
@@ -593,7 +655,8 @@ Four causes account for almost everything, and each has a distinctive symptom.
 |---|---|---|
 | Deploy step fails with **401** and no useful message | SCM basic auth disabled | §5.5 — the two commands, then download the publish profile **again** |
 | Workflow stops immediately, naming a secret or variable | Step 3 incomplete | Add it; nothing was built or migrated |
-| Health check loops 30 times on **503**, then fails | The container is not starting | `az webapp log tail --name $APP --resource-group $RG`. Usually a missing or invalid application setting — the process validates its whole environment at boot and exits rather than running degraded |
+| Wait step loops 30 times on `unreachable`, then fails | The container is not starting | `az webapp log tail --name $APP --resource-group $RG`. Usually a missing or invalid application setting — the process validates its whole environment at boot and exits rather than running degraded |
+| Wait step loops 30 times on the **previous** version (or one that never changes) | Either the new container is not starting and the old one is still serving, or an `APP_VERSION` application setting is overriding the baked one | Logs as above; and `az webapp config appsettings list` must not contain `APP_VERSION` (§5.3) |
 | Health check fails on TLS or DNS, deploy step green | Step 6 not finished, or the record is proxied | Grey cloud, and confirm the certificate is bound |
 
 Two more that show up later rather than at deploy time:
@@ -612,11 +675,11 @@ Two more that show up later rather than at deploy time:
 - **Infrastructure.** No Terraform, no Bicep. One Web App, one plan, one Neon
   project, created once; a description of them in a language nobody on this
   project will run twice is more code to keep true than it saves.
-- **Rollback.** Every image is tagged with its commit SHA, so rolling back is
-  re-running `deploy-backend.yml` from an earlier commit, or setting the image
-  by hand. A migration is not rolled back — the Drizzle migrations here are
-  additive, and a down-migration nobody has ever run is worse than an honest
-  forward fix.
+- **Choosing to roll back.** Doing it is one command (§13.4) — every image is
+  tagged with its release version and nothing is rebuilt. Deciding when is a
+  person's call; nothing watches the deployment and reverts it. A migration is
+  not rolled back — the Drizzle migrations here are additive, and a
+  down-migration nobody has ever run is worse than an honest forward fix.
 - **Secret rotation.** Changing a JWT secret invalidates every live session,
   which is the intended effect and is a decision, not a maintenance task.
 - **The frontend's own workflow.** Vercel's Git integration already does it.
@@ -631,8 +694,138 @@ Two more that show up later rather than at deploy time:
 | GHCR | free |
 | Google Gemini | free tier: chat 5 req/min and **20/day**, lite 15/min |
 
-The binding constraint on a live demo is not money, it is the **20 chat requests
-per day** (CLAUDE.md §4.11.3). Plan a defence around that number, and use
-`?stream=<scenario>` on `/chat` — the scripted transport, dev-only and absent
-from the production bundle — for anything that is about the interface rather
-than about the model.
+The binding constraint on using the deployed system is not money, it is the
+**20 chat requests per day** (CLAUDE.md §4.11.3). Use `?stream=<scenario>` on
+`/chat` — the scripted transport, dev-only and absent from the production
+bundle — for anything that is about the interface rather than about the model.
+
+---
+
+## 13. Releases and versions
+
+Added 2026-11-19, after the thesis was defended, so that a change can be shipped
+safely by whoever maintains the project next. The decision and the alternatives
+are [ADR-0008](adr/0008-release-from-dev-with-one-workflow.md).
+
+### 13.1 Shipping a change
+
+Work lands on `dev` as before. When `dev` should go to production:
+
+```bash
+gh workflow run release.yml --ref dev     # or: Actions → Release → Run workflow
+gh run watch                              # follow it
+```
+
+There is no pull request into `main`, and there must not be one: `main` is moved
+only by this workflow. It does, in order:
+
+| Job | What it does | Refuses when |
+|---|---|---|
+| `plan` | Pins the commit (the head of `dev` when the button was pressed), computes the version, asks the API which version it is running | not run from `dev`; nothing new since the last tag; `main` holds a commit `dev` does not |
+| `ci` | `ci.yml` against exactly that commit | any check fails |
+| `backend` | `deploy-backend.yml`: build `:vX.Y.Z`, migrate with that image, deploy, wait for `/health/live` to report `vX.Y.Z`, then `/health/ready` | the image does not build, the migration fails, the version never answers |
+| `publish` | One atomic push: `main` fast-forwarded to the commit **and** the tag. Vercel deploys the SPA from it. Then the GitHub Release with notes | the push is not a fast-forward |
+
+`backend` is **skipped** when nothing under `backend/` (or the deploy workflow)
+changed since the version that is *running* — read from `/health/live`, not from
+the previous tag, so a rollback is accounted for. An unreachable API, a `dev`
+build or an unknown version all mean "deploy".
+
+The plan job's summary page shows the version, the running version and the
+notes before anything is deployed. To preview them without running anything:
+
+```bash
+.github/scripts/release-version.sh        # from the repository root; reads git only
+```
+
+### 13.2 How the version is decided
+
+From the Conventional Commit subjects since the newest `vX.Y.Z` tag:
+
+| Commits since the last tag | Next version |
+|---|---|
+| any `type!:` subject, or a `BREAKING CHANGE:` footer | major — `v1.4.2` → `v2.0.0` |
+| otherwise any `feat:` | minor — `v1.4.2` → `v1.5.0` |
+| otherwise anything — `fix`, `docs`, `refactor`, `ci`… | patch — `v1.4.2` → `v1.4.3` |
+| no tag exists yet | `v1.0.0` |
+
+A documentation-only release still gets a patch version, so `main` always points
+at a tag. **One version covers the whole system**; the two projects share one
+wire contract and are released together. `package.json` `version` fields are not
+the release version and are not updated — writing them would mean committing to
+`main` from the workflow, which breaks the fast-forward (ADR-0008).
+
+**A squash-merge into `dev` must keep a Conventional title.** GitHub's default,
+"Merge pull request #3 from …", is how the thesis branch arrived: it versions as
+a patch and appears in the notes under *Other* as a line that says nothing. Edit
+the title when squashing, or merge with a merge commit — whose individual
+commits the script then reads.
+
+### 13.3 Where the version lives
+
+- **The git tag** — the source of truth.
+- **The GitHub Release** — notes grouped as *Breaking changes / Features /
+  Fixes / Other*, with a compare link. This is the changelog; there is no
+  `CHANGELOG.md`.
+- **The image** — `ghcr.io/gospaleks/itinera/api:vX.Y.Z`, beside `:<sha>` and
+  `:latest`. Only releases that deployed the backend have one.
+- **The running API** — `GET /health/live` answers `"version"`. The release
+  passes it to `docker build` as `APP_VERSION` and the `Dockerfile` bakes it in
+  as `ENV`, so an image always reports its own version — including after a
+  rollback. That is also why it must never be an App Service setting (§5.3).
+
+After a release that skipped the backend, `/health/live` still reports the
+earlier version. That is accurate: it names the build that is running.
+
+### 13.4 Rolling back
+
+The API, to any version that has an image:
+
+```bash
+gh workflow run deploy-backend.yml --ref dev -f version=v1.2.0
+```
+
+Nothing is built and nothing is migrated (§11). The workflow checks the image
+exists first — a release that did not touch `backend/` built none, and the
+message then says so — and waits for `/health/live` to report the version, as a
+release does.
+
+The SPA: Vercel → Deployments → the previous production deployment →
+**Instant Rollback**.
+
+Neither moves `main` or a tag. The fix then ships as the next release, which
+compares against what is running and therefore redeploys the backend.
+
+### 13.5 What protects `main`, and what does not
+
+**Enforced** by the ruleset in §8: `main` cannot be deleted, and nothing can
+force-push it. So `main` can only ever move *forward* — the history of releases
+cannot be rewritten, by a person or by a workflow.
+
+**Not enforced:** *who* moves it. A hand-made fast-forward push to `main`, or a
+pull request merged into it, is still accepted — the frontend would then deploy
+from an unreleased commit with no tag and no backend deploy behind it. What
+catches it is the next release, whose `plan` job refuses when `main` holds a
+commit `dev` lacks; it is detected, not prevented. So the rule stays a working
+agreement: **never push to `main`, never open a pull request into it.**
+
+Restricting updates to the release workflow was tried first and **GitHub
+refuses it on a repository owned by a personal account**: the GitHub Actions
+app (id 15368) cannot be a bypass actor there — *"Actor GitHub Actions
+integration must be part of the ruleset source or owner organization"* (422) —
+and without a bypass the release's own `GITHUB_TOKEN` push would be blocked,
+*after* the backend had already deployed. The two ways to get it, if it is ever
+wanted:
+
+- **A deploy key with write access** as the only bypass actor
+  (`actor_type: DeployKey`), its private half in a secret the `publish` job
+  checks out with (`actions/checkout` `ssh-key:`). Then nobody but the release
+  can move `main`. The cost is a long-lived credential that can push to *any*
+  branch and bypasses the ruleset — declined on 2026-11-19 for a
+  single-maintainer repository.
+- **Moving the repository into an organization**, where the GitHub Actions app
+  can bypass and no new credential is needed.
+
+**Pull requests into `dev`** run CI. Pushing straight to `dev` does not, so a
+broken `dev` is found by the next release, which refuses before building
+anything.

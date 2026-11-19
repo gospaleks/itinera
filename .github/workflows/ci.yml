@@ -1,7 +1,8 @@
 # Continuous integration.
 #
-# Runs on every push to `dev` and on every pull request that targets `dev` or
-# `main`. It does NOT deploy — that is deploy-backend.yml, on `main` alone.
+# Runs on pull requests into `dev`, by hand, and — the run that gates
+# production — as the first thing release.yml does, against the exact commit it
+# is about to release. It deploys nothing.
 #
 # The two projects are independent npm projects with nothing shared but the wire
 # contract (CLAUDE.md §4.9.1), so they are two jobs rather than one with two
@@ -14,21 +15,34 @@ on:
   # Deliberately NOT on push to `dev`. The full run builds the PostGIS image and
   # drives both backend suites against real containers, which is minutes — too
   # long to pay on every push to a working branch. The gate that matters is the
-  # pull request into `main`, because that is the only branch that deploys.
+  # release, because that is the only way anything reaches `main`.
   #
-  # The cost is that a broken `dev` stays undetected until its pull request.
-  # That is the intended trade: `dev` is a working branch, `main` is the one
-  # nothing reaches unchecked.
+  # The cost is that a broken `dev` stays undetected until it is released, and
+  # the release then refuses before building anything. That is the intended
+  # trade: `dev` is a working branch, `main` is the one nothing reaches
+  # unchecked. No pull request targets `main` any more (ADR-0008), so `main` is
+  # not listed.
   pull_request:
-    branches: [dev, main]
+    branches: [dev]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      skip-image-build:
+        description: Skip building the production image (the caller builds it).
+        type: boolean
+        default: false
 
 # A new commit on an open pull request cancels the run still checking the
 # previous one — `github.ref` is the pull request's merge ref, so the group is
 # per pull request. Deploys are unaffected: they never run from here and
 # `deploy-backend.yml` has its own group, which does not cancel.
+#
+# `github.workflow` is in the key because a called workflow's `github` context
+# is its CALLER's: run from release.yml, this is "Release" and the ref is
+# `refs/heads/dev`. Without it a manual CI run on `dev` and a release's CI would
+# share a group, and the newer would cancel the one gating a deployment.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -203,25 +217,24 @@ jobs:
           npm run postman:export
           git diff --exit-code -- openapi.json postman/
 
-      # Proves the artifact the deploy workflow will build actually builds,
-      # BEFORE the merge that deploys it rather than after.
+      # Proves the production image builds. Only on a manual run.
       #
-      # Only on a pull request into `main`, which is the same trade the trigger
-      # at the top of this file makes: `main` is the branch nothing reaches
-      # unchecked, `dev` is a working branch. This step is by far the slowest in
-      # the run — it has no cache at all, where deploy-backend.yml builds the
-      # identical context through buildx with `type=gha` — so paying it on every
-      # pull request into `dev` costs minutes of feedback for a Dockerfile that
-      # changes a few times a phase.
+      # Not on a pull request into `dev`: this step is by far the slowest in the
+      # run — it has no cache at all — so paying it on every pull request costs
+      # minutes of feedback for a Dockerfile that rarely changes.
       #
-      # `github.base_ref` is the branch a pull request TARGETS, and it is empty
-      # on any other event — hence the second clause, so a manual run is always
-      # the full check.
+      # Not inside a release either, which passes `skip-image-build`: the very
+      # next job, deploy-backend.yml, builds the identical context through
+      # buildx with `type=gha` and does so BEFORE it migrates anything, so a
+      # broken Dockerfile already fails there with nothing changed. Building it
+      # here too would prove the same thing twice, uncached.
       #
-      # The cost is stated rather than hidden: a Dockerfile broken on `dev` is
-      # caught by the pull request into `main`, not by the one that broke it.
+      # A called workflow sees its caller's event, so inside a release
+      # `github.event_name` is `workflow_dispatch` too — the input is what tells
+      # the two apart. On a direct manual run the input is unset, `!null` is
+      # true, and the image is built.
       - name: build the production image
-        if: github.base_ref == 'main' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.skip-image-build
         working-directory: .
         run: docker build -t itinera-api:ci ./backend
 
