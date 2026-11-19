@@ -38,7 +38,7 @@
                 "live"
               ]
             },
-            "description": "Reports that the process is running and able to answer. Deliberately checks no dependency: a liveness probe that fails because the database is down invites a restart that cannot fix anything."
+            "description": "Reports that the process is running and able to answer, and which release it is. Deliberately checks no dependency: a liveness probe that fails because the database is down invites a restart that cannot fix anything."
           }
         },
         {

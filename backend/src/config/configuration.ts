@@ -16,6 +16,8 @@ export interface AppConfiguration {
     corsOrigins: string[];
     /** Reverse-proxy hops to trust. `0` means Express's `trust proxy` stays off. */
     trustProxy: number;
+    /** The release tag this build is, e.g. `v1.4.0`; `dev` outside a release build. */
+    version: string;
   };
   database: {
     url: string;
@@ -97,6 +99,7 @@ export function buildConfiguration(env: Env): AppConfiguration {
       frontendUrl: env.FRONTEND_URL,
       corsOrigins: env.CORS_ORIGINS,
       trustProxy: env.TRUST_PROXY,
+      version: env.APP_VERSION,
     },
     database: {
       url: env.DATABASE_URL,

@@ -111,3 +111,30 @@ describe('EnvSchema — mcp variables', () => {
     expect(() => validateEnv(raw)).toThrow('MAPBOX_ACCESS_TOKEN');
   });
 });
+
+describe('EnvSchema — release version', () => {
+  it('defaults to dev, so a clone boots without knowing about releases', () => {
+    const config = buildConfiguration(validateEnv(validRawEnv()));
+
+    expect(config.app.version).toBe('dev');
+  });
+
+  it('carries a baked-in release tag through unchanged', () => {
+    const raw = validRawEnv();
+    raw.APP_VERSION = 'v1.4.0';
+
+    const config = buildConfiguration(validateEnv(raw));
+
+    expect(config.app.version).toBe('v1.4.0');
+  });
+
+  it('rejects an empty value rather than reporting a blank version', () => {
+    // An empty build argument is a broken release build, not a decision to be
+    // unversioned. Reporting "" would make the deploy check fail with nothing
+    // pointing at why.
+    const raw = validRawEnv();
+    raw.APP_VERSION = '';
+
+    expect(() => validateEnv(raw)).toThrow('APP_VERSION');
+  });
+});

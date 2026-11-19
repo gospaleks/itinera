@@ -95,6 +95,24 @@ export const EnvSchema = z
      */
     TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
 
+    /**
+     * The release this process was built as — `v1.4.0` — reported by
+     * `GET /health/live`. `dev` anywhere that is not a release build.
+     *
+     * Set by the image, never by hand. The release workflow passes it to
+     * `docker build` as a build argument and the Dockerfile bakes it in as
+     * `ENV`, so a rolled-back image reports its own version rather than the
+     * newest one. An application setting of the same name on the host would
+     * override the baked value and make every image claim one version — and
+     * the deploy workflow, which waits for `/health/live` to report the version
+     * it just deployed, would then wait for ever. See `docs/08-deployment.md` §13.
+     *
+     * Deliberately not pattern-checked. A malformed value is caught by that same
+     * wait, and refusing to boot over the spelling of a label would turn a
+     * cosmetic mistake into an outage.
+     */
+    APP_VERSION: z.string().min(1).default('dev'),
+
     // ─── database ───────────────────────────────────────────────────
     DATABASE_URL: postgresUrl,
     // Required only under NODE_ENV=test; see the cross-field checks below.

@@ -529,6 +529,21 @@ other is a failure part-way through the agent stream, in §6.2.
 database is down invites a restart that cannot fix anything. It stays 200 through
 a database outage.
 
+`/health/live` also names the release that is running — the one field outside
+Terminus' shape, added 2026-11-19 (ADR-0008):
+
+```jsonc
+// GET /health/live — 200 OK, Cache-Control: no-cache, no-store, must-revalidate
+{ "status": "ok", "info": {}, "error": {}, "details": {}, "version": "v1.0.0" }
+```
+
+`version` is the release tag the image was built as, and `dev` from any build
+that is not a release. The deploy workflow waits for it to equal the version it
+just deployed, which is how it tells the new container from the old one still
+answering — so the response must never be cached, and an e2e spec asserts the
+header. It is public, like the route: it names a tag and nothing else.
+`/health/ready` does not carry it.
+
 `/health/ready` checks the database and SMTP, reported under the keys `database`
 and `smtp` so the failing dependency is identifiable. Indicator messages are
 deliberately generic — a driver or SMTP error carries the host, port, database

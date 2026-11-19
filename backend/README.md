@@ -240,7 +240,7 @@ changes, both change.
 
 | Group | Variables |
 |---|---|
-| Application | `NODE_ENV`, `PORT`, `API_URL`, `FRONTEND_URL`, `CORS_ORIGINS` |
+| Application | `NODE_ENV`, `PORT`, `API_URL`, `FRONTEND_URL`, `CORS_ORIGINS`, `TRUST_PROXY`, `APP_VERSION` (baked into release images — never set on the host; `docs/08-deployment.md` §13) |
 | Database | `DATABASE_URL`, `DATABASE_URL_TEST` |
 | Authentication | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `ARGON2_MEMORY_COST`, `ARGON2_TIME_COST`, `ARGON2_PARALLELISM` |
 | Tokens | `EMAIL_VERIFICATION_TTL_HOURS`, `PASSWORD_RESET_TTL_MINUTES` |

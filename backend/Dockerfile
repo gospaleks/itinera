@@ -107,6 +107,18 @@ USER node
 # process reads at runtime.
 RUN npx --yes --package=@mapbox/mcp-server@0.14.0 -- node -e "0"
 
+# ─── the release this image is ───────────────────────────────────────────────
+# Passed by `release.yml` as `--build-arg APP_VERSION=v1.4.0` and reported by
+# `GET /health/live`, which is how the deploy workflow tells the new container
+# from the old one still answering (docs/08-deployment.md §13). Baked in as ENV
+# rather than set on the host, so a rolled-back image reports its own version.
+#
+# Declared this late on purpose: every RUN after an ARG sees it, so a changing
+# version would otherwise invalidate the npx cache layer above on every release.
+# A build without the argument — `ci.yml`, or by hand — is `dev`.
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
+
 EXPOSE 3000
 
 # Migrations are deliberately **not** part of the entrypoint. A restarting
