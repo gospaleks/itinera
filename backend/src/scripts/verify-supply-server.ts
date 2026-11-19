@@ -190,12 +190,21 @@ function payloadOf(json: unknown): Record<string, unknown> {
   }
 }
 
+/**
+ * A decade out, for the reason `travel-supply.server.spec.ts` gives at its own
+ * `STAY_QUERY`: the server reads the real clock and refuses a past check-in, so
+ * the `2026-09-10` this was written with stopped working the day it passed. A
+ * fixed far-future date stays in the last lead-time band for years, so the
+ * catalogue's answers do not drift the way a today-relative date would make them.
+ */
+const CHECK_IN = '2036-09-10';
+
 /** A search the seeded catalogue is known to answer. */
 const STAY_ARGS = [
   '--tool-arg',
   'destination=Niš',
   '--tool-arg',
-  'checkIn=2026-09-10',
+  `checkIn=${CHECK_IN}`,
   '--tool-arg',
   'nights=2',
   '--tool-arg',
@@ -498,7 +507,7 @@ function verifyCall(): void {
     '--tool-arg',
     `optionId=${bookable.id}`,
     '--tool-arg',
-    'checkIn=2026-09-10',
+    `checkIn=${CHECK_IN}`,
     '--tool-arg',
     'nights=2',
   );
@@ -518,7 +527,7 @@ function verifyCall(): void {
     '--tool-arg',
     `optionId=${bookable.id}`,
     '--tool-arg',
-    'checkIn=2026-09-10',
+    `checkIn=${CHECK_IN}`,
     '--tool-arg',
     'nights=2',
     '--tool-arg',

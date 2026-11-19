@@ -92,10 +92,20 @@ function payloadOf(json: unknown): Record<string, unknown> {
   return text ? (JSON.parse(text) as Record<string, unknown>) : {};
 }
 
-/** A search that the seeded catalogue is known to answer. */
+/**
+ * A search that the seeded catalogue is known to answer.
+ *
+ * The check-in is a decade out, on purpose. The demo binding reads the real
+ * clock — over stdio there is no other — and the catalogue refuses a check-in
+ * in the past, so the `2026-09-10` this spec was written with turned six tests
+ * red the day it passed, with no change to any code. A date relative to today
+ * would never expire but would move the season under the catalogue every day;
+ * a fixed far-future one stays in the last lead-time band
+ * (`LEAD_TIME_BANDS`, 90+ days) for years, so every answer stays the same.
+ */
 const STAY_QUERY = {
   destination: 'Niš',
-  checkIn: '2026-09-10',
+  checkIn: '2036-09-10',
   nights: 2,
   guests: 2,
 };
