@@ -22,37 +22,53 @@ Informatics:
 > — supervisor: prof. dr Dragan Stojanović
 
 The MCP integration is the contribution; travel planning is the vehicle for
-demonstrating it.
+demonstrating it. **The full thesis text (in Serbian) is
+[`docs/thesis/zavrsni-rad.pdf`](docs/thesis/zavrsni-rad.pdf).**
+
+**Stack:** NestJS 11 · Mastra · Model Context Protocol · Gemini · PostgreSQL 18
+(PostGIS, pgvector) · React 19 · Vite · shadcn/ui · Mapbox
+
+![A saved five-day plan for Lisbon: the itinerary beside a map of its stops](docs/thesis/figures/screenshots/5-05-plan-na-mapi.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/thesis/figures/screenshots/5-08-izbor-smestaja.png" alt="The agent pauses and offers four accommodation options to choose from"></td>
+    <td width="50%"><img src="docs/thesis/figures/screenshots/5-09-odobrenje.png" alt="The agent asks for approval before writing to the traveller's saved preferences"></td>
+  </tr>
+  <tr>
+    <td><b>Which of these?</b> The agent pauses a search and the traveller picks the option.</td>
+    <td><b>May I?</b> Nothing durable is written until the traveller approves it.</td>
+  </tr>
+</table>
 
 ---
 
 ## Status
 
-**Phases 1 through 5 of 6 are complete.** The application runs end to end: a
-traveller signs in, plans a trip in conversation with an agent that calls tools
-over MCP, chooses between accommodation options the agent offers, approves what
-gets written, and sees the result on a map and in a list of bookings.
+**Complete, and defended in November 2026.** The project is now in maintenance.
+The application runs end to end: a traveller signs in, plans a trip in
+conversation with an agent that calls tools over MCP, chooses between
+accommodation options the agent offers, approves what gets written, and sees the
+result on a map and in a list of bookings.
 
-| Phase | Scope | State |
-|---|---|---|
-| 1 | Backend skeleton, full authentication, email, API documentation | complete |
-| 2 | Agent core: streaming chat, memory, native tools, scope guardrail | complete |
-| 3 | MCP: Mapbox client, `travel-profile` server, approval gate, measurement | complete |
-| 4 | Frontend: chat, agent steps, approval cards, map and itinerary, profile | complete |
-| 5 | `travel-supply` server, option selection via suspend/resume, bookings | complete |
-| 6 | Evaluation, measurement, security demonstration, thesis writing | next |
+| Phase | Scope |
+|---|---|
+| 1 | Backend skeleton, full authentication, email, API documentation |
+| 2 | Agent core: streaming chat, memory, native tools, scope guardrail |
+| 3 | MCP: Mapbox client, `travel-profile` server, approval gate, measurement |
+| 4 | Frontend: chat, agent steps, approval cards, map and itinerary, profile |
+| 5 | `travel-supply` server, option selection via suspend/resume, bookings |
+| 6 | Evaluation, measurement, security demonstration, thesis writing |
 
-Roughly: **27 HTTP paths / 35 operations**, **995 backend specs** and 70
-frontend ones, two custom MCP servers, and seven architecture decision records.
+How each phase was built and why is in [`docs/plans/`](docs/plans/); the
+decisions that shaped it are in [`docs/adr/`](docs/adr/).
 
-Work happens on **`dev`**, which is the default branch. **`main` is the deploy
-branch** — merging into it builds the API image, migrates the database with that
-same image, deploys it to Azure App Service and waits for its health probes,
-while Vercel deploys the SPA from the same commit. The runbook is
-[`docs/08-deployment.md`](docs/08-deployment.md).
-
-Current progress is tracked in [`CLAUDE.md`](CLAUDE.md) §4; how each phase was
-built and why is in [`docs/plans/`](docs/plans/).
+Work happens on **`dev`**, which is the default branch. **`main` is moved only
+by the Release workflow**: it runs CI on the head of `dev`, deploys the API to
+Azure App Service and waits until the new version is serving, then advances
+`main` and tags the release `vX.Y.Z`, and Vercel deploys the SPA from `main`.
+The runbook is [`docs/08-deployment.md`](docs/08-deployment.md), and the
+reasoning is [ADR-0008](docs/adr/0008-release-from-dev-with-one-workflow.md).
 
 ---
 
@@ -204,3 +220,10 @@ entirely — and the agent then says it cannot search for stays because the tool
 is absent, not because it was told to say so.
 
 No real money and no real reservations are involved at any point.
+
+---
+
+## License
+
+All rights reserved. The source is published so it can be read; no licence to
+use, copy, modify or redistribute it is granted.
