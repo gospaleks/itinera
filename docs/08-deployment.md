@@ -289,8 +289,18 @@ Notes that are not obvious:
   is the one every spec in the suite runs in. The `Dockerfile` warms the npx
   cache for `@mapbox/mcp-server@0.14.0` so the first chat turn needing a map
   does not wait on a registry download.
-- **`VITE_MAPBOX_TOKEN` is a different credential** for a different purpose (the
-  trip-detail map, rendered in the browser) and lives in the Vercel project.
+- **`VITE_MAPBOX_TOKEN` should be a different credential** for a different
+  purpose (the trip-detail map, rendered in the browser) and lives in the
+  Vercel project. It is public by construction — it ships in the JavaScript
+  bundle whether or not the repository is — so the defence is a **URL
+  restriction** to `https://itinera.gospaleks.rs` on that token
+  (account.mapbox.com → Tokens). That only works if the two tokens really are
+  two: a restriction is checked against the `Referer` header, which the backend's
+  MCP subprocess does not send, so restricting a token the API also uses breaks
+  every map tool with nothing in the UI to say why. Mapbox also refuses a URL
+  restriction on the account's *default* public token, so the browser token has
+  to be a newly created one. Development used one token for both as of
+  2026-12-01.
 - **`APP_VERSION` is deliberately absent, and must stay absent.** It is baked
   into the image by the release (§13). An application setting of that name
   would override the baked value, every image would then report the same
@@ -511,8 +521,9 @@ on the MCP v1 SDK line (`02-tech-stack.md` §2.3), so a bot "fixing" it would
 cross hard rule 5 and fail `mcp-sdk-boundary.spec.ts`. Every bump goes through
 a person, the same as an added dependency.
 
-Two settings GitHub offers only for a **public** repository. Turn them on once
-it is one:
+The repository is **public since 2026-12-01**, which unlocked two settings
+GitHub offers only for a public repository. Both are on, and the first scan of
+the full history raised no secret-scanning alert:
 
 - *Settings → Code security* → **secret scanning** and **push protection**. A
   private repository answers `422 Secret scanning is not available`.
