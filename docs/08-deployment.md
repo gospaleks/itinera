@@ -488,6 +488,40 @@ EOF
 
 It deliberately does **not** restrict who may update `main` — why is §13.5.
 
+The `production` environment accepts deployments **from `dev` only** (set
+2026-12-01). Every legitimate path already runs there — `release.yml` is
+dispatched with `--ref dev` and calls `deploy-backend.yml` on that ref, and a
+rollback is `gh workflow run deploy-backend.yml --ref dev`. So the policy changes
+nothing for them and refuses the environment's secrets — the publish profile
+and the production `DATABASE_URL` — to a run from any other branch. Recreate it
+with:
+
+```bash
+gh api -X PUT repos/gospaleks/itinera/environments/production --input - <<'EOF'
+{ "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true } }
+EOF
+gh api -X POST repos/gospaleks/itinera/environments/production/deployment-branch-policies \
+  -f name=dev -f type=branch
+```
+
+**Dependabot alerts are on; Dependabot security *updates* are deliberately
+off.** An alert is information. An automatic pull request is a version bump, and
+several pins here are exact on purpose: `@mastra/mcp@1.15.0` is the last release
+on the MCP v1 SDK line (`02-tech-stack.md` §2.3), so a bot "fixing" it would
+cross hard rule 5 and fail `mcp-sdk-boundary.spec.ts`. Every bump goes through
+a person, the same as an added dependency.
+
+Two settings GitHub offers only for a **public** repository. Turn them on once
+it is one:
+
+- *Settings → Code security* → **secret scanning** and **push protection**. A
+  private repository answers `422 Secret scanning is not available`.
+- *Settings → Actions → General* → fork pull request workflows → **require
+  approval for all outside collaborators**. `ci.yml` triggers on
+  `pull_request`, never `pull_request_target`, so a fork's run gets no secrets
+  and a read-only token either way. The approval stops strangers from running
+  arbitrary code on Actions runners.
+
 ---
 
 ## 9. First deployment, step by step
