@@ -569,7 +569,11 @@ development database: `jest` sets `NODE_ENV=test`, `@nestjs/config` does not
 override an already-set variable, and `drizzle.provider.ts` keys on it. If `backend/.env`
 is missing, copy `.env.example` and generate the two JWT secrets with
 `node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"`;
-they must differ from each other or the process refuses to start.
+they must differ from each other or the process refuses to start. **`MAIL_HOST`
+must be `127.0.0.1`, not `localhost`**, since `nodemailer` 10. A `.env` copied
+before 2026-12-02 still has the old value, and on a network whose DNS server
+stalls on `localhost` the mail specs then fail with no error beyond "saw 0
+messages" (`docs/02-tech-stack.md` §4.3).
 
 The e2e suite runs **serially** (`maxWorkers: 1`) and with rate limiting
 **disabled** by a DI override in `test/support/test-app.ts` — both deliberate,

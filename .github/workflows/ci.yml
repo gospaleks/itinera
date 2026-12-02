@@ -140,7 +140,7 @@ jobs:
           DATABASE_URL_TEST=postgresql://itinera:itinera@localhost:5432/itinera_test
           JWT_ACCESS_TTL=15m
           JWT_REFRESH_TTL=7d
-          MAIL_HOST=localhost
+          MAIL_HOST=127.0.0.1
           MAIL_PORT=1025
           MAIL_SECURE=false
           MAIL_FROM_NAME=Itinera

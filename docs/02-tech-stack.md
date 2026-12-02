@@ -147,7 +147,7 @@ thesis off the standard it claims to implement.
 | Package | Pinned | Note |
 |---|---|---|
 | `@mastra/mcp` | **1.15.0** | **Not `latest`.** The last version on the v1 SDK line — see below |
-| `@modelcontextprotocol/sdk` | 1.30.0 | Already a transitive dependency of both `@mastra/core` and `@mastra/mcp`; declared directly so the tree cannot be moved off `1.x` without editing `package.json` |
+| `@modelcontextprotocol/sdk` | 1.30.0 → **1.32.0** (§4.3) | Already a transitive dependency of both `@mastra/core` and `@mastra/mcp`; declared directly so the tree cannot be moved off `1.x` without editing `package.json` |
 
 Everything deduplicates onto a single `@modelcontextprotocol/sdk@1.30.0` — the
 copy `@mastra/core@1.57.0` was already resolving to. The install added 61 lines
@@ -638,12 +638,15 @@ globally.
 
 | Override | Advisory | Why no direct upgrade | Reachability | Remove when |
 |---|---|---|---|---|
-| `@nestjs/swagger` › `js-yaml` → `5.2.3` | GHSA-pm4m-ph32-ghv5, high — exponential parsing time on flow collections, a DoS | `@nestjs/swagger@11.4.6` depends on exactly `5.2.1`, not a range, so npm cannot resolve to the patched 5.2.3 on its own | None. The single call site is `jsyaml.dump()` in `swagger-module.js`, serving `/api/docs-yaml`. Nothing in the dependency parses YAML, let alone attacker-supplied YAML | `@nestjs/swagger` releases against `js-yaml >= 5.2.2` |
 | `@esbuild-kit/core-utils` › `esbuild` → `^0.25.12` | GHSA-67mh-4wv8-2f99, moderate — the esbuild dev server answers requests from any origin | `drizzle-kit@0.31.10` is the latest stable release and still declares the deprecated `@esbuild-kit/esm-loader`, even though it already ships `esbuild@0.25.12` and `tsx` directly. Only the `1.0.0-rc` line drops it, and that is out of scope | None. It is a `devDependency`, never present in a production image, and drizzle-kit never starts `esbuild serve` | `drizzle-kit` drops `@esbuild-kit/*` |
 | `@ai-sdk/provider-utils` › `undici` → `^6.28.0` | Twelve undici advisories on `<=6.27.0`, worst high (request smuggling, response-queue poisoning) | `@ai-sdk/provider-utils@4.0.41` declares `undici@^5.29.0` and no patched 5.x exists; the only upstream "fix" is `ai@7`, a major this project does not use | Low. `provider-utils` touches undici in exactly one place — `Agent` + `fetch` for its DNS-pinned download fetch — and both APIs are unchanged in 6.x (verified against `dist/index.js` before overriding) | `@ai-sdk/provider-utils` declares `undici >= 6.28` |
 
-Both overrides deduplicate onto a copy the tree already contains, so neither
-adds an install. The second is deliberately **not** a global `esbuild` pin:
+A third entry, `@nestjs/swagger` › `js-yaml` → `5.2.3` (GHSA-pm4m-ph32-ghv5),
+was **removed on 2026-12-02** because its removal condition was met:
+`@nestjs/swagger@11.4.8` depends on `js-yaml@5.5.0` by itself (§4.3).
+
+Both remaining overrides deduplicate onto a copy the tree already contains, so
+neither adds an install. The `esbuild` one is deliberately **not** a global pin:
 `tsx` keeps its own `0.28.1`, which a global override would have dragged
 backwards.
 
@@ -666,6 +669,69 @@ is to document what remains rather than to game the scanner:
   date". Overriding the alias to v4 would swap the API contract underneath
   Mastra's compat layer, a worse risk than the advisory. **Remove when**
   `@mastra/core` bumps its pinned alias or a patched `3.0.x` ships.
+
+### 4.3 Dependency security pass (2026-12-02)
+
+When the repository went public, GitHub Dependabot opened **205 alerts** at once
+(6 critical, 73 high). That count is inflated: each advisory is counted once per
+lockfile and once per patched range, and about a hundred of the frontend alerts
+came from the `shadcn` CLI being listed as a runtime dependency (§7.1). One pass
+made these changes, all inside the same major version except `nodemailer`:
+
+| Package | From → to | Why |
+|---|---|---|
+| `@modelcontextprotocol/sdk` (backend, exact pin) | 1.30.0 → **1.32.0** | Direct runtime advisories. **Still 1.x**, so hard rule 5 holds, and `@mastra/mcp@1.15.0` declares `^1.29.0`. `mcp-sdk-boundary.spec.ts` passed afterwards. It also lifts the SDK's `express` → `proxy-addr` 2.0.8, the one critical alert that reached the running API (§4.12.3 of `CLAUDE.md`: a hop-count `TRUST_PROXY` never took the vulnerable subnet path, but the patch costs nothing) |
+| `@nestjs/swagger` | 11.4.6 → **11.4.8** | Depends on `js-yaml@5.5.0` itself, which retires the §4.1 override |
+| `nodemailer` | 9.1.1 → **10.6.3** | Fourteen advisories, two high (quadratic address parsing, which `register` and `forgot-password` reach with user input). The only breaking change in 10.0.0 is Node ≥ 20. See the DNS trap below |
+| `zod` (both projects) | 4.4.3 → **4.6.7** | Memory exhaustion validating oversized constrained collections. Kept identical on both sides (§7.4) |
+| `nestjs-zod` | 5.5.0 → **5.6.0** | **Required by the `zod` bump**, see below |
+| `axios`, `react-router`, `vite` (frontend) | 1.21.1, 8.5.3, 8.4.1 | Direct advisories |
+| `shadcn` (frontend) | `dependencies` → `devDependencies` | §7.1 |
+| transitive (`npm audit fix`, never `--force`) | | `handlebars`, `cross-spawn`, `undici`, `hono`, `fast-uri`, `qs`, … |
+
+After the pass the frontend reports **zero** vulnerabilities. The backend has
+none left except the two groups below. Both suites are green (737 unit, 263
+e2e), and `openapi.json` and the Postman collection were regenerated.
+
+**`nodemailer` 10 cannot send to `localhost` from this network, and the
+failure is intermittent.** Version 10 resolves the host with `dns.resolve4` and
+`resolve6` before falling back to the OS `dns.lookup`, and it now caps the
+whole lookup at `min(dnsTimeout, connectionTimeout)`. That is **5 s** in
+`MailService`. `resolve*` asks the network's DNS server and ignores the hosts
+file. On the development machine it took **20 s to time out** for `localhost`,
+while `lookup` answered in 6 ms. So the deadline fired before the fallback ran,
+`sendMail` failed with `EDNS` / `DNS lookup for localhost timed out`, and
+`MailService.send` returned `false` exactly as designed. The only visible
+symptom was 11 e2e specs in `email-verification` and `password-recovery`
+waiting for mail that never came. Whether it reproduces depends on how a given
+resolver answers `localhost`, which is why the spec passed when run alone.
+`nodemailer` skips DNS entirely for an IP literal, so **`MAIL_HOST` is
+`127.0.0.1`, not `localhost`**, in `.env.example` and `ci.yml`. Production's
+`mail.gospaleks.rs` is a real name a real resolver answers. A `.env` copied
+before this change still says `localhost` and needs the same edit.
+
+**`zod` 4.6 with `nestjs-zod` 5.5 writes a wrong OpenAPI document, and nothing
+fails.** Every nullable scalar, such as `avatarUrl`, `homeAirport` or
+`currency`, was exported as `{"type":"array","items":{"type":"string"}}` rather
+than a nullable string. Runtime validation was unaffected, so every suite stayed
+green. Only the regenerated `openapi.json` diff showed it. `nestjs-zod` 5.6.0
+exports them correctly again. What remains in that diff is regex text Zod itself
+rewrote: the email pattern (same rules, ReDoS-safe form), and `z.iso.datetime()`,
+which now requires seconds. Every `datetime` field is a response field
+serialised by `toISOString()`, so no request changes meaning.
+
+**Accepted residuals, all behind Mastra.** `@mastra/core` and `@mastra/memory`
+report high advisories through `@mastra/schema-compat` → `zod-from-json-schema`
+→ a nested `zod` < 4.6.6, and through `image-size` (`@mastra/memory`). The
+upstream fix is `@mastra/core@1.87.0` / `@mastra/memory@1.42.0`: thirty minor
+releases past the pins that every measured figure in `docs/eval/` was taken on
+(§2.2). That upgrade is a project of its own, with a hard-rule-5 check of
+whatever `@mastra/mcp` it then needs, and not a security patch. Reachability is
+low. The nested Zod converts *this project's own* tool schemas, and
+`image-size` sizes images in message history, which this application never
+attaches. The rest is development tooling only: Jest 30.5's `babel-plugin-istanbul`
+chain, `@nestjs/cli`'s `glob`/`minimatch`, and `js-yaml` 4.x under ESLint. None
+of it is in the production image. **Remove when** Mastra is upgraded deliberately.
 
 ---
 
@@ -767,9 +833,14 @@ its §4.
 `class-variance-authority`, `clsx`, `tailwind-merge`, plus ESLint 10, Prettier 3
 with `prettier-plugin-tailwindcss`, and `@vitejs/plugin-react`.
 
-`shadcn` itself is a **runtime** dependency in the scaffold's `package.json`,
-which looks wrong and is not: `src/index.css` does `@import "shadcn/tailwind.css"`,
-so the package must resolve at build time. No JavaScript from it is bundled.
+`shadcn` itself was a **runtime** dependency in the scaffold's `package.json`.
+`src/index.css` does `@import "shadcn/tailwind.css"`, so the package must resolve
+at build time, but no JavaScript from it is bundled. **It moved to
+`devDependencies` on 2026-12-02** (§4.3): build time is what `devDependencies`
+is for in a SPA, as `vite` itself shows, and the runtime label made Dependabot
+report the CLI's whole tree (the MCP SDK, Express, Hono, `cross-spawn`) as
+production exposure. That was about a hundred alerts for code that never
+reaches a browser.
 
 ### 7.2 Added at stage 0
 
@@ -779,11 +850,11 @@ so the package must resolve at build time. No JavaScript from it is bundled.
 | `@ai-sdk/react` | 3.0.259 | `useChat` against the backend's AI SDK v6 stream. **Must stay on the v3 line** — §7.3 |
 | `@tanstack/react-query` | 5.101.4 | Every non-chat fetch, cache and mutation. There is no React Query v6 |
 | `@tanstack/react-query-devtools` | 5.101.4 | dev only |
-| `axios` | 1.19.0 | HTTP client; chosen for interceptors, which is what makes the single-flight refresh one place instead of every call site |
-| `react-router` | 8.3.0 | Routing in data mode. **The package is `react-router`, not `react-router-dom`** — v7 consolidated them and v8 removed the old name entirely |
+| `axios` | 1.19.0 → **1.21.1** (§4.3) | HTTP client; chosen for interceptors, which is what makes the single-flight refresh one place instead of every call site |
+| `react-router` | 8.3.0 → **8.5.3** (§4.3) | Routing in data mode. **The package is `react-router`, not `react-router-dom`** — v7 consolidated them and v8 removed the old name entirely |
 | `react-hook-form` | 7.85.0 | Form state, consumed only through the `FormBase` layer (plan 04 D8) |
 | `@hookform/resolvers` | 5.9.0 | `zodResolver`; supports Zod 4 |
-| `zod` | 4.4.3 | Boundary validation, and **exactly** the backend's version — §7.4 |
+| `zod` | 4.4.3 → **4.6.7** (§4.3) | Boundary validation, and **exactly** the backend's version — §7.4 |
 
 Deferred with their consumers, deliberately, because hard rule 1 wants a
 consumer rather than an anticipated one: `react-map-gl` + `mapbox-gl` (stage 5,
@@ -988,4 +1059,5 @@ would only surface as schema-API differences much later.
 
 Requesting `zod@^4` explicitly fixed it. The frontend now runs **4.4.3, the same
 version as the backend**, which is what makes "one schema idea on both sides of
-the wire" (plan 04 D5) literally true rather than approximately true.
+the wire" (plan 04 D5) literally true rather than approximately true. Both moved
+to **4.6.7** together on 2026-12-02 (§4.3). Keep them in step.
