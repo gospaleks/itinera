@@ -16,6 +16,12 @@ build/
 coverage/
 *.lcov
 
+# release preview
+# `.github/scripts/release-version.sh` writes its notes here when run locally as
+# a preview (`CLAUDE.md` §7); the workflow writes them to the runner's temp
+# directory instead. One was committed by accident in 560fb53.
+/release-notes.md
+
 # logs
 *.log
 npm-debug.log*
