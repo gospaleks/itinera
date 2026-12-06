@@ -164,3 +164,23 @@
     @apply font-sans;
     }
 }
+/*
+ * The boot screen's pace bar (`ServerWakeScreen`). It eases towards 92% of its
+ * width over 30 s — slightly longer than a measured ~25 s cold start, which it
+ * starts timing two seconds into — and never finishes on its own: the page
+ * replaces it. `forwards` holds it there if the wait outlasts the curve.
+ * Transform rather than width, so it is composited and never lays out.
+ */
+@theme {
+  --animate-wake-progress: wake-progress 30s cubic-bezier(0.2, 0.6, 0.3, 1)
+    forwards;
+
+  @keyframes wake-progress {
+    from {
+      transform: scaleX(0.04);
+    }
+    to {
+      transform: scaleX(0.92);
+    }
+  }
+}

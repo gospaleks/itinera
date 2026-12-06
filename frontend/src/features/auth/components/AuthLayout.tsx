@@ -8,6 +8,8 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import { Brand } from "@/components/common/Brand"
+import { ServerWakeNotice } from "@/features/auth/components/ServerWakeNotice"
+import { useAuth } from "@/features/auth/hooks/useAuth"
 import { cn } from "@/lib/utils"
 
 /**
@@ -118,6 +120,8 @@ export function AuthLayout({
   children: ReactNode
   footer?: ReactNode
 }) {
+  const { awaitingServer } = useAuth()
+
   return (
     <div className="grid min-h-svh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       <aside className="hidden flex-col justify-between border-r bg-sidebar p-10 text-sidebar-foreground lg:flex">
@@ -172,6 +176,10 @@ export function AuthLayout({
               <p className="text-sm text-muted-foreground">{description}</p>
             )}
           </header>
+
+          {/* Under the heading rather than beside the submit button: it is read
+              before the form is filled in, which is when it is useful. */}
+          {awaitingServer && <ServerWakeNotice />}
 
           {children}
 

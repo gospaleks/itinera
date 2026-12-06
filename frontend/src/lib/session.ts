@@ -3,7 +3,11 @@ import { z } from "zod"
 
 import { apiRoutes } from "@/config/apiRoutes"
 import { API_URL } from "@/config/env"
-import { clearAccessToken, setAccessToken } from "@/lib/authToken"
+import {
+  clearAccessToken,
+  getAccessToken,
+  setAccessToken,
+} from "@/lib/authToken"
 import { toPath } from "@/lib/apiPath"
 import { toApiError } from "@/lib/errors"
 
@@ -91,10 +95,21 @@ export function refreshAccessToken(): Promise<string> {
   // that would invalidate the first.
   if (inFlight) return inFlight
 
+  // A refresh speaks only for the session it set out to renew. Since the boot
+  // refresh stopped gating the sign-in screens (`sessionHint.ts`), a refresh
+  // can still be open — for ~25 s against a sleeping API — while the visitor
+  // signs in, or signs out, by another route. Its answer is then about a
+  // session that no longer exists: a 401 for a cookie that was never there must
+  // not clear the token the sign-in just set, and a late success must not sign
+  // back in somebody who has just signed out.
+  const startedWith = getAccessToken()
+  const superseded = () => getAccessToken() !== startedWith
+
   inFlight = refreshClient
     .post(toPath(apiRoutes.auth.refresh()))
     .then((response) => {
       const { accessToken } = RefreshResponseSchema.parse(response.data)
+      if (superseded()) return getAccessToken() ?? accessToken
       setAccessToken(accessToken)
       return accessToken
     })
@@ -104,7 +119,7 @@ export function refreshAccessToken(): Promise<string> {
       // and family-revoked all look identical. The only correct reaction is to
       // drop the token and hand over to the expiry handler. Never retry: a
       // retry of a rotation failure is itself a replay.
-      endSession()
+      if (!superseded()) endSession()
       throw toApiError(error)
     })
     .finally(() => {

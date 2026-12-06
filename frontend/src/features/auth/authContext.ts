@@ -24,6 +24,13 @@ export interface AuthContextValue {
    * is already valid — only the profile is still arriving.
    */
   isUserLoading: boolean
+  /**
+   * True until the boot refresh has answered — which, against an API that has
+   * scaled to zero, is the ~25 s it takes to start (ADR-0009). Only meaningful
+   * on the public screens: for a browser with a session hint, nothing renders
+   * until it is false anyway.
+   */
+  awaitingServer: boolean
 }
 
 export const AuthContext = createContext<AuthContextValue | undefined>(

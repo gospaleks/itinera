@@ -4002,6 +4002,13 @@ begins, not before (§5.2).
       internal hop, so that single request is attributed to the platform — and
       if it is the SPA's boot-time refresh, so is that session's
       `refresh_tokens.ip`. No hop count is right for both.
+    - **The frontend boots around the sleep** (`06-frontend-conventions.md`
+      §9.10). A browser that never had a session gets sign-in at once while
+      the refresh wakes the API behind it; one that did gets the gate, which
+      explains itself after 2 s. That is only safe because **a refresh now
+      speaks only for the session it started from** — a 401 landing after a
+      sign-in does not sign the visitor out — and undoing that guard is a
+      silent logout, not a failing build.
     - **`maxReplicas: 1` is load-bearing**: the throttler counts in process
       memory, so a second replica would split every caller's limit in two.
     - **Anything that polls keeps it awake.** A monitor every five minutes or
@@ -4243,7 +4250,7 @@ npm run format                    # prettier --write
 npm run format:check              # prettier --check — the same glob as `format`,
                                   # so anything it reports, `format` fixes. The
                                   # pre-commit hook runs this over staged files
-npm run test                      # the Vitest smoke suite — 7 files / 40 specs,
+npm run test                      # the Vitest smoke suite — 10 files / 74 specs,
                                   # ~4 s warm. Needs NOTHING running: the one
                                   # HTTP seam is an axios adapter in src/test/,
                                   # so no spec reaches the network or the

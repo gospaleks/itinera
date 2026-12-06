@@ -68,4 +68,9 @@ afterEach(() => {
   // authenticated for reasons nothing in it explains.
   clearAccessToken()
   queryClient.clear()
+
+  // The session hint decides whether the boot gate holds at all
+  // (`sessionHint.ts`), so a hint left by one spec would change which screen
+  // the next one boots into. Specs that want one set it themselves.
+  window.localStorage.clear()
 })

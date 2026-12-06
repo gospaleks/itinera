@@ -376,6 +376,10 @@ non-React code**. Never `localStorage`. Identity survives a reload through
 `POST /auth/refresh`, whose own token is an httpOnly cookie the client cannot
 read, not through storage.
 
+The one thing that *is* stored is a boolean — whether this browser last had a
+session (`src/lib/sessionHint.ts`) — and it is not a credential: it decides
+which screen the boot shows, never whether a request is authorised. §9.10.
+
 ### 9.3 Single-flight refresh is a correctness requirement
 
 `src/lib/session.ts` owns it, and it is the most dangerous code in the
@@ -517,6 +521,48 @@ stay disabled with a spinner for as long as it takes.
 `register` and `forgot-password` dispatch the same mail **unawaited**, so they
 are fast and always will be. Do not "fix" the slow one in the client: the
 difference is a deliberate backend decision about what the status code means.
+
+### 9.10 The API sleeps, so the boot does not wait for it unless it must
+
+Since 2026-12-06 the API scales to zero (ADR-0009): the first request after
+~5 idle minutes waits **~25 s** for a replica to start. At boot that request is
+the refresh, and it goes to every visitor, because the cookie is unreadable
+from here — so an unconditional boot gate kept a first-time visitor, the
+person a portfolio link brings, on a spinner for half a minute before a
+sign-in form.
+
+The rule: **the boot gate holds only for a browser with a session hint.**
+`AuthProvider` reads `hasSessionHint()` once, at mount.
+
+| Hint | What renders | While the refresh is open |
+|---|---|---|
+| present | `ServerWakeScreen` — the old spinner, which after `WAKE_AFTER_MS` (2 s) becomes the mark, a sentence saying why, and a pace bar; after `SLOW_AFTER_MS` (60 s) it says it is taking too long | nothing else renders, exactly as before (§4.8.30) |
+| absent | the routes, at once — a signed-out visitor lands on sign-in | `awaitingServer` is true, and `AuthLayout` shows `ServerWakeNotice` after the same 2 s |
+
+The hint is rewritten from the token: on every change (sign-in, sign-out,
+expiry) and once when the boot refresh settles, because a failed refresh from
+no token to no token is not a change and fires no listener. Unreadable storage
+reads as "present" — the gated boot is correct for everyone, merely slower.
+
+Three things that are easy to undo by accident:
+
+- **A refresh speaks only for the session it started from** (`session.ts`).
+  With sign-in usable behind an open refresh, the refresh can answer *after*
+  the visitor signed in — a 401 for a cookie that never existed — and applying
+  it would sign them straight back out with a "session ended" toast. So a
+  failure ends the session only if the token is still the one it started
+  with, and a late success does not overwrite a token that changed. Two specs
+  in `session.test.ts`, proven to fail without the guard. Verified in a
+  browser through a proxy that holds every request for 25 s: sign-in landed at
+  14 s, the refresh failed at 102 s, and the session stayed.
+- **The pace bar is not progress.** Nothing reports how far a container start
+  has got. It eases towards 92 % over 30 s and never finishes; the page
+  replaces it. It is `motion-safe` only, because the sentence says everything
+  it does.
+- **Both wait components are mounted for exactly one wait**, the
+  `ActivityIndicator` pattern (§14.2.1): `useWakeStage` keeps two timers in
+  one effect with no reset branch, and nothing is drawn for the first 2 s, so
+  a warm API (~0.16 s) never flashes either.
 
 ## 10. Form law
 

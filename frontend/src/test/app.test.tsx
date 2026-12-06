@@ -6,6 +6,7 @@ import { App } from "@/app/App"
 import { apiRoutes } from "@/config/apiRoutes"
 import { appRoutes } from "@/config/appRoutes"
 import { toPath } from "@/lib/apiPath"
+import { hasSessionHint, writeSessionHint } from "@/lib/sessionHint"
 import { requestLog, stubRequest } from "./httpStub"
 
 /**
@@ -28,14 +29,18 @@ import { requestLog, stubRequest } from "./httpStub"
  * revoking the whole token family (§4.8.14, §4.8.29), so a second request here
  * would end the session it was trying to restore.
  *
- * ## Why the second case exists
+ * ## Why the gate has two cases, one each way
  *
  * A signed-out boot alone cannot prove the boot gate, because a tree with no
  * gate at all would pass it. The gate's purpose is the *signed-in* reload: with
  * children rendered before the refresh settles, `ProtectedRoute` evaluates
  * against a token that has not arrived and bounces to `/login` — which reads as
- * a broken session rather than a race (§4.8.30). Only the second case can fail
- * when the gate is removed.
+ * a broken session rather than a race (§4.8.30).
+ *
+ * Since the API scales to zero, the gate holds only for a browser with a
+ * session hint (`sessionHint.ts`) — so "the gate holds with a hint" and "the
+ * gate is skipped without one" are separate claims, and each has a case that
+ * fails when the other behaviour is substituted for it.
  */
 
 /**
@@ -104,19 +109,70 @@ describe("App", () => {
       await screen.findByRole("heading", { name: "Sign in" }, LAZY_CHUNK)
     ).toBeVisible()
 
-    // The gate held: nothing rendered before the refresh settled, so the
-    // request was genuinely made rather than the screen being reached by
-    // default. This is also the check that the adapter stub was installed at
-    // all — a bypassed stub leaves this log empty.
-    expect(refreshCallCount()).toBe(1)
+    // The refresh was genuinely made, and exactly once under StrictMode. This is
+    // also the check that the adapter stub was installed at all — a bypassed
+    // stub leaves this log empty.
+    await waitFor(() => expect(refreshCallCount()).toBe(1))
 
-    // No session, so nothing asked who the user is.
+    // No session, so nothing asked who the user is — and nothing is recorded
+    // that would gate this browser's next visit.
     expect(requestLog().some((entry) => entry.url === ME)).toBe(false)
+    expect(hasSessionHint()).toBe(false)
 
     expect(window.location.pathname).toBe(appRoutes.login)
   })
 
-  it("renders nothing but the boot gate while the refresh is open", async () => {
+  it("shows a visitor with no session hint the sign-in screen while the refresh is open", async () => {
+    // The point of the hint: against an API that has scaled to zero this
+    // refresh takes ~25 s, and a visitor who never had a session should be
+    // reading the form meanwhile, not a spinner (ADR-0009). Held open, so the
+    // assertion is about the in-flight window rather than about how fast the
+    // stub answers. Restore the unconditional gate and this case fails.
+    let release: () => void = () => {}
+    const opened = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    stubRequest("POST", REFRESH, async () => {
+      await opened
+      return {
+        status: 401,
+        data: {
+          statusCode: 401,
+          code: "INVALID_REFRESH_TOKEN",
+          message: "Invalid refresh token.",
+        },
+      }
+    })
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    )
+
+    // Released in `finally`: a refresh left open is the single-flight promise
+    // every later spec in this file would be handed, so one failure here would
+    // otherwise time out the rest of the file and hide which case broke.
+    try {
+      expect(
+        await screen.findByRole("heading", { name: "Sign in" }, LAZY_CHUNK)
+      ).toBeVisible()
+      expect(
+        screen.queryByRole("status", { name: "Restoring your session" })
+      ).toBeNull()
+      expect(refreshCallCount()).toBe(1)
+    } finally {
+      release()
+    }
+
+    await waitFor(() => expect(refreshCallCount()).toBe(1))
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeVisible()
+  })
+
+  it("renders nothing but the boot gate while the refresh is open, given a session hint", async () => {
+    writeSessionHint(true)
+
     // A deferred reply, so the in-flight window is a fact rather than a race.
     // Without it this assertion would be testing how fast the stub answers.
     let release: () => void = () => {}
@@ -160,6 +216,8 @@ describe("App", () => {
   })
 
   it("restores a session on reload instead of bouncing to sign-in", async () => {
+    writeSessionHint(true)
+
     stubRequest("POST", REFRESH, {
       status: 200,
       data: { accessToken: "access-token", expiresIn: 900 },
@@ -184,6 +242,9 @@ describe("App", () => {
 
     expect(refreshCallCount()).toBe(1)
     expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull()
+
+    // And the next visit will wait for the session rather than flash sign-in.
+    expect(hasSessionHint()).toBe(true)
   })
 
   it("starts the sidebar collapsed when the cookie says so", async () => {
@@ -198,6 +259,7 @@ describe("App", () => {
     // can assert is the state the rail is drawn from, which is the half that
     // was actually missing.
     document.cookie = "sidebar_state=false; path=/"
+    writeSessionHint(true)
 
     stubRequest("POST", REFRESH, {
       status: 200,

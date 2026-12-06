@@ -10,9 +10,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiRoutes } from "@/config/apiRoutes"
 import { UserSchema } from "@/features/auth/api/schemas"
 import { AuthContext } from "@/features/auth/authContext"
+import { ServerWakeScreen } from "@/features/auth/components/ServerWakeScreen"
 import { getAccessToken, subscribeToAccessToken } from "@/lib/authToken"
 import { refreshAccessToken, setSessionExpiredHandler } from "@/lib/session"
-import { Spinner } from "@/components/ui/spinner"
+import { hasSessionHint, writeSessionHint } from "@/lib/sessionHint"
 import { toast } from "@/components/ui/toast"
 
 /**
@@ -33,14 +34,32 @@ import { toast } from "@/components/ui/toast"
  * call receives the same in-flight promise rather than replaying a spent rotation.
  * That is a property of existing code, not an assumption about StrictMode.
  *
- * **Children do not render until that attempt settles.** Without the gate,
- * `ProtectedRoute` would evaluate against a token that has not arrived yet and
- * bounce every signed-in reload to `/login` — a bug that looks like a broken
- * session rather than a race.
+ * **Children do not render until that attempt settles — if this browser had a
+ * session.** Without the gate, `ProtectedRoute` would evaluate against a token
+ * that has not arrived yet and bounce every signed-in reload to `/login` — a bug
+ * that looks like a broken session rather than a race.
+ *
+ * ## The gate is skipped for a browser that never had one
+ *
+ * The API scales to zero (ADR-0009), so this refresh can take ~25 s, and it is
+ * sent to every visitor because the cookie is unreadable from here. Gating on it
+ * unconditionally kept a first-time visitor on a spinner for half a minute
+ * before a sign-in form. `sessionHint.ts` records whether the last thing this
+ * browser knew was a session: with no hint the public screens render at once
+ * and the refresh runs behind them, waking the API while the visitor types —
+ * and `awaitingServer` lets `AuthLayout` say so if it takes a while. With a hint
+ * the gate holds, and `ServerWakeScreen` explains a long one.
+ *
+ * Running a refresh behind a usable sign-in form is only safe because
+ * `session.ts` lets a refresh speak for the session it started from and no
+ * other: a 401 arriving after the visitor signed in does not sign them out.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
-  const [bootstrapped, setBootstrapped] = useState(false)
+  // Read once, at mount: the hint describes the previous visit, and this one
+  // rewrites it as soon as it learns the answer.
+  const [bootstrapped, setBootstrapped] = useState(() => !hasSessionHint())
+  const [awaitingServer, setAwaitingServer] = useState(true)
 
   const token = useSyncExternalStore(subscribeToAccessToken, getAccessToken)
 
@@ -54,13 +73,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // finish booting and render the public routes.
       .catch(() => undefined)
       .finally(() => {
-        if (active) setBootstrapped(true)
+        // From the token rather than from which branch ran: a refresh that
+        // failed behind a sign-in that succeeded still ends with a session.
+        writeSessionHint(getAccessToken() !== null)
+
+        if (active) {
+          setBootstrapped(true)
+          setAwaitingServer(false)
+        }
       })
 
     return () => {
       active = false
     }
   }, [])
+
+  // Every later change — signing in, signing out, a session expiring — rewrites
+  // the hint. The listener fires only on a change, which is why the boot's own
+  // outcome is written above as well: a failed refresh from no token to no
+  // token is not one.
+  useEffect(
+    () =>
+      subscribeToAccessToken(() => writeSessionHint(getAccessToken() !== null)),
+    []
+  )
 
   useEffect(() => {
     setSessionExpiredHandler(() => {
@@ -100,22 +136,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status: token ? ("authenticated" as const) : ("unauthenticated" as const),
       user,
       isUserLoading,
+      awaitingServer,
     }),
-    [token, user, isUserLoading]
+    [token, user, isUserLoading, awaitingServer]
   )
 
   if (!bootstrapped) {
     // A spinner rather than a skeleton: nothing here has a known shape to hold,
-    // because which layout comes next is exactly what is being decided.
-    return (
-      <div
-        className="flex min-h-svh items-center justify-center bg-background"
-        role="status"
-        aria-label="Restoring your session"
-      >
-        <Spinner className="size-6 text-muted-foreground" />
-      </div>
-    )
+    // because which layout comes next is exactly what is being decided. The
+    // screen turns into an explanation if the wait is a cold start.
+    return <ServerWakeScreen />
   }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

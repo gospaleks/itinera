@@ -85,9 +85,11 @@ a quiet spell — which, at this traffic, is most visitors.
 
 - **The cold start is ~25 s.** A portfolio visitor who finds the API asleep
   waits that long for the first response. The frontend has no request timeout,
-  so the request completes rather than failing, but the boot gate shows a
-  spinner with no explanation. Saying *why* in the interface is owed as a
-  separate frontend change.
+  so the request completes rather than failing. ~~But the boot gate shows a
+  spinner with no explanation; saying *why* is owed as a separate frontend
+  change.~~ **Paid the same day** (`06-frontend-conventions.md` §9.10): a
+  visitor who never had a session sees sign-in at once while the API wakes
+  behind it, and a returning one is told what the wait is.
 - **The request that wakes a replica is attributed to the platform.** It
   arrives with one extra internal hop in `X-Forwarded-For`, so with
   `TRUST_PROXY=1` its `req.ip` is the activator's address. Every other request
