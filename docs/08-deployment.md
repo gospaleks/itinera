@@ -338,6 +338,17 @@ typo here is a revision that never becomes ready. Notes that are not obvious:
 - **`MAIL_SECURE=true` goes with port 465**; a host offering STARTTLS on 587
   wants `MAIL_SECURE=false`. Most shared-hosting webmail requires `MAIL_USER` to
   be the full address rather than the local part.
+- **The chat model is a lite model, not the pair the thesis measured.** Since
+  2026-12-06 production runs `gemini-3.5-flash-lite` for chat with
+  `gemini-3.1-flash-lite` as fallback, because on the free tier that day
+  `gemini-3.6-flash` and `3.8-flash` **hung with no bytes at all**, `3.7-flash`
+  answered 503 *high demand*, and `2.5-flash` answered 404 to a new key — while
+  both lite models made correct two-tool calls in 0.6–2.5 s. **A hang does not
+  trigger the fallback** — Mastra fails over on an error, and a request that
+  never answers is not one — so a hanging primary blocks a chat turn
+  indefinitely, which is what the user saw. Probe the candidates directly
+  against the Gemini API before changing this, and see `CLAUDE.md` §4.12.14 for
+  why the thesis figures no longer describe what is deployed.
 - **`MAPBOX_ACCESS_TOKEN` is optional.** Without it the agent honestly reports
   that it cannot see maps, and the deployment still works — that degraded mode
   is the one every spec in the suite runs in. The `Dockerfile` warms the npx

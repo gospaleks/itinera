@@ -3914,13 +3914,26 @@ begins, not before (§5.2).
     is per-model, not per-key. Both advertise `tools` in `supported_parameters`,
     which is the other thing to check first and was not the problem.
 
-    Two consequences. **The deployed `AGENT_MODEL` stays
+    Two consequences. ~~**The deployed `AGENT_MODEL` stays
     `google/gemini-3.6-flash`**, because every measured figure this repository
     publishes — the 35/36 scope classifier, the injection demonstration, the
     native-vs-MCP timings — was taken on that pair (§4.6.3), and a deployment
     running a different chat model makes those numbers describe something that is
-    no longer deployed. That is §4.10.77's rule applied to the model rather than
-    to the eval set. An OpenRouter free model is a reasonable
+    no longer deployed.~~ **Superseded 2026-12-06 by the owner's decision**: on
+    the free tier that day `gemini-3.6-flash` and `3.8-flash` **hung without
+    sending a byte**, `3.7-flash` answered 503 and `2.5-flash` 404, so production
+    chat turns never answered at all. It now runs `gemini-3.5-flash-lite` for
+    chat with `gemini-3.1-flash-lite` as fallback, both probed first with a
+    two-tool request (0.6 s and 1.5–2.5 s, both correct). The argument above —
+    §4.10.77's rule applied to the model rather than to the eval set — is still
+    true and is now the cost: **the thesis figures describe the system as
+    measured, not as deployed** — the classifier's 35/36 was taken on
+    `3.5-flash-lite` and still matches; the chat-model figures do not. The
+    finding worth keeping is that **a hang does not trigger the fallback**:
+    Mastra fails over on an error, and a provider that never answers raises
+    none, so `AGENT_MODEL_FALLBACK` protects against a 429 and not against this.
+    A first-chunk timeout on the primary would close that gap and is not built.
+    An OpenRouter free model is a reasonable
     `AGENT_MODEL_FALLBACK`, which is the gap that setting exists for.
 
     And **§4.6.4's stated reason for `maxRetries: 0` on the primary is
