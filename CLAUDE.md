@@ -3997,9 +3997,13 @@ begins, not before (§5.2).
       timed out on a sleeping API and redeployed an unchanged backend on every
       release; it is 60 s now.
     - **The deploy identity trusts one subject,**
-      `repo:gospaleks/itinera:environment:production`, and is Contributor on
-      the one Container App. A job in an environment presents that instead of
-      its branch, so a branch-shaped subject never matches. `id-token: write`
+      `repo:gospaleks@151999326/itinera@1319172949:environment:production`,
+      and is Contributor on the one Container App. **The numeric ids are not
+      optional** — GitHub presents them for this repository, and the first
+      release failed with `AADSTS700213` against the name-only subject most
+      documentation shows; the error quotes the subject actually sent. A job in
+      an environment presents that instead of its branch, so a branch-shaped
+      subject never matches either. `id-token: write`
       must be granted in `release.yml` too, or the login fails without naming a
       permission.
 

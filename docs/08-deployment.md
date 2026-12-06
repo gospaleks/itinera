@@ -394,10 +394,12 @@ az identity create --name itinera-deploy-id --resource-group $RG --location $LOC
 # Trusts one subject only: jobs in this repository's `production` environment,
 # which accepts deployments from `dev` only (§8). A pull request from a fork,
 # another branch or another workflow cannot obtain a token this accepts.
+# The subject carries GitHub's immutable owner and repository ids, not just the
+# names — see step 5 for why, and for how to read the ids.
 az identity federated-credential create --identity-name itinera-deploy-id \
   --resource-group $RG --name github-production \
   --issuer https://token.actions.githubusercontent.com \
-  --subject repo:gospaleks/itinera:environment:production \
+  --subject 'repo:gospaleks@151999326/itinera@1319172949:environment:production' \
   --audiences api://AzureADTokenExchange
 
 # Contributor on the ONE Container App, nothing wider: it cannot touch the
@@ -709,11 +711,23 @@ environment, and Contributor on the app. Then add the three ids as
 **`production` environment secrets** (§8) — `AZURE_CLIENT_ID`,
 `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`.
 
-The federated credential's subject must be exactly
-`repo:gospaleks/itinera:environment:production`. A job that declares an
-environment presents that as its subject *instead of* the branch, so a
-credential written for `ref:refs/heads/dev` never matches, and the login fails
-with `AADSTS700213: No matching federated identity record found`.
+The federated credential's subject must be exactly what GitHub presents, and
+for this repository that is **not** the shape most documentation shows. It
+carries the owner's and the repository's immutable numeric ids beside their
+names:
+
+```
+repo:gospaleks@151999326/itinera@1319172949:environment:production
+```
+
+— a GitHub hardening so that a repository deleted and recreated under the same
+name cannot inherit the old one's cloud trust. The ids are public (`gh api
+repos/gospaleks/itinera --jq '.owner.id, .id'`). The first release on this
+setup was written for `repo:gospaleks/itinera:environment:production` and
+failed with `AADSTS700213: No matching federated identity record found`; the
+error names the subject GitHub actually sent, so copy it from there. And a job
+that declares an environment presents the environment *instead of* the branch,
+so a credential written for `ref:refs/heads/dev` would never match either.
 
 ### Step 6 — DNS and the certificate
 
@@ -787,7 +801,7 @@ A handful of causes account for almost everything, and each has a distinctive sy
 |---|---|---|
 | Workflow stops immediately, naming a secret | Step 3 or 5 incomplete | Add it; nothing was built or migrated |
 | `azure/login` fails: *"Unable to get ACTIONS_ID_TOKEN_REQUEST_URL"* | `id-token: write` missing — in `release.yml`'s `backend` job, not only in `deploy-backend.yml` | §8 |
-| `azure/login` fails with `AADSTS700213` | The federated credential's subject is not `repo:gospaleks/itinera:environment:production` | §5.5, step 5 |
+| `azure/login` fails with `AADSTS700213` | The federated credential's subject is not exactly the one GitHub sent — which the error message quotes. For this repository it carries numeric ids: `repo:gospaleks@151999326/itinera@1319172949:environment:production` | Step 5 |
 | `az containerapp update` answers `AuthorizationFailed` | The role assignment is missing or scoped to something else | §5.5 — Contributor on the app |
 | Wait step loops 30 times on `unreachable`, then fails | The new revision never became ready | `az containerapp revision list -n $APP -g $RG -o table`, then `az containerapp logs show -n $APP -g $RG --type console`. A `provisioningError` mentioning **403** is the GHCR credential (§5.2); otherwise usually a missing or invalid variable — the process validates its whole environment at boot and exits rather than running degraded |
 | Wait step loops 30 times on the **previous** version (or one that never changes) | Either the new revision is not starting and the old one is still serving, or an `APP_VERSION` variable is overriding the baked one | Logs as above; and the app's `--env-vars` must not contain `APP_VERSION` (§5.1) |
