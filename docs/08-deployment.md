@@ -210,6 +210,18 @@ Each of these is silent, and each one cost a retry during the migration:
 4. **`az` on Windows ends `-o tsv` output with CRLF**, so `$(az … -o tsv)` keeps
    a trailing `\r`. A credential captured that way is one character too long and
    is rejected with a 403 that names nothing. Pipe through `tr -d '\r'`.
+5. **The subscription allows exactly one Container Apps environment — in total,
+   not per region.** Measured 2026-12-06: a second environment was refused in
+   West Europe, Germany West Central and North Europe
+   (`MaxNumberOfGlobalEnvironmentsInSubExceeded`). So **`itinera-env` is shared**:
+   since 2026-12-06 it also hosts `kanbify-api` (resource group `kanbify-rg`,
+   repository `gospaleks/kanbify`, `kanbify-api.gospaleks.rs`), whose managed
+   certificate is a child of this environment. **Deleting `itinera-env` or
+   `itinera-rg` takes Kanbify's API down as well** — retiring Itinera means
+   deleting `itinera-api` and leaving the environment. An environment-wide
+   setting (logs destination, workload profiles, networking) changes for both.
+   Nothing else is shared: each app has its own secrets, scaling, deploy
+   identity and role, scoped to that one app.
 
 Set these first:
 
