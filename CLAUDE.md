@@ -122,8 +122,9 @@ These are non-negotiable. Violating them breaks the thesis architecture.
 > a session that trusts a stale checklist will redo or skip work. Tick a box in
 > the same commit that earns it.
 
-- **The thesis has been defended, successfully** — reported by the repository
-  owner on 2026-11-19. The project is now in **maintenance**: work continues
+- **The thesis has been defended, successfully, on 2026-09-30** — reported by
+  the repository owner on 2026-11-19, which is the date some later entries
+  carry; the defence itself is the earlier one. The project is now in **maintenance**: work continues
   only if and when it is picked up, and what was set up for that is the release
   flow in §4.12.15 and ADR-0008. The phase-by-phase record below is history, kept
   because it is still the fastest way to learn why the system is the way it is.
@@ -387,8 +388,9 @@ These are non-negotiable. Violating them breaks the thesis architecture.
   (`gh workflow run release.yml --ref dev`), never by a pull request or a push — and
   every release is a `vX.Y.Z` tag (§4.12.15,
   [`ADR-0008`](docs/adr/0008-release-from-dev-with-one-workflow.md)). The SPA is
-  on Vercel and the API on Azure App Service, both under `gospaleks.rs`, with
-  PostgreSQL on Neon. **Read §4.12 before touching a workflow, the
+  on Vercel and the API on **Azure Container Apps, scaled to zero when idle**
+  (since 2026-12-06, ADR-0009 — ~25 s cold start), both under `gospaleks.rs`,
+  with PostgreSQL on Neon. **Read §4.12 before touching a workflow, the
   `Dockerfile`, `TRUST_PROXY` or a hostname** — several of its facts describe
   failures that produce no error at all. The runbook is
   [`docs/08-deployment.md`](docs/08-deployment.md) — §13 for shipping a change —
@@ -3783,6 +3785,8 @@ begins, not before (§5.2).
 > is the decision behind it. Read the ADR before changing a hostname.
 > [`adr/0008`](docs/adr/0008-release-from-dev-with-one-workflow.md) is the
 > release flow, added 2026-11-19 — fact 15.
+> [`adr/0009`](docs/adr/0009-scale-the-api-to-zero-on-container-apps.md) moved
+> the API from App Service B1 to Container Apps on 2026-12-06 — fact 16.
 
 1. **`dev` is the default branch and the one work happens on. `main` is what is
    deployed, and only `release.yml` moves it** — by fast-forward, after the API
@@ -3802,7 +3806,8 @@ begins, not before (§5.2).
    looks intermittent. No auth code was changed for the deployment, and that is
    the point of the choice.
 3. **`TRUST_PROXY` is a hop count, not a boolean, and it is wrong in both
-   directions.** `0` locally and in CI; `1` behind App Service; `2` if a
+   directions.** `0` locally and in CI; `1` behind Container Apps (measured,
+   fact 16) as it was behind App Service; `2` if a
    proxying CDN is ever put in front. Too low and `ThrottlerGuard` buckets every
    caller together, so the global 100/min becomes a limit on the whole
    application and `refresh_tokens.ip` records the load balancer. Too high — or
@@ -3817,8 +3822,11 @@ begins, not before (§5.2).
    test here can pin somebody else's proxy — stripping is a no-op when there is
    no port. Its spec was proven to fail first: a naive `split(':')` passes the
    IPv4 case and reddens all five IPv6 ones.
-5. **The App Service health probe points at `/health/live`, and pointing it at
-   `/health/ready` would exhaust the database.** Neon's free plan is **100
+5. **No probe may point at `/health/ready`, and pointing one there would exhaust
+   the database.** ~~The App Service health probe points at `/health/live`.~~
+   Since fact 16 the platform's probes are TCP and touch no route at all; the
+   rule now binds any monitor somebody adds — which, polled often enough, would
+   also keep the scale-to-zero API itself awake. Neon's free plan is **100
    CU-hours per project per month** with the compute suspending after 5 minutes
    idle — roughly 400 hours against 744 in a month, so the database is *expected*
    to sleep. `/health/ready` opens a connection to PostgreSQL and to SMTP, so a
@@ -3851,16 +3859,19 @@ begins, not before (§5.2).
 9. **The `Dockerfile` warms the npx cache for `@mapbox/mcp-server@0.14.0`.**
    `mcp.config.ts` spawns it as `npx -y`, which on a cold machine downloads the
    package before the first map tool call can run (§4.6.15) — and a container is
-   cold after every deploy. The version is duplicated from `MAPBOX_PACKAGE` and
+   cold after every deploy, and since fact 16 after every idle spell as well. The version is duplicated from `MAPBOX_PACKAGE` and
    **nothing can assert the two agree**, because a Dockerfile is on no spec's
    path; a stale pin there is a cold cache rather than a failure, which is the
    quiet kind.
-10. **`azure/webapps-deploy` uses a publish profile, not a service principal**,
+10. ~~**`azure/webapps-deploy` uses a publish profile, not a service principal**,
     because an Azure for Students subscription usually sits in a university
     tenant where a student cannot register an AAD application. The trap is that
     **Azure disables SCM basic authentication by default on new App Services**
     and the publish profile does not work without it — the symptom is a 401 that
-    names nothing. `08-deployment.md` §5.5 has the two commands.
+    names nothing.~~ **Superseded 2026-12-06 by fact 16**: the deploy logs in
+    with GitHub OIDC against a user-assigned **managed identity**, which needs
+    no app registration either and stores no credential at all. The tenant
+    constraint is unchanged and is still why there is no service principal.
 11. **Vercel preview deployments cannot hold a session.** They are served from
     `*.vercel.app`, a different site from the API, so the refresh cookie does not
     travel and a preview expires with the access token. Previews are for looking
@@ -3933,7 +3944,8 @@ begins, not before (§5.2).
       any `200` passed — including one from the previous container still
       answering during the swap — so a green deploy did not prove the new code
       had served a request. `/health/live` now reports `version`, baked into the
-      image as `APP_VERSION`. **It must never be an App Service setting**, which
+      image as `APP_VERSION`. **It must never be a host setting** — an App
+      Service setting then, a Container App environment variable now — which
       would override the baked value and make every deploy wait out its five
       minutes and fail.
     - **Terminus' `@HealthCheck(options)` defaults the object as a whole.**
@@ -3961,6 +3973,35 @@ begins, not before (§5.2).
       next fast-forward. And **a squash-merge into `dev` needs a Conventional
       title** — the thesis branch arrived as "Merge pull request #3 from …",
       which versions as a patch under *Other* and says nothing.
+16. **The API runs on Azure Container Apps and scales to zero** (2026-12-06,
+    [`ADR-0009`](docs/adr/0009-scale-the-api-to-zero-on-container-apps.md),
+    runbook `08-deployment.md` §5). B1 cost ~$13 a month of Azure for Students
+    credit for 1–13 requests on a typical day; now an idle API costs nothing
+    and the first request after ~5 quiet minutes waits **~25 s** (25.2 s cold,
+    0.16 s warm, measured). Five things about it are invisible in code:
+    - **`az containerapp env create` makes an *Express* environment by
+      default** (extension 1.3.x), and Express **does not support custom
+      domains** — which would break the refresh cookie (fact 2). It fails only
+      when the domain is bound. Always `--environment-mode WorkloadProfiles`.
+    - **`TRUST_PROXY=1` is measured, with one exception.** 30 of 30 requests
+      carried exactly the client in `X-Forwarded-For`, with a forged value kept
+      to its left. The request that **wakes** a replica carries one extra
+      internal hop, so that single request is attributed to the platform — and
+      if it is the SPA's boot-time refresh, so is that session's
+      `refresh_tokens.ip`. No hop count is right for both.
+    - **`maxReplicas: 1` is load-bearing**: the throttler counts in process
+      memory, so a second replica would split every caller's limit in two.
+    - **Anything that polls keeps it awake.** A monitor every five minutes or
+      faster makes it always-on again — the Neon trap of fact 5, one layer up.
+      The release's own version check had to learn this: at `--max-time 15` it
+      timed out on a sleeping API and redeployed an unchanged backend on every
+      release; it is 60 s now.
+    - **The deploy identity trusts one subject,**
+      `repo:gospaleks/itinera:environment:production`, and is Contributor on
+      the one Container App. A job in an environment presents that instead of
+      its branch, so a branch-shaped subject never matches. `id-token: write`
+      must be granted in `release.yml` too, or the login fails without naming a
+      permission.
 
 ---
 
@@ -4308,7 +4349,8 @@ itinera/
 │  │  ├─ 0005-treat-mcp-tool-results-as-untrusted-input.md
 │  │  ├─ 0006-two-levels-of-human-control.md
 │  │  ├─ 0007-one-registrable-domain-for-the-deployed-system.md
-│  │  └─ 0008-release-from-dev-with-one-workflow.md
+│  │  ├─ 0008-release-from-dev-with-one-workflow.md
+│  │  └─ 0009-scale-the-api-to-zero-on-container-apps.md
 │  ├─ eval/              # measured results — README.md is written, the rest
 │  │  ├─ README.md       #   is generated by npm run eval:mcp and not hand-edited
 │  │  ├─ native-vs-mcp.md

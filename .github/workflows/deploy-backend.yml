@@ -27,6 +27,7 @@
 #
 # Setup — the secrets and the one-off Azure configuration — is in
 # docs/08-deployment.md. Nothing in this file will work until that is done.
+# The API runs on Azure Container Apps and scales to zero (ADR-0009).
 
 name: Deploy backend
 
@@ -62,6 +63,11 @@ env:
   # should be visible in a diff rather than hidden in repository settings.
   API_BASE_URL: https://itinera-api.gospaleks.rs
   FRONTEND_BASE_URL: https://itinera.gospaleks.rs
+  # Where the API runs (ADR-0009). Literals for the same reason: they name the
+  # topology, and none of them is a credential — without the federated identity
+  # below, knowing them grants nothing.
+  AZURE_RESOURCE_GROUP: itinera-rg
+  AZURE_CONTAINERAPP: itinera-api
 
 jobs:
   deploy:
@@ -79,9 +85,13 @@ jobs:
     permissions:
       contents: read
       # Lets GITHUB_TOKEN push to ghcr.io. No personal access token is needed
-      # for the push; App Service needs its own credentials to PULL, which are
-      # app settings configured once (docs/08-deployment.md §5).
+      # for the push; the Container App needs its own credentials to PULL,
+      # configured once on the app (docs/08-deployment.md §5.2).
       packages: write
+      # The OIDC token azure/login exchanges for an Azure one. A caller grants
+      # at most what it has, so release.yml must ask for this too — without it
+      # the login fails with a message about a missing token, not a permission.
+      id-token: write
 
     steps:
       - uses: actions/checkout@v6
@@ -98,14 +108,16 @@ jobs:
       # this file — see docs/08-deployment.md §8 for what to create.
       - name: required configuration is present
         env:
-          WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
-          PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           missing=""
-          [ -n "$WEBAPP_NAME" ]     || missing="$missing vars.AZURE_WEBAPP_NAME"
-          [ -n "$PUBLISH_PROFILE" ] || missing="$missing secrets.AZURE_WEBAPP_PUBLISH_PROFILE"
-          [ -n "$DATABASE_URL" ]    || missing="$missing secrets.DATABASE_URL"
+          [ -n "$AZURE_CLIENT_ID" ]       || missing="$missing secrets.AZURE_CLIENT_ID"
+          [ -n "$AZURE_TENANT_ID" ]       || missing="$missing secrets.AZURE_TENANT_ID"
+          [ -n "$AZURE_SUBSCRIPTION_ID" ] || missing="$missing secrets.AZURE_SUBSCRIPTION_ID"
+          [ -n "$DATABASE_URL" ]          || missing="$missing secrets.DATABASE_URL"
           if [ -n "$missing" ]; then
             echo "Not configured:$missing"
             echo "See docs/08-deployment.md §8."
@@ -113,7 +125,7 @@ jobs:
           fi
           echo "configuration present"
 
-      # The version becomes an image tag, an App Service setting and the thing
+      # The version becomes an image tag, the Container App's image and the thing
       # the health check waits for, so a typo is refused here rather than
       # discovered as a five-minute wait for a version that will never answer.
       - name: the version is a release tag
@@ -137,9 +149,9 @@ jobs:
 
       # The version tag is what gets deployed. It is immutable — release.yml
       # refuses to cut a version whose tag already exists, so `:v1.2.0` is never
-      # pushed twice — which makes setting it on the Web App a real configuration
-      # change that guarantees a fresh pull, where a moving `latest` can leave App
-      # Service serving the image it already has. The SHA tag says which commit an
+      # pushed twice — which makes setting it on the Container App a real
+      # configuration change that creates a new revision and a fresh pull, where
+      # a moving `latest` would leave the running revision as it is. The SHA tag says which commit an
       # image is; `latest` exists so a human running `docker pull` gets the
       # newest.
       #
@@ -162,8 +174,8 @@ jobs:
 
       # A rollback names an image instead of building one. A release that did
       # not touch backend/ built none (release.yml), so not every version has
-      # an image — and App Service told to pull one that does not exist keeps
-      # the old container and reports nothing useful. Asking the registry first
+      # an image — and a Container App told to pull one that does not exist
+      # fails the new revision with nothing useful in the workflow log. Asking the registry first
       # turns that into a sentence.
       - name: the image exists
         if: ${{ !inputs.build }}
@@ -209,23 +221,38 @@ jobs:
             "${IMAGE_NAME}:${VERSION}" \
             node dist/scripts/migrate.js
 
-      # publish-profile rather than a service principal: an Azure for Students
-      # subscription usually sits in a university tenant where students cannot
-      # register an AAD application, and a publish profile is a file downloaded
-      # from the portal with no directory permissions involved at all
-      # (docs/08-deployment.md §5).
-      - name: deploy to App Service
-        uses: azure/webapps-deploy@v3
+      # OIDC against a user-assigned managed identity, not a service principal
+      # and not a stored secret. An Azure for Students subscription sits in a
+      # university tenant where a student cannot register an AAD application,
+      # but a managed identity is an ordinary Azure resource, and its federated
+      # credential trusts exactly one subject — this repository's `production`
+      # environment, which accepts deployments from `dev` only. The three ids
+      # below are not credentials; they are secrets anyway because the
+      # repository and its logs are public (docs/08-deployment.md §5.5).
+      - name: log in to Azure
+        uses: azure/login@v3
         with:
-          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
-          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
-          images: ${{ env.IMAGE_NAME }}:${{ inputs.version }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # The deploy action returns once App Service has accepted the new image,
-      # not once a container is serving it — pulling and booting takes tens of
-      # seconds, and a NestJS boot that fails validation exits with the old
-      # container already gone. Without this the workflow would go green on a
-      # deployment that never came up.
+      # A new image is a new revision; in single-revision mode the old one keeps
+      # serving until the new one is ready, then is deactivated. The extension
+      # is added explicitly because the runner's CLI would otherwise stop and
+      # ask whether to install it.
+      - name: deploy to Container Apps
+        run: |
+          az extension add --name containerapp --upgrade --only-show-errors
+          az containerapp update \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_CONTAINERAPP" \
+            --image "${IMAGE_NAME}:${VERSION}" \
+            --only-show-errors --output none
+
+      # The update returns once the revision is provisioned, not once a
+      # container is serving it — pulling and booting takes tens of seconds, and
+      # a NestJS boot that fails validation never becomes ready. Without this
+      # the workflow would go green on a deployment that never came up.
       #
       # It waits for the VERSION, not for a 200. Until it did, any 200 passed —
       # including one from the previous container still answering while the new
@@ -237,13 +264,17 @@ jobs:
       # /health/live checks no dependency, so it answers as soon as the process
       # is listening. /health/ready checks PostgreSQL and SMTP, which is exactly
       # the pair worth confirming ONCE after a deploy — and is deliberately not
-      # what the App Service health probe polls, because a poller on it would
-      # keep Neon awake around the clock and exhaust its monthly compute
-      # allowance (docs/08-deployment.md §6).
+      # what the platform's probes poll, because a poller on it would keep Neon
+      # awake around the clock and exhaust its monthly compute allowance
+      # (docs/08-deployment.md §6).
+      #
+      # `--max-time 40` per attempt because the app scales to zero: a request
+      # that has to start a replica takes ~25 s (measured 2026-12-06), and a
+      # shorter limit would abandon the very request that is waking it.
       - name: wait for the new version to serve
         run: |
           for attempt in $(seq 1 30); do
-            running=$(curl -fsS --max-time 10 "${API_BASE_URL}/api/v1/health/live" \
+            running=$(curl -fsS --max-time 40 "${API_BASE_URL}/api/v1/health/live" \
               | jq -r '.version // "none"' 2>/dev/null || echo unreachable)
             if [ "$running" = "$VERSION" ]; then
               echo "${VERSION} serving after ${attempt} attempt(s)"
@@ -257,7 +288,7 @@ jobs:
 
       - name: dependencies are reachable
         run: |
-          body=$(curl -s -w '\n%{http_code}' \
+          body=$(curl -s --max-time 60 -w '\n%{http_code}' \
             "${API_BASE_URL}/api/v1/health/ready")
           echo "$body"
           [ "$(echo "$body" | tail -n1)" = "200" ]

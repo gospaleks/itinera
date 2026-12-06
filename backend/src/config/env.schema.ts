@@ -89,7 +89,7 @@ export const EnvSchema = z
      * will. So the default is `0`, which is right for local development and for
      * the e2e suite, and a deployment states its own hop count.
      *
-     * Azure App Service alone is `1`. Putting a proxying CDN in front of it
+     * Azure Container Apps alone is `1` (measured). A proxying CDN in front of it
      * (Cloudflare with the orange cloud on) makes it `2`. See
      * `docs/08-deployment.md` §4.
      */

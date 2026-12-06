@@ -925,7 +925,7 @@ that shapes everything else is
 | Piece | Runs on | Hostname |
 |---|---|---|
 | SPA | Vercel | `itinera.gospaleks.rs` |
-| API | Azure App Service for Containers (Linux, B1) | `itinera-api.gospaleks.rs` |
+| API | Azure Container Apps (Consumption profile, scales to zero — ADR-0009) | `itinera-api.gospaleks.rs` |
 | PostgreSQL | Neon | — |
 
 Both hostnames are subdomains of **one registrable domain**, which is what keeps
@@ -936,18 +936,18 @@ after sign-in. Nothing in `src/` changes for the deployment as a result — the
 CORS configuration phase 4 already added (`exposedHeaders`) covers the
 cross-origin half.
 
-The one genuinely new piece of configuration is `TRUST_PROXY`. App Service
-terminates TLS and forwards, so without a hop count Express reports the
+The one genuinely new piece of configuration is `TRUST_PROXY`. The platform's
+ingress terminates TLS and forwards, so without a hop count Express reports the
 platform's address as `req.ip` and the global throttler buckets every caller
 together. It defaults to `0`, because setting it where there is no proxy lets a
 client dictate its own `X-Forwarded-For` and reset its own rate-limit bucket.
 
 Two operational properties follow from the hosting rather than from the design,
 and both are stated in `08-deployment.md` because they are invisible in code:
-the Neon compute suspends after five minutes and has a monthly allowance, so the
-App Service health probe points at `/health/live` — which touches nothing —
-rather than at `/health/ready`, which would keep the database awake around the
-clock; and migrations run as a separate step in the deployment workflow, out of
+the Neon compute suspends after five minutes and has a monthly allowance, so no
+platform probe touches `/health/ready`, which would keep the database awake
+around the clock — and since the API itself scales to zero, nothing may poll
+it on a timer either, or it never sleeps; and migrations run as a separate step in the deployment workflow, out of
 the same image that is about to be deployed, because putting them in the
 container entrypoint would race replicas and turn a failed migration into a
 crash loop that hides its own cause.

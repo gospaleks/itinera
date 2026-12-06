@@ -104,3 +104,4 @@ operational.
 | [0006](0006-two-levels-of-human-control.md) | Give the agent two levels of human control: selection and approval | Accepted |
 | [0007](0007-one-registrable-domain-for-the-deployed-system.md) | Deploy the frontend and the API under one registrable domain | Accepted |
 | [0008](0008-release-from-dev-with-one-workflow.md) | Release from `dev` with one workflow, and version every release from its commits | Accepted |
+| [0009](0009-scale-the-api-to-zero-on-container-apps.md) | Run the API on Azure Container Apps and let it scale to zero | Accepted |

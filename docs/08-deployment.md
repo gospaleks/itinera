@@ -3,7 +3,7 @@
 > How Itinera is deployed, why it is deployed that way, and the exact steps to
 > stand it up from nothing.
 >
-> Status: living document. Last updated 2026-11-19.
+> Status: living document. Last updated 2026-12-06.
 >
 > Read [`adr/0007`](adr/0007-one-registrable-domain-for-the-deployed-system.md)
 > first if you are changing a hostname. The domain layout is not cosmetic — it is
@@ -13,6 +13,11 @@
 > **To ship a change, read §13.** Production is reached through one workflow,
 > run from `dev` — never by merging into `main`
 > ([`adr/0008`](adr/0008-release-from-dev-with-one-workflow.md)).
+>
+> **The API moved from App Service B1 to Azure Container Apps on 2026-12-06**
+> and now scales to zero
+> ([`adr/0009`](adr/0009-scale-the-api-to-zero-on-container-apps.md)). A visitor
+> who finds it asleep waits ~25 s for the first response.
 
 ---
 
@@ -21,7 +26,7 @@
 | Piece | Where | Why there |
 |---|---|---|
 | SPA (`frontend/`) | Vercel, `itinera.gospaleks.rs` | Static build, global CDN, preview deployments per pull request, free |
-| API (`backend/`) | Azure App Service for Containers, Linux, **B1**, `itinera-api.gospaleks.rs` | Runs the committed `Dockerfile` unchanged; Always On keeps a warm process, which matters for a live demo |
+| API (`backend/`) | Azure Container Apps, Consumption profile, **scales to zero**, `itinera-api.gospaleks.rs` | Runs the committed `Dockerfile` unchanged; costs nothing while idle, which a portfolio deployment almost always is. The price is a ~25 s cold start (ADR-0009) |
 | PostgreSQL | Neon, `?sslmode=verify-full` | Managed, supports both `postgis` and `vector`, free tier |
 | Image registry | `ghcr.io/gospaleks/itinera/api` | Free and private; no Azure Container Registry to pay for |
 | SMTP | `gospaleks.rs` webmail, account `itinera@gospaleks.rs` | Nodemailer speaks plain SMTP; no provider SDK enters the tree |
@@ -37,7 +42,7 @@ Both hostnames are subdomains of **`gospaleks.rs`**. That is the whole reason
 authentication survives the split: the browser's call from the SPA to the API is
 cross-**origin** (so CORS applies) but same-**site** (so the
 `sameSite: 'strict'` refresh cookie is still sent). Move either half to a
-different registrable domain — `*.vercel.app`, `*.azurewebsites.net`, a second
+different registrable domain — `*.vercel.app`, `*.azurecontainerapps.io`, a second
 domain — and every session dies fifteen minutes after sign-in with nothing in
 any log to say why. ADR-0007 has the full reasoning and the two rejected
 alternatives.
@@ -52,15 +57,17 @@ cloud, not the orange one.**
 | Type | Name | Value | Proxy |
 |---|---|---|---|
 | `CNAME` | `itinera` | *(the value **Vercel** shows for this project, see §7)* | DNS only |
-| `CNAME` | `itinera-api` | `<app-name>.azurewebsites.net` | DNS only |
-| `TXT` | `asuid.itinera-api` | *(Azure's `customDomainVerificationId`, see §5.4)* | — |
+| `CNAME` | `itinera-api` | the Container App's FQDN, `itinera-api.<env-domain>.westeurope.azurecontainerapps.io` | DNS only |
+| `TXT` | `asuid.itinera-api` | *(the environment's `customDomainVerificationId`, see §5.4)* | — |
 
 **Two of the three values cannot be written down in advance, and one of them
 used to be guessable.** Vercel now issues a **per-project** CNAME target — a
 value like `d1d4fc829fe7bc7c.vercel-dns-017.com`, not the universal
 `cname.vercel-dns.com` that older guides give — so it is read out of the Vercel
 project after the domain is added there, and copied exactly, trailing dot
-included. Azure's `asuid` value likewise exists only once the Web App does.
+included. Azure's `asuid` value likewise exists only once the Container Apps
+environment does, and it belongs to the **environment**, not to the app — a new
+environment means a new value.
 That is why the walkthrough in §9 adds each record at the point its value is
 known rather than in one DNS step at the start.
 
@@ -69,7 +76,7 @@ Proxying breaks three things at once, and only the first is obvious:
 1. **Certificates.** Azure and Vercel both validate ownership by resolving the
    record, then issue their own managed certificate. Behind a proxy the record
    resolves to Cloudflare's addresses and validation fails. You would then have
-   to upload a Cloudflare Origin certificate to App Service by hand and renew it
+   to upload a Cloudflare Origin certificate to Azure by hand and renew it
    yourself.
 2. **Streaming.** `POST /agent/chat` holds a response open for the length of a
    model turn. Cloudflare's free tier caps an origin response at 100 seconds and
@@ -122,15 +129,16 @@ sleep, and an idle app is what pays for the demo.
 polling `GET /api/v1/health/ready` every 30 seconds keeps the compute awake
 around the clock and exhausts the month's allowance in about seventeen days,
 after which the project's compute is suspended until the next billing period.
-That is why the App Service health probe points at `/health/live`, which checks
-nothing — see §6.
+That is why no platform probe touches `/health/ready` — see §6. Since the API
+itself scales to zero (ADR-0009) the two now sleep together: a visitor after a
+quiet spell wakes the container, and the container's first query wakes Neon.
 
 ---
 
 ## 4. `TRUST_PROXY`
 
-App Service terminates TLS and forwards the request, so the socket address
-Express sees is the platform's, not the caller's. Left alone:
+The platform's ingress terminates TLS and forwards the request, so the socket
+address Express sees is the platform's, not the caller's. Left alone:
 
 - `ThrottlerGuard` buckets on `req.ip`, so **every caller shares one bucket** —
   the global limit of 100/min becomes a limit on the whole application;
@@ -146,8 +154,24 @@ So it is a **hop count** from configuration, default `0`:
 | Topology | `TRUST_PROXY` |
 |---|---|
 | Local development, CI, the e2e suite | `0` |
-| Azure App Service, DNS-only records | `1` |
-| Azure App Service behind a proxying CDN | `2` |
+| Azure Container Apps, DNS-only records — **the deployed topology** | `1` |
+| Azure App Service, DNS-only records — until 2026-12-06 | `1` |
+| Either, behind a proxying CDN | `2` |
+
+**The Container Apps value is measured, not assumed** (2026-12-06), with a
+throwaway `traefik/whoami` app in the same environment echoing what it received:
+30 of 30 requests arrived with `X-Forwarded-For` holding exactly the client's
+address, no port, and a client-supplied value was kept to the left of the real
+address rather than replacing it — so with `1`, `req.ip` is the caller and a
+forged header is ignored. **One request is the exception: the one that wakes a
+replica from zero** carried a second, internal entry
+(`<client>, 100.100.0.96`), most likely the platform's activator. With `1`,
+that single request is attributed to the internal address — it shares a
+rate-limit bucket with other wake-ups, and if it is the SPA's boot-time
+`POST /auth/refresh`, that session's `refresh_tokens.ip` records the platform.
+Accepted as a cost of scaling to zero; no hop count is right for both shapes.
+To re-measure, deploy the same probe, read it with and without
+`-H "X-Forwarded-For: 6.6.6.6"`, and delete it.
 
 `main.ts` installs `forwardedForNormaliser()` alongside it and only alongside
 it. Some Azure front ends append the client's *source port* to
@@ -159,122 +183,152 @@ this is somebody else's proxy and no test here can pin its behaviour.
 
 ---
 
-## 5. Azure App Service — one-off setup
+## 5. Azure Container Apps — one-off setup
 
 Everything below is run once, by hand. The workflow does not create
-infrastructure; it deploys to infrastructure that exists.
+infrastructure; it deploys to infrastructure that exists. Done with the CLI on
+2026-12-06, when the API moved here from App Service (ADR-0009); §5.6 records
+what that migration found.
 
-### 5.0 Portal or CLI
+### 5.0 Traps, before starting
 
-The `az` commands below are the record of *what* must be true; the portal does
-the same things and is easier to follow the first time. Four portal-specific
-traps are worth knowing before starting, because each one is silent:
+Each of these is silent, and each one cost a retry during the migration:
 
-1. **Pick Basic B1 explicitly.** The create form defaults to a Premium plan.
-   B1 is the cheapest tier that offers Always On and managed certificates, and
-   the free tier offers neither.
-2. **"Advanced edit" on the environment variables replaces the entire list.**
-   Creating the Web App from a private registry writes three
-   `DOCKER_REGISTRY_SERVER_*` settings and `WEBSITES_PORT` for you; pasting a
-   JSON array over them deletes them, and the app then cannot pull its own
-   image. Append to what is there rather than replacing it.
-3. **"Download publish profile" is unavailable until SCM basic authentication
-   is switched on**, so do that first (§5.5). The button either greys out or
-   returns an error that does not mention basic auth.
-4. **Adding a custom domain in the portal creates and binds the managed
-   certificate in the same step**, which is nicer than the CLI's three
-   commands — but only if the DNS records are already in place and resolving.
-   The panel shows the `CNAME` and `asuid` `TXT` values to add.
-
-Expect the app to answer **503** from creation until the first deploy: it is
-configured to run an image that does not exist in the registry yet. That is the
-correct intermediate state, not a mistake.
+1. **`az containerapp env create` makes an *Express* environment unless told
+   otherwise**, with `containerapp` extension 1.3.x. Express environments do
+   **not support custom domains** — and without `itinera-api.gospaleks.rs` the
+   refresh cookie stops travelling (§1.1). Nothing fails at creation; it fails
+   at §5.4. Always pass `--environment-mode WorkloadProfiles`, and check
+   `properties.environmentMode` afterwards.
+2. **A standard environment takes several minutes to create.** The CLI shows a
+   spinner the whole time; it has not hung. Express was ready in 25 s, which is
+   part of why trap 1 is easy to walk into.
+3. **Git Bash rewrites Azure resource ids**, which start with `/subscriptions/…`,
+   into Windows paths. `export MSYS_NO_PATHCONV=1` before any command that takes
+   one — and then `curl -o /dev/null` breaks instead (exit 23), because the
+   Windows `curl` receives `/dev/null` literally.
+4. **`az` on Windows ends `-o tsv` output with CRLF**, so `$(az … -o tsv)` keeps
+   a trailing `\r`. A credential captured that way is one character too long and
+   is rejected with a 403 that names nothing. Pipe through `tr -d '\r'`.
 
 Set these first:
 
 ```bash
 RG=itinera-rg
-APP=itinera-api            # must be globally unique
 LOCATION=westeurope
-PLAN=itinera-plan
-IMAGE=ghcr.io/gospaleks/itinera/api:latest
+ENVNAME=itinera-env
+APP=itinera-api
+IMAGE=ghcr.io/gospaleks/itinera/api:v1.0.0   # any existing release tag
 ```
 
-### 5.1 Plan and Web App
+### 5.1 Environment and app
 
 ```bash
-az group create --name $RG --location $LOCATION
+az provider register --namespace Microsoft.App --wait
+az extension add --name containerapp
 
-# B1 rather than F1: the free tier does not offer Always On, and without it the
-# app unloads after 20 minutes idle and cold-starts the next visitor.
-az appservice plan create --name $PLAN --resource-group $RG \
-  --location $LOCATION --is-linux --sku B1
+# WorkloadProfiles with only the Consumption profile: custom domains and
+# managed certificates, no base charge. --logs-destination none: a Log
+# Analytics workspace would be the only thing here that bills while idle.
+az containerapp env create --name $ENVNAME --resource-group $RG \
+  --location $LOCATION --environment-mode WorkloadProfiles \
+  --logs-destination none
 
-az webapp create --name $APP --resource-group $RG --plan $PLAN \
-  --deployment-container-image-name $IMAGE
-
-az webapp update --name $APP --resource-group $RG --https-only true
-az webapp config set --name $APP --resource-group $RG --always-on true
+az containerapp create --name $APP --resource-group $RG \
+  --environment $ENVNAME --image $IMAGE \
+  --ingress external --target-port 3000 --transport auto \
+  --cpu 0.5 --memory 1.0Gi \
+  --min-replicas 0 --max-replicas 1 \
+  --revisions-mode single \
+  --registry-server ghcr.io --registry-username gospaleks \
+  --registry-password '<read:packages PAT, §5.2>' \
+  --secrets <§5.3> --env-vars <§5.3>
 ```
+
+The sizing and scaling are decisions, not defaults:
+
+- **0.5 vCPU / 1 GiB.** The process peaked at **269 MB** and idled at ~140 MB
+  over the 30 days before the migration (App Service `MemoryWorkingSet`), so a
+  gigabyte is headroom for the Mapbox MCP subprocess, not a guess.
+- **`--min-replicas 0`** is the whole point (ADR-0009). An idle replica scales
+  away after ~5 minutes without a request.
+- **`--max-replicas 1`**, not more. The throttler keeps its counters in process
+  memory, so two replicas would each grant a caller the full limit, and a
+  request would land in whichever bucket the load balancer chose. One replica
+  also keeps the agent's per-turn state where one process can see it. Traffic
+  here never needs a second.
+- **No custom probes.** With ingress enabled the platform installs TCP probes on
+  the target port, and Nest opens that port only once boot has finished — so a
+  TCP probe already means "ready", and it touches no database (§6).
+- **`APP_VERSION` is deliberately not an environment variable**, and must stay
+  absent. It is baked into the image by the release (§13). A variable of that
+  name would override the baked value, every image would then report the same
+  version, and the deploy workflow — which waits for `/health/live` to report
+  the version it just deployed — would wait out its five minutes and fail on a
+  deployment that worked.
 
 ### 5.2 Pulling from a private GHCR package
 
-The image is private, so App Service needs credentials. Create a GitHub personal
-access token (classic) with **`read:packages` only** — it needs nothing else.
+The image is private, so the app needs credentials: a GitHub personal access
+token (classic) with **`read:packages` only**. It is stored on the Container
+App as a registry secret and used for every revision. To replace it:
 
 ```bash
-az webapp config appsettings set --name $APP --resource-group $RG --settings \
-  DOCKER_REGISTRY_SERVER_URL=https://ghcr.io \
-  DOCKER_REGISTRY_SERVER_USERNAME=gospaleks \
-  DOCKER_REGISTRY_SERVER_PASSWORD='<read:packages PAT>' \
-  WEBSITES_PORT=3000
+az containerapp registry set --name $APP --resource-group $RG \
+  --server ghcr.io --username gospaleks --password '<new PAT>'
 ```
 
-`WEBSITES_PORT=3000` tells the platform which port the container listens on. It
-must match `PORT`, which the application reads from its own configuration.
-
-### 5.3 Application settings
-
-Everything in `backend/.env.example`, with production values. Set them in one
-call so a partial update cannot leave the app booting against half a
-configuration — `env.schema.ts` validates at startup and the process refuses to
-start rather than running degraded, which is the behaviour you want but does
-mean a typo here is a failed deployment.
+**Check a token before handing it over** — a rejected pull surfaces only as a
+failed revision whose `provisioningError` says "403 Forbidden":
 
 ```bash
-az webapp config appsettings set --name $APP --resource-group $RG --settings \
-  NODE_ENV=production \
-  PORT=3000 \
-  TRUST_PROXY=1 \
+curl -s -u gospaleks:<PAT> \
+  "https://ghcr.io/token?scope=repository:gospaleks/itinera/api:pull&service=ghcr.io" \
+  -w '\n%{http_code}\n' | tail -1          # 200 means it can pull
+```
+
+### 5.3 Secrets and environment variables
+
+Everything in `backend/.env.example`, with production values. A Container App
+has two stores, and the split is deliberate: **six values are secrets**, held
+by the app and referenced from an environment variable with `secretref:`, so
+they never appear in `az containerapp show` or the portal; everything else is a
+plain environment variable.
+
+```bash
+# secrets — names are lower-case, `-` for `_`
+--secrets \
+  database-url='<the Neon string from §3>' \
+  jwt-access-secret='<48 random bytes, base64>' \
+  jwt-refresh-secret='<48 different random bytes, base64>' \
+  mail-password='<mailbox password>' \
+  google-generative-ai-api-key='<key>' \
+  mapbox-access-token='<pk.… token>'
+
+--env-vars \
+  NODE_ENV=production PORT=3000 TRUST_PROXY=1 \
   API_URL=https://itinera-api.gospaleks.rs \
   FRONTEND_URL=https://itinera.gospaleks.rs \
   CORS_ORIGINS=https://itinera.gospaleks.rs \
-  DATABASE_URL='<the Neon string from §3>' \
-  JWT_ACCESS_SECRET='<48 random bytes, base64>' \
-  JWT_REFRESH_SECRET='<48 different random bytes, base64>' \
-  JWT_ACCESS_TTL=15m \
-  JWT_REFRESH_TTL=7d \
-  ARGON2_MEMORY_COST=19456 \
-  ARGON2_TIME_COST=2 \
-  ARGON2_PARALLELISM=1 \
-  EMAIL_VERIFICATION_TTL_HOURS=24 \
-  PASSWORD_RESET_TTL_MINUTES=30 \
-  MAIL_HOST=mail.gospaleks.rs \
-  MAIL_PORT=465 \
-  MAIL_SECURE=true \
-  MAIL_USER='itinera@gospaleks.rs' \
-  MAIL_PASSWORD='<mailbox password>' \
-  MAIL_FROM_NAME=Itinera \
-  MAIL_FROM_ADDRESS='itinera@gospaleks.rs' \
+  DATABASE_URL=secretref:database-url \
+  JWT_ACCESS_SECRET=secretref:jwt-access-secret \
+  JWT_REFRESH_SECRET=secretref:jwt-refresh-secret \
+  JWT_ACCESS_TTL=15m JWT_REFRESH_TTL=7d \
+  ARGON2_MEMORY_COST=19456 ARGON2_TIME_COST=2 ARGON2_PARALLELISM=1 \
+  EMAIL_VERIFICATION_TTL_HOURS=24 PASSWORD_RESET_TTL_MINUTES=30 \
+  MAIL_HOST=mail.gospaleks.rs MAIL_PORT=465 MAIL_SECURE=true \
+  MAIL_USER='itinera@gospaleks.rs' MAIL_PASSWORD=secretref:mail-password \
+  MAIL_FROM_NAME=Itinera MAIL_FROM_ADDRESS='itinera@gospaleks.rs' \
   AGENT_MODEL=google/gemini-3.6-flash \
   AGENT_MODEL_LITE=google/gemini-3.5-flash-lite \
-  GOOGLE_GENERATIVE_AI_API_KEY='<key>' \
-  MAPBOX_ACCESS_TOKEN='<pk.… token>' \
-  SUPPLY_PROVIDER=simulated \
-  SEED=42
+  GOOGLE_GENERATIVE_AI_API_KEY=secretref:google-generative-ai-api-key \
+  MAPBOX_ACCESS_TOKEN=secretref:mapbox-access-token \
+  SUPPLY_PROVIDER=simulated SEED=42
 ```
 
-Notes that are not obvious:
+`env.schema.ts` validates the whole environment at startup and the process
+refuses to start rather than running degraded — the behaviour you want, but a
+typo here is a revision that never becomes ready. Notes that are not obvious:
 
 - **The two JWT secrets must differ.** A `superRefine` rejects equal ones, and
   the process will not boot.
@@ -301,77 +355,97 @@ Notes that are not obvious:
   restriction on the account's *default* public token, so the browser token has
   to be a newly created one. Development used one token for both as of
   2026-12-01.
-- **`APP_VERSION` is deliberately absent, and must stay absent.** It is baked
-  into the image by the release (§13). An application setting of that name
-  would override the baked value, every image would then report the same
-  version, and the deploy workflow — which waits for `/health/live` to report
-  the version it just deployed — would wait out its five minutes and fail on a
-  deployment that worked.
 
 ### 5.4 Custom domain and certificate
 
-DNS from §2 must resolve before this. The verification id:
+The verification id belongs to the environment:
 
 ```bash
-az webapp show --name $APP --resource-group $RG \
-  --query customDomainVerificationId -o tsv
+az containerapp env show --name $ENVNAME --resource-group $RG \
+  --query properties.customDomainConfiguration.customDomainVerificationId -o tsv
 ```
 
-Put that value in the `TXT` record at `asuid.itinera-api`, wait for propagation, then:
+Put it in the `TXT` record at `asuid.itinera-api`, and point the `CNAME` at the
+app's FQDN (`az containerapp show … --query properties.configuration.ingress.fqdn`).
+Then add the hostname and let Azure issue and bind a free managed certificate:
 
 ```bash
-az webapp config hostname add --webapp-name $APP --resource-group $RG \
+az containerapp hostname add --name $APP --resource-group $RG \
   --hostname itinera-api.gospaleks.rs
-
-az webapp config ssl create --name $APP --resource-group $RG \
-  --hostname itinera-api.gospaleks.rs
-
-# Bind the managed certificate the previous command created.
-THUMB=$(az webapp config ssl list --resource-group $RG \
-  --query "[?subjectName=='itinera-api.gospaleks.rs'].thumbprint" -o tsv)
-
-az webapp config ssl bind --name $APP --resource-group $RG \
-  --certificate-thumbprint "$THUMB" --ssl-type SNI
+az containerapp hostname bind --name $APP --resource-group $RG \
+  --hostname itinera-api.gospaleks.rs --environment $ENVNAME \
+  --validation-method CNAME
 ```
 
-### 5.5 The publish profile — and the setting that blocks it
+### 5.5 The deploy identity — OIDC, no stored credential
 
-`azure/webapps-deploy` authenticates with a publish profile rather than a
-service principal, because an Azure for Students subscription usually lives in a
-university tenant where a student cannot register an AAD application. A publish
-profile needs no directory permission at all.
+The workflow logs in with **GitHub's OIDC token against a user-assigned managed
+identity**. That replaces App Service's publish profile, which was a downloaded
+file holding a password; nothing equivalent exists any more.
 
-**Azure disables SCM basic authentication by default on new App Services, and
-the publish profile does not work without it.** This is the single most common
-reason the deploy step fails with a 401 that names nothing useful:
+A service principal was never an option — an Azure for Students subscription
+sits in a university tenant where a student cannot register an AAD application.
+A managed identity sidesteps that: it is an ordinary Azure resource, and a
+federated credential on it needs no directory permission.
 
 ```bash
-az resource update --resource-group $RG --namespace Microsoft.Web \
-  --resource-type basicPublishingCredentialsPolicies \
-  --name scm --parent sites/$APP --set properties.allow=true
+az identity create --name itinera-deploy-id --resource-group $RG --location $LOCATION
 
-az webapp config appsettings set --name $APP --resource-group $RG \
-  --settings WEBSITE_WEBDEPLOY_USE_SCM=true
+# Trusts one subject only: jobs in this repository's `production` environment,
+# which accepts deployments from `dev` only (§8). A pull request from a fork,
+# another branch or another workflow cannot obtain a token this accepts.
+az identity federated-credential create --identity-name itinera-deploy-id \
+  --resource-group $RG --name github-production \
+  --issuer https://token.actions.githubusercontent.com \
+  --subject repo:gospaleks/itinera:environment:production \
+  --audiences api://AzureADTokenExchange
+
+# Contributor on the ONE Container App, nothing wider: it cannot touch the
+# environment, DNS, the database or anything else in the subscription.
+az role assignment create \
+  --assignee-object-id "$(az identity show -n itinera-deploy-id -g $RG --query principalId -o tsv)" \
+  --assignee-principal-type ServicePrincipal --role Contributor \
+  --scope "$(az containerapp show -n $APP -g $RG --query id -o tsv)"
 ```
 
-Then download the profile and store it as a repository secret:
+The three ids the workflow needs — the identity's `clientId`, the tenant id and
+the subscription id — go to GitHub as secrets (§8). None of them is a
+credential: without the federated trust above they grant nothing. They are
+secrets anyway because the repository and its workflow logs are public.
 
-```bash
-az webapp deployment list-publishing-profiles --name $APP \
-  --resource-group $RG --xml
-```
+### 5.6 What the migration from App Service found
+
+Recorded once, on 2026-12-06, because the old Web App is deleted once the
+migration is verified, and these are facts about reading its configuration that
+will not be rediscoverable afterwards:
+
+- **`az webapp config appsettings list` masks `DOCKER_REGISTRY_SERVER_PASSWORD`
+  as `None`** while returning every other value in clear. The real value comes
+  from the ARM list action:
+  `az rest --method post --url https://management.azure.com<site id>/config/appsettings/list?api-version=2023-12-01`.
+  Copying the settings with the first command gives the new app a registry
+  password of the four letters `None`.
+- **The settings were copied without ever being printed**, by a script that
+  read them into memory and passed them as arguments, so no secret reached a
+  terminal, a log or this repository.
+- **App Service-only settings were dropped**: `WEBSITES_PORT`,
+  `WEBSITES_ENABLE_APP_SERVICE_STORAGE`, `WEBSITE_HEALTHCHECK_MAXPINGFAILURES`
+  and the three `DOCKER_REGISTRY_SERVER_*`, which became the registry
+  credential of §5.2.
 
 ---
 
 ## 6. Health probes
 
-```bash
-az webapp config set --name $APP --resource-group $RG \
-  --generic-configurations '{"healthCheckPath": "/api/v1/health/live"}'
-```
+The Container App runs the platform's default **TCP** probes on port 3000 —
+none is configured (§5.1). Nest opens the port only when boot has finished, so
+"the port accepts a connection" is already "the process is ready", and a TCP
+probe opens no database connection. On App Service the probe was an HTTP one
+pointed at `/api/v1/health/live`; that path still exists, and the rule below
+still governs any probe or monitor anybody adds.
 
-**`/health/live`, deliberately, and not `/health/ready`.** The two are different
-questions and this is the one place the difference is expensive:
+**`/health/live`, deliberately, and never `/health/ready`.** The two are
+different questions and this is the one place the difference is expensive:
 
 - `/health/live` checks nothing. It answers as soon as the process is listening,
   which is exactly what a restart decision should be based on — a liveness probe
@@ -381,6 +455,12 @@ questions and this is the one place the difference is expensive:
   schedule it keeps the Neon compute awake permanently and exhausts the monthly
   allowance (§3.2), and it hands the mail host the power to take the API out of
   rotation.
+- **And now a third cost: an external monitor polling *anything* keeps the API
+  itself awake**, because every request counts as traffic. A replica stays up
+  for ~5 minutes after the last request, so a poll every 5 minutes or faster
+  turns the scale-to-zero deployment back into an always-on one and spends the
+  monthly free grant on nothing (ADR-0009). Platform probes do not count — they
+  run only against a replica that already exists.
 
 `/health/ready` is still the right check to run **once** after a deploy, which is
 what the last step of `deploy-backend.yml` does, and by hand when something looks
@@ -394,6 +474,10 @@ beside `status` — and the deploy workflow waits for that value rather than for
 ```bash
 curl -s https://itinera-api.gospaleks.rs/api/v1/health/live
 ```
+
+That request wakes the API if it is asleep, so expect it to take ~25 s the
+first time (measured 2026-12-06: 25.2 s cold, 0.16 s warm). It is the only way
+to ask which version is deployed, and it is cheap — just not instant.
 
 ---
 
@@ -452,22 +536,30 @@ certificate once the record resolves.
 
 ## 8. GitHub configuration
 
-Repository **secrets**:
+Repository **secret**:
 
 | Name | Value |
 |---|---|
-| `AZURE_WEBAPP_PUBLISH_PROFILE` | the whole XML from §5.5 |
-| `DATABASE_URL` | the Neon string from §3 |
+| `DATABASE_URL` | the Neon string from §3, for the migration step |
 
-Repository **variables**:
+**`production` environment secrets** — the three ids from §5.5, readable only
+by a job running in that environment:
 
 | Name | Value |
 |---|---|
-| `AZURE_WEBAPP_NAME` | the App Service name |
+| `AZURE_CLIENT_ID` | `clientId` of `itinera-deploy-id` |
+| `AZURE_TENANT_ID` | the tenant id |
+| `AZURE_SUBSCRIPTION_ID` | the subscription id |
+
+There are **no variables**. The resource group and app name are literals in
+`deploy-backend.yml`, beside the hostnames, because they name the topology and
+grant nothing on their own.
 
 `GITHUB_TOKEN` is supplied by Actions and is what pushes to `ghcr.io`; the
-workflow requests `packages: write` for it. Nothing else is needed — the
-`read:packages` PAT from §5.2 lives in App Service, not here.
+workflow requests `packages: write` for it, and **`id-token: write`** for the
+OIDC login — in `deploy-backend.yml` *and* in `release.yml`, because a called
+workflow gets at most what its caller grants. The `read:packages` PAT from §5.2
+lives on the Container App, not here.
 
 The deploy job uses a `production` environment (created as `Production`;
 GitHub matches environment names without regard to case). Adding a required
@@ -477,7 +569,8 @@ dialog rather than a review, so it is not configured.
 
 `release.yml` needs no secret of its own. It asks for `contents: write` to push
 `main` and the tag, and passes the repository's secrets on to
-`deploy-backend.yml` with `secrets: inherit`.
+`deploy-backend.yml` with `secrets: inherit`; the environment's secrets reach
+the deploy job because that job declares `environment: production`.
 
 One repository **ruleset** protects `main` — *"main: no deletion, no force
 push"*, created 2026-11-19. Repository settings are not in git, so this is the
@@ -502,9 +595,9 @@ The `production` environment accepts deployments **from `dev` only** (set
 2026-12-01). Every legitimate path already runs there — `release.yml` is
 dispatched with `--ref dev` and calls `deploy-backend.yml` on that ref, and a
 rollback is `gh workflow run deploy-backend.yml --ref dev`. So the policy changes
-nothing for them and refuses the environment's secrets — the publish profile
-and the production `DATABASE_URL` — to a run from any other branch. Recreate it
-with:
+nothing for them and refuses the environment to a run from any other branch —
+which, since 2026-12-06, also means refusing it the OIDC token the Azure
+identity trusts (§5.5). Recreate it with:
 
 ```bash
 gh api -X PUT repos/gospaleks/itinera/environments/production --input - <<'EOF'
@@ -545,7 +638,7 @@ step that cannot be moved earlier:
 
 - The **certificate** cannot be created until the custom domain is bound, and
   the domain cannot be bound until Azure has issued a verification id — which
-  exists only once the Web App does.
+  exists only once the Container Apps environment does.
 - The **health check** at the end of the deploy workflow calls
   `https://itinera-api.gospaleks.rs`, so DNS *and* the certificate must already be in
   place the first time the workflow runs, or the deploy succeeds and the
@@ -577,34 +670,30 @@ step 7.
    it surfaces only when the first verification email fails to send.
 3. `MAIL_USER` is almost always the **full address**, not the local part.
 
-### Step 3 — GitHub
+### Step 3 — GitHub, part one
 
-In the repository, **Settings → Secrets and variables → Actions**:
+In the repository, **Settings → Secrets and variables → Actions**, add the
+repository secret `DATABASE_URL` — the string from step 1. The three Azure ids
+come in step 5, once the identity exists.
 
-| Kind | Name | Value |
-|---|---|---|
-| Secret | `DATABASE_URL` | the string from step 1 |
-| Variable | `AZURE_WEBAPP_NAME` | the App Service name you are about to create |
-
-`AZURE_WEBAPP_PUBLISH_PROFILE` is added in step 5, once it exists.
-
-Until all three are set, the deploy workflow stops at its first step and says
+Until all four are set, the deploy workflow stops at its first step and says
 which are missing — it will not build or migrate against a half-configured
 repository.
 
-> The GitHub Actions extension in VS Code marks every `secrets.*` and `vars.*`
-> reference with *"Context access might be invalid"* until the value exists
-> here. Those are warnings about repository settings, not errors in the
-> workflow, and they clear once this step is done.
+> The GitHub Actions extension in VS Code marks every `secrets.*` reference
+> with *"Context access might be invalid"* until the value exists here. Those
+> are warnings about repository settings, not errors in the workflow, and they
+> clear once the values are set.
 
 ### Step 4 — Azure, part one: the app
 
-Run §5.1 (resource group, B1 Linux plan, Web App, HTTPS-only, Always On), then
-§5.2 (GHCR pull credentials and `WEBSITES_PORT`), then §5.3 (every application
-setting).
+Read §5.0 first — all four traps are live. Then run §5.1 (provider, extension,
+a **`WorkloadProfiles`** environment, the app) with the GHCR credential from
+§5.2 and the secrets and variables from §5.3 in the same `create` call.
 
-At this point the app exists and answers **503** — there is no image in the
-registry yet. That is expected and does not block anything below.
+The image in that call must already exist in GHCR. On a repository with no
+release yet there is none, so the app's first revision fails to pull — the
+correct intermediate state; step 7 deploys a real one.
 
 Two values in §5.3 to get right rather than fast:
 
@@ -613,33 +702,31 @@ Two values in §5.3 to get right rather than fast:
 - `CORS_ORIGINS` is `https://itinera.gospaleks.rs` — the SPA's origin, not the
   API's.
 
-### Step 5 — Azure, part two: publishing credentials
+### Step 5 — Azure, part two: the deploy identity
 
-Run §5.5: enable SCM basic authentication, set `WEBSITE_WEBDEPLOY_USE_SCM`,
-download the publish profile, and store the whole XML as the
-`AZURE_WEBAPP_PUBLISH_PROFILE` secret.
+Run §5.5: the managed identity, its federated credential for the `production`
+environment, and Contributor on the app. Then add the three ids as
+**`production` environment secrets** (§8) — `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`.
 
-**Do this even though it looks optional.** Azure disables SCM basic auth by
-default on new App Services and the publish profile silently does not work
-without it; the symptom is a 401 in the deploy step that names nothing.
-
-Then set the health check path (§6) — `/api/v1/health/live`, not `/health/ready`.
+The federated credential's subject must be exactly
+`repo:gospaleks/itinera:environment:production`. A job that declares an
+environment presents that as its subject *instead of* the branch, so a
+credential written for `ref:refs/heads/dev` never matches, and the login fails
+with `AADSTS700213: No matching federated identity record found`.
 
 ### Step 6 — DNS and the certificate
 
-1. Get the verification id:
-   ```bash
-   az webapp show --name $APP --resource-group $RG \
-     --query customDomainVerificationId -o tsv
-   ```
+1. Get the environment's verification id and the app's FQDN (§5.4).
 2. In Cloudflare, add **both** records, **grey cloud (DNS only)**:
-   - `CNAME` `itinera-api` → `<app-name>.azurewebsites.net`
-   - `TXT` `asuid.itinera-api` → the value from step 1
-3. Wait until they resolve (`nslookup itinera-api.gospaleks.rs`), then bind the hostname
-   and create and bind the managed certificate — the three commands in §5.4.
+   - `CNAME` `itinera-api` → the app's FQDN
+   - `TXT` `asuid.itinera-api` → the verification id
+3. Wait until they resolve (`nslookup itinera-api.gospaleks.rs`), then add the
+   hostname and bind the managed certificate — the two commands in §5.4.
 
-`https://itinera-api.gospaleks.rs` now answers 503 over a valid certificate. That is
-exactly the state the first deploy expects.
+`https://itinera-api.gospaleks.rs` now has a valid certificate, whatever the
+app behind it is or is not serving. That is exactly the state the first deploy
+expects.
 
 ### Step 7 — Deploy the API
 
@@ -654,12 +741,12 @@ waits until `/health/live` reports `v1.0.0`, and finally asserts
 schema, `postgis` and `vector` included. Then `main` moves and the tag is
 pushed.
 
-Do steps 1–6 first: the release refuses to build anything until the three
+Do steps 1–6 first: the release refuses to build anything until the four
 values from steps 3 and 5 exist, but Vercel (step 8) is only connected
 afterwards, so the first release's frontend half has nowhere to go yet. That is
 harmless — step 8's first deploy picks up `main` as the release left it.
 
-If it fails, read §10 — the failure is almost always one of four things.
+If it fails, read §10 — each likely failure has its own symptom there.
 
 ### Step 8 — Vercel
 
@@ -694,14 +781,16 @@ known passwords and has no business running against a deployed database.
 
 ## 10. When the first deploy fails
 
-Four causes account for almost everything, and each has a distinctive symptom.
+A handful of causes account for almost everything, and each has a distinctive symptom.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Deploy step fails with **401** and no useful message | SCM basic auth disabled | §5.5 — the two commands, then download the publish profile **again** |
-| Workflow stops immediately, naming a secret or variable | Step 3 incomplete | Add it; nothing was built or migrated |
-| Wait step loops 30 times on `unreachable`, then fails | The container is not starting | `az webapp log tail --name $APP --resource-group $RG`. Usually a missing or invalid application setting — the process validates its whole environment at boot and exits rather than running degraded |
-| Wait step loops 30 times on the **previous** version (or one that never changes) | Either the new container is not starting and the old one is still serving, or an `APP_VERSION` application setting is overriding the baked one | Logs as above; and `az webapp config appsettings list` must not contain `APP_VERSION` (§5.3) |
+| Workflow stops immediately, naming a secret | Step 3 or 5 incomplete | Add it; nothing was built or migrated |
+| `azure/login` fails: *"Unable to get ACTIONS_ID_TOKEN_REQUEST_URL"* | `id-token: write` missing — in `release.yml`'s `backend` job, not only in `deploy-backend.yml` | §8 |
+| `azure/login` fails with `AADSTS700213` | The federated credential's subject is not `repo:gospaleks/itinera:environment:production` | §5.5, step 5 |
+| `az containerapp update` answers `AuthorizationFailed` | The role assignment is missing or scoped to something else | §5.5 — Contributor on the app |
+| Wait step loops 30 times on `unreachable`, then fails | The new revision never became ready | `az containerapp revision list -n $APP -g $RG -o table`, then `az containerapp logs show -n $APP -g $RG --type console`. A `provisioningError` mentioning **403** is the GHCR credential (§5.2); otherwise usually a missing or invalid variable — the process validates its whole environment at boot and exits rather than running degraded |
+| Wait step loops 30 times on the **previous** version (or one that never changes) | Either the new revision is not starting and the old one is still serving, or an `APP_VERSION` variable is overriding the baked one | Logs as above; and the app's `--env-vars` must not contain `APP_VERSION` (§5.1) |
 | Health check fails on TLS or DNS, deploy step green | Step 6 not finished, or the record is proxied | Grey cloud, and confirm the certificate is bound |
 
 Two more that show up later rather than at deploy time:
@@ -717,8 +806,8 @@ Two more that show up later rather than at deploy time:
 
 ## 11. What is deliberately not automated
 
-- **Infrastructure.** No Terraform, no Bicep. One Web App, one plan, one Neon
-  project, created once; a description of them in a language nobody on this
+- **Infrastructure.** No Terraform, no Bicep. One Container Apps environment,
+  one app, one identity, one Neon project, created once; a description of them in a language nobody on this
   project will run twice is more code to keep true than it saves.
 - **Choosing to roll back.** Doing it is one command (§13.4) — every image is
   tagged with its release version and nothing is rebuilt. Deciding when is a
@@ -733,11 +822,16 @@ Two more that show up later rather than at deploy time:
 
 | Piece | Cost |
 |---|---|
-| App Service B1 Linux | ~$13/month, against the $100 Azure for Students credit |
+| Azure Container Apps | **~$0** — billed per second only while a replica runs, inside a monthly free grant of 180 000 vCPU-s and 360 000 GiB-s (~100 hours at 0.5 vCPU / 1 GiB). Until 2026-12-06 the API ran on App Service B1 at ~$13/month whether or not anybody used it (ADR-0009) |
 | Neon | free tier: 100 CU-hours and 0.5 GB per month |
 | Vercel | free (Hobby) |
 | GHCR | free |
 | Google Gemini | free tier: chat 5 req/min and **20/day**, lite 15/min |
+
+Both Azure pieces draw on the $100-a-year Azure for Students credit, so "cost"
+here means credit, not a card. The environment was created with
+`--logs-destination none` precisely so that no Log Analytics workspace bills
+for ingestion while the app sleeps.
 
 The binding constraint on using the deployed system is not money, it is the
 **20 chat requests per day** (CLAUDE.md §4.11.3). Use `?stream=<scenario>` on
@@ -817,7 +911,8 @@ commits the script then reads.
 - **The running API** — `GET /health/live` answers `"version"`. The release
   passes it to `docker build` as `APP_VERSION` and the `Dockerfile` bakes it in
   as `ENV`, so an image always reports its own version — including after a
-  rollback. That is also why it must never be an App Service setting (§5.3).
+  rollback. That is also why it must never be an environment variable on the
+  Container App (§5.1).
 
 After a release that skipped the backend, `/health/live` still reports the
 earlier version. That is accurate: it names the build that is running.

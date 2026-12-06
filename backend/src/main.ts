@@ -24,7 +24,7 @@ async function bootstrap(): Promise<void> {
 
   applyRoutingConventions(app);
 
-  // Behind a reverse proxy — Azure App Service in the deployed topology — the
+  // Behind a reverse proxy — Container Apps' ingress when deployed — the
   // socket address is the proxy's, so `req.ip` is the same value for every
   // caller. That single value is what `ThrottlerGuard` buckets on and what the
   // audit columns on `refresh_tokens` record, so leaving this unset in

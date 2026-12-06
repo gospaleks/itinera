@@ -116,10 +116,15 @@ jobs:
       # deploy-backend.yml is in the path list because a change to how the
       # backend is deployed is worth exercising, exactly as its old push trigger
       # did.
+      #
+      # `--max-time 60` because the API scales to zero (ADR-0009) and a request
+      # that wakes it takes ~25 s. At 15 s this question timed out whenever the
+      # API was asleep — which is almost always — and every release then
+      # rebuilt and redeployed a backend that had not changed.
       - name: does the backend need deploying
         id: backend
         run: |
-          running=$(curl -fsS --max-time 15 "${API_BASE_URL}/api/v1/health/live" \
+          running=$(curl -fsS --max-time 60 "${API_BASE_URL}/api/v1/health/live" \
             | jq -r '.version // empty' 2>/dev/null || true)
           echo "running: ${running:-unknown}"
           echo "running=${running}" >> "$GITHUB_OUTPUT"
@@ -169,9 +174,13 @@ jobs:
     needs: [plan, ci]
     if: needs.plan.outputs.deploy-backend == 'true'
     uses: ./.github/workflows/deploy-backend.yml
+    # A called workflow gets at most what its caller grants, so the OIDC
+    # permission deploy-backend.yml needs for azure/login must be asked for here
+    # as well — omitted, the login fails with no word about permissions.
     permissions:
       contents: read
       packages: write
+      id-token: write
     with:
       version: ${{ needs.plan.outputs.version }}
       build: true

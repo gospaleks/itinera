@@ -65,7 +65,7 @@ decisions that shaped it are in [`docs/adr/`](docs/adr/).
 
 Work happens on **`dev`**, which is the default branch. **`main` is moved only
 by the Release workflow**: it runs CI on the head of `dev`, deploys the API to
-Azure App Service and waits until the new version is serving, then advances
+Azure Container Apps and waits until the new version is serving, then advances
 `main` and tags the release `vX.Y.Z`, and Vercel deploys the SPA from `main`.
 The runbook is [`docs/08-deployment.md`](docs/08-deployment.md), and the
 reasoning is [ADR-0008](docs/adr/0008-release-from-dev-with-one-workflow.md).
@@ -175,7 +175,7 @@ updated in the same change.
 | [`docs/05-security-model.md`](docs/05-security-model.md) | Threat model for the agentic surface: injection vectors, what actually stops each |
 | [`docs/06-frontend-conventions.md`](docs/06-frontend-conventions.md) | How the frontend is written — the authority, not plan 04 |
 | [`docs/07-agent-skills.md`](docs/07-agent-skills.md) | Installed agent skills, and where their generic advice is wrong here |
-| [`docs/08-deployment.md`](docs/08-deployment.md) | How it is deployed — Vercel, Azure App Service, Neon — and the one-off setup to reproduce it |
+| [`docs/08-deployment.md`](docs/08-deployment.md) | How it is deployed — Vercel, Azure Container Apps, Neon — and the one-off setup to reproduce it |
 | [`docs/eval/`](docs/eval/README.md) | Measured results and their protocols. The tables are generated — never hand-edited |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
 | [`docs/plans/`](docs/plans/) | Implementation plans, one per phase |
